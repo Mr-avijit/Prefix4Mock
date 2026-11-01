@@ -1,0 +1,17 @@
+import { Router } from "express";
+import { SubscriptionController } from "../controllers/subscription.controller";
+import { requireAuth } from "../middleware/auth.middleware";
+
+export const subscriptionRouter = Router();
+
+subscriptionRouter.get("/details", requireAuth, SubscriptionController.getSubscriptionDetails);
+subscriptionRouter.get("/eligibility", requireAuth, SubscriptionController.checkEligibility);
+subscriptionRouter.post("/create-order", requireAuth, SubscriptionController.createOrder);
+subscriptionRouter.post("/create-checkout", requireAuth, SubscriptionController.createCheckout);
+subscriptionRouter.post("/verify-payment", requireAuth, SubscriptionController.verifyPayment);
+subscriptionRouter.post("/validate-coupon", requireAuth, SubscriptionController.validateCoupon);
+subscriptionRouter.post("/calculate-proration", requireAuth, SubscriptionController.calculateProration);
+subscriptionRouter.post("/cancel-autorenew", requireAuth, SubscriptionController.cancelAutoRenew);
+subscriptionRouter.get("/billing-address", requireAuth, SubscriptionController.getBillingAddress);
+subscriptionRouter.post("/billing-address", requireAuth, SubscriptionController.saveBillingAddress);
+subscriptionRouter.get("/invoices/:id/pdf", requireAuth, SubscriptionController.generateInvoicePdf);

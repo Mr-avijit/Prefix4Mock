@@ -1,0 +1,1026 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-sans);
+  --font-outfit: var(--font-outfit);
+  --font-mono: var(--font-geist-mono);
+  --font-heading: var(--font-outfit);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-dashboard-bg: var(--dashboard-bg);
+  --color-sidebar-bg: var(--sidebar-bg);
+  --color-header-bg: var(--header-bg);
+  --color-surface: var(--surface);
+  --color-surface-hover: var(--surface-hover);
+  --color-text-primary: var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --color-success: var(--success);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+
+  --animate-float: float 6s ease-in-out infinite;
+  --animate-float-delayed: float 6s ease-in-out infinite 3s;
+  --animate-fade-up: fadeUp 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  --animate-fade-in: fadeIn 0.5s ease-out forwards;
+  --animate-scale-in: scaleIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  --animate-blob: blob 7s infinite;
+  --animate-slide-left: slideLeft 0.3s ease-out forwards;
+  --animate-slide-right: slideRight 0.3s ease-out forwards;
+  --animate-view-fade: viewFade 0.3s ease-out forwards;
+  --animate-slide-up: slideUp 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  --animate-shimmer: shimmer 1.8s infinite linear;
+
+  @keyframes float {
+
+    0%,
+    100% {
+      transform: translateY(0px);
+    }
+
+    50% {
+      transform: translateY(-20px);
+    }
+  }
+
+  @keyframes fadeUp {
+    0% {
+      opacity: 0;
+      transform: translateY(20px);
+    }
+
+    100% {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes fadeIn {
+    0% {
+      opacity: 0;
+    }
+
+    100% {
+      opacity: 1;
+    }
+  }
+
+  @keyframes scaleIn {
+    0% {
+      opacity: 0;
+      transform: scale(0.95);
+    }
+
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  @keyframes blob {
+    0% {
+      transform: translate(0px, 0px) scale(1);
+    }
+
+    33% {
+      transform: translate(30px, -50px) scale(1.1);
+    }
+
+    66% {
+      transform: translate(-20px, 20px) scale(0.9);
+    }
+
+    100% {
+      transform: translate(0px, 0px) scale(1);
+    }
+  }
+
+  @keyframes slideLeft {
+    0% {
+      opacity: 0;
+      transform: translateX(20px);
+    }
+
+    100% {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+
+  @keyframes slideRight {
+    0% {
+      opacity: 0;
+      transform: translateX(-20px);
+    }
+
+    100% {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+
+  @keyframes viewFade {
+    0% {
+      opacity: 0;
+      transform: scale(0.98);
+    }
+
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  @keyframes slideUp {
+    0% {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+
+    100% {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes shimmer {
+    0% {
+      background-position: -200% 0;
+    }
+    100% {
+      background-position: 200% 0;
+    }
+  }
+}
+
+:root {
+  --background: oklch(0.98 0.005 250);
+  --foreground: oklch(0.20 0.02 250);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.20 0.02 250);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.20 0.02 250);
+  --primary: oklch(0.55 0.22 260);
+  --primary-foreground: oklch(0.99 0.01 250);
+  --secondary: oklch(0.96 0.01 250);
+  --secondary-foreground: oklch(0.30 0.02 250);
+  --muted: oklch(0.95 0.01 250);
+  --muted-foreground: oklch(0.50 0.02 250);
+  --accent: oklch(0.95 0.02 260);
+  --accent-foreground: oklch(0.55 0.22 260);
+  --destructive: oklch(0.55 0.22 25);
+  --destructive-foreground: oklch(0.99 0.01 25);
+  --border: oklch(0.92 0.01 250);
+  --input: oklch(0.92 0.01 250);
+  --ring: oklch(0.55 0.22 260);
+  --radius: 0.75rem;
+  --sidebar: oklch(0.98 0.005 250);
+  --sidebar-foreground: oklch(0.20 0.02 250);
+  --sidebar-primary: oklch(0.55 0.22 260);
+  --sidebar-primary-foreground: oklch(0.99 0.01 250);
+  --sidebar-accent: oklch(0.96 0.01 250);
+  --sidebar-accent-foreground: oklch(0.20 0.02 250);
+  --sidebar-border: oklch(0.92 0.01 250);
+  --sidebar-ring: oklch(0.55 0.22 260);
+
+  --dashboard-bg: oklch(0.98 0.005 250);
+  --sidebar-bg: oklch(0.99 0.005 250);
+  --header-bg: oklch(1 0 0 / 70%);
+  --surface: oklch(1 0 0);
+  --surface-hover: oklch(0.96 0.01 250);
+  --text-primary: oklch(0.20 0.02 250);
+  --text-secondary: oklch(0.50 0.02 250);
+  --accent: oklch(0.55 0.22 260);
+  --danger: oklch(0.55 0.22 25);
+  --success: oklch(0.60 0.18 140);
+  --shimmer-base: #f1f5f9;
+  --shimmer-highlight: #e2e8f0;
+
+  --chart-gradient-exp: #6366F1;
+  --chart-gradient-asp: #0284c7;
+
+  color-scheme: light;
+}
+
+.dark {
+  --background: #060814;
+  --foreground: #F1F5F9;
+  --card: #0B0F19;
+  --card-foreground: #F1F5F9;
+  --popover: #0B0F19;
+  --popover-foreground: #F1F5F9;
+  --primary: oklch(0.55 0.22 260);
+  --primary-foreground: oklch(0.99 0.01 250);
+  --secondary: #161F30;
+  --secondary-foreground: #F1F5F9;
+  --muted: #161F30;
+  --muted-foreground: #7A8EAC;
+  --accent: #161F30;
+  --accent-foreground: #F1F5F9;
+  --destructive: oklch(0.55 0.22 25);
+  --destructive-foreground: oklch(0.99 0.01 25);
+  --border: #161F30;
+  --input: #161F30;
+  --ring: oklch(0.55 0.22 260);
+  --sidebar: #0B0F19;
+  --sidebar-foreground: #F1F5F9;
+  --sidebar-primary: oklch(0.55 0.22 260);
+  --sidebar-primary-foreground: oklch(0.99 0.01 250);
+  --sidebar-accent: #161F30;
+  --sidebar-accent-foreground: #F1F5F9;
+  --sidebar-border: #161F30;
+  --sidebar-ring: oklch(0.55 0.22 260);
+
+  --dashboard-bg: #060814;
+  --sidebar-bg: #0B0F19;
+  --header-bg: #0B0F19;
+  --surface: #0B0F19;
+  --surface-hover: #161F30;
+  --text-primary: #F1F5F9;
+  --text-secondary: #7A8EAC;
+  --accent: oklch(0.55 0.22 260);
+  --danger: oklch(0.55 0.22 25);
+  --success: oklch(0.60 0.18 140);
+  --shimmer-base: #0B0F19;
+  --shimmer-highlight: #1A2333;
+
+  --chart-gradient-exp: #6366F1;
+  --chart-gradient-asp: #38BDF8;
+
+  color-scheme: dark !important;
+}
+
+.theme-dark-section {
+  --background: oklch(0.06 0.015 250);
+  --foreground: oklch(0.95 0.01 250);
+  --card: oklch(0.09 0.02 250);
+  --card-foreground: oklch(0.95 0.01 250);
+  --popover: oklch(0.09 0.02 250);
+  --popover-foreground: oklch(0.95 0.01 250);
+  --primary: oklch(0.55 0.22 260);
+  --primary-foreground: oklch(0.99 0.01 250);
+  --secondary: oklch(0.14 0.02 250);
+  --secondary-foreground: oklch(0.95 0.01 250);
+  --muted: oklch(0.12 0.02 250);
+  --muted-foreground: oklch(0.70 0.01 250);
+  --accent: oklch(0.14 0.02 250);
+  --accent-foreground: oklch(0.95 0.01 250);
+  --border: oklch(1 0 0 / 8%);
+  --input: oklch(1 0 0 / 8%);
+  --ring: oklch(0.55 0.22 260);
+
+  background-color: var(--background) !important;
+  color: var(--foreground) !important;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+
+  html {
+    @apply font-sans;
+    /* Native smooth scroll is enabled via the scroll-smooth class on <html>.
+       This rule ensures the behavior is also honoured by the browser's
+       scroll-behavior property, which drives anchor link scrolling. */
+    scroll-behavior: smooth;
+  }
+
+  /* ─── Hide browser scrollbar visually ─── */
+  html,
+  body {
+    -ms-overflow-style: none !important;
+    scrollbar-width: none !important;
+  }
+
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+  }
+
+  /* -------------------------------------------------------
+   * Scroll-margin: compensate for the sticky navbar height
+   * so section headings are not hidden behind it after
+   * anchor navigation.  80px = expanded nav (h-20),
+   * 96px gives a comfortable 16px breathing room.
+   * ------------------------------------------------------- */
+  section[id],
+  footer[id],
+  div[id].scroll-anchor {
+    scroll-margin-top: 96px;
+  }
+
+  /* -------------------------------------------------------
+   * Respect prefers-reduced-motion:
+   * Disable all CSS animations / transitions for users who
+   * have opted into reduced motion in their OS settings.
+   * ------------------------------------------------------- */
+  @media (prefers-reduced-motion: reduce) {
+
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/* Custom Legacy Component classes */
+.glass-card {
+  background: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.dark .glass-card {
+  background: rgba(16, 25, 34, 0.98);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.role-btn {
+  color: #334155 !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  transition: all 0.3s ease;
+}
+
+.dark .role-btn {
+  color: #f1f5f9 !important;
+}
+
+.role-btn.active {
+  color: #ffffff !important;
+  z-index: 10;
+}
+
+.role-indicator {
+  position: absolute;
+  background-color: #4f46e5;
+  border-radius: 0.75rem;
+  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.4);
+  z-index: 5;
+  will-change: transform, width, height, left, top;
+}
+
+.input-focus:focus {
+  border-color: #6366f1;
+  box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.1);
+  outline: none;
+}
+
+/* Robust Dark Mode Calendar Picker Fix */
+.dark input[type="date"] {
+  color-scheme: dark !important;
+}
+
+/* Scrollbar Utility classes */
+@utility scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@utility hide-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* -------------------------------------------------------
+ * Hero animation stagger delay utilities.
+ * Each hero element starts invisible (opacity:0 is baked
+ * into the fadeUp keyframe starting state) and enters
+ * with a sequential delay matching the legacy design.
+ * ------------------------------------------------------- */
+@utility anim-delay-0 {
+  animation-delay: 0ms;
+}
+
+@utility anim-delay-100 {
+  animation-delay: 100ms;
+}
+
+@utility anim-delay-200 {
+  animation-delay: 200ms;
+}
+
+@utility anim-delay-300 {
+  animation-delay: 300ms;
+}
+
+@utility anim-delay-400 {
+  animation-delay: 400ms;
+}
+
+@utility anim-delay-500 {
+  animation-delay: 500ms;
+}
+
+/* Elements that use animate-fade-up must be invisible until
+   the animation fires.  Without this they flash visible
+   during the delay window. */
+.animate-fade-up {
+  opacity: 0;
+  animation-fill-mode: forwards;
+}
+
+/* -------------------------------------------------------
+ * Auth Modal Premium Glass / Glossy Sweep Hover Effects
+ *
+ * Design intent:
+ *   - Sweep duration: 1600ms  (feels like light catching glass)
+ *   - Easing: cubic-bezier(0.22, 1, 0.36, 1)  (gentle deceleration)
+ *   - Gradient: wide soft band, max opacity 0.11  (subtle, not a stripe)
+ *   - Skew: -12deg  (mild diagonal, not aggressive)
+ *   - No looping — fires once on hover entry, stops on exit
+ *   - prefers-reduced-motion: sweep disabled, only color transition kept
+ * ------------------------------------------------------- */
+
+/* ── Secondary glass buttons (Google / Email / Phone) ─── */
+.btn-glass-gloss {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.18) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
+  transition:
+    transform 250ms ease,
+    border-color 350ms ease,
+    box-shadow 350ms ease,
+    background-color 250ms ease !important;
+}
+
+.btn-glass-gloss::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  /* Make element 200% wide — the extra width acts as blank padding
+     so the visible gradient band crosses slowly without the element
+     ending abruptly mid-button */
+  width: 200%;
+  background: linear-gradient(115deg,
+      transparent 25%,
+      rgba(255, 255, 255, 0.025) 38%,
+      rgba(255, 255, 255, 0.07) 46%,
+      rgba(255, 255, 255, 0.11) 50%,
+      rgba(255, 255, 255, 0.07) 54%,
+      rgba(255, 255, 255, 0.025) 62%,
+      transparent 75%) !important;
+  transform: translateX(-120%) skewX(-12deg);
+  /* transition fires on :hover::before, giving the sweep behaviour */
+  transition: transform 1600ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.btn-glass-gloss:hover {
+  border-color: rgba(129, 140, 248, 0.42) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+  transform: translateY(-1px) !important;
+}
+
+/* On hover, sweep the ::before element across; transition handles timing */
+.btn-glass-gloss:hover::before {
+  transform: translateX(120%) skewX(-12deg) !important;
+}
+
+.btn-glass-gloss:active {
+  transform: translateY(0) scale(0.98) !important;
+  transition: transform 120ms ease !important;
+}
+
+/* Focus ring for keyboard nav */
+.btn-glass-gloss:focus-visible,
+.btn-glass-gloss-primary:focus-visible {
+  outline: 2px solid rgba(99, 102, 241, 0.8) !important;
+  outline-offset: 2px !important;
+}
+
+
+/* ── Primary CTA buttons (Get OTP / Verify & Login / Create Account) ─── */
+.btn-glass-gloss-primary {
+  position: relative;
+  overflow: hidden;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 4px 12px rgba(79, 70, 229, 0.14) !important;
+  transition:
+    transform 250ms ease,
+    box-shadow 350ms ease,
+    filter 350ms ease !important;
+}
+
+.btn-glass-gloss-primary::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 200%;
+  /* Slightly cooler / more lavender tint for the primary gradient */
+  background: linear-gradient(115deg,
+      transparent 25%,
+      rgba(255, 255, 255, 0.02) 38%,
+      rgba(255, 255, 255, 0.06) 46%,
+      rgba(255, 255, 255, 0.10) 50%,
+      rgba(255, 255, 255, 0.06) 54%,
+      rgba(255, 255, 255, 0.02) 62%,
+      transparent 75%) !important;
+  transform: translateX(-120%) skewX(-12deg);
+  transition: transform 1600ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.btn-glass-gloss-primary:hover {
+  transform: translateY(-1px) !important;
+  filter: brightness(1.06) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 6px 16px rgba(79, 70, 229, 0.25) !important;
+}
+
+.btn-glass-gloss-primary:hover::before {
+  transform: translateX(120%) skewX(-12deg) !important;
+}
+
+.btn-glass-gloss-primary:active {
+  transform: translateY(0) scale(0.98) !important;
+  transition: transform 120ms ease !important;
+}
+
+
+/* ── Reduced-motion override ─────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+
+  /* Disable all transform animations */
+  .btn-glass-gloss,
+  .btn-glass-gloss-primary {
+    transition:
+      border-color 250ms ease,
+      box-shadow 250ms ease,
+      filter 250ms ease !important;
+  }
+
+  /* Hide the sweep pseudo-element entirely */
+  .btn-glass-gloss::before,
+  .btn-glass-gloss-primary::before {
+    display: none !important;
+  }
+
+  /* Keep hover state visually meaningful without motion */
+  .btn-glass-gloss:hover,
+  .btn-glass-gloss-primary:hover,
+  .btn-glass-gloss:active,
+  .btn-glass-gloss-primary:active {
+    transform: none !important;
+    filter: none !important;
+  }
+}
+
+/* -------------------------------------------------------
+ * BackToTop Glass Scroll Progress Orb -- gloss sweep
+ *
+ * Separate class so the orb can control its own transform,
+ * border, and shadow without conflicting !important overrides.
+ *
+ * Sweep timing : 1500ms, cubic-bezier(0.22, 1, 0.36, 1)
+ * Max opacity  : 0.09 -- restrained, not a flash
+ * ------------------------------------------------------- */
+.btt-orb-gloss {
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.btt-orb-gloss::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 200%;
+  background: linear-gradient(115deg,
+      transparent 20%,
+      rgba(255, 255, 255, 0.02) 38%,
+      rgba(255, 255, 255, 0.06) 46%,
+      rgba(255, 255, 255, 0.09) 50%,
+      rgba(255, 255, 255, 0.06) 54%,
+      rgba(255, 255, 255, 0.02) 62%,
+      transparent 80%);
+  transform: translateX(-130%) skewX(-12deg);
+  transition: transform 1500ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+  pointer-events: none;
+  border-radius: inherit;
+  z-index: 2;
+}
+
+.btt-orb-gloss:hover::before {
+  transform: translateX(130%) skewX(-12deg);
+}
+
+.btt-orb-gloss:active {
+  transform: scale(0.94) !important;
+  transition: transform 100ms ease !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btt-orb-gloss::before {
+    display: none !important;
+  }
+
+  .btt-orb-gloss:active {
+    transform: none !important;
+  }
+
+  /* Freeze shimmer */
+  .bg-shimmer {
+    animation: none !important;
+    background: var(--shimmer-base) !important;
+  }
+
+  /* Freeze non-essential sidebar / icon transitions */
+  .animate-shimmer {
+    animation: none !important;
+  }
+}
+
+/* ==========================================================================
+   GLOBAL SCROLLBAR HIDING
+   Visually hides browser scrollbars on html and body across all engines,
+   while preserving normal scrolling.
+   ========================================================================== */
+html {
+  scrollbar-width: none;
+  /* Firefox */
+  -ms-overflow-style: none;
+  /* IE/Edge */
+}
+
+html::-webkit-scrollbar {
+  display: none;
+  /* Chrome, Edge, Safari, Opera */
+  width: 0;
+  height: 0;
+}
+
+body {
+  scrollbar-width: none;
+  /* Firefox */
+  -ms-overflow-style: none;
+  /* IE/Edge */
+}
+
+body::-webkit-scrollbar {
+  display: none;
+  /* Chrome, Edge, Safari, Opera */
+  width: 0;
+  height: 0;
+}
+
+.bg-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--shimmer-base) 25%,
+    var(--shimmer-highlight) 50%,
+    var(--shimmer-base) 75%
+  );
+  background-size: 200% 100%;
+}
+
+@keyframes kpi-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+
+@keyframes kpi-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.05); opacity: 0.85; }
+}
+
+@keyframes kpi-heartbeat {
+  0%, 100% { transform: scale(1); }
+  25% { transform: scale(1.05); }
+  40% { transform: scale(1); }
+  60% { transform: scale(1.03); }
+}
+
+.animate-kpi-float {
+  animation: kpi-float 2.5s ease-in-out infinite;
+}
+
+.animate-kpi-pulse {
+  animation: kpi-pulse 2s ease-in-out infinite;
+}
+
+.animate-kpi-heartbeat {
+  animation: kpi-heartbeat 2.2s ease-in-out infinite;
+}
+
+/* Hide scrollbar for Chrome, Safari, Opera, Edge, Firefox */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* premium-subscription.css - Premium Subscription UI styles */
+
+/* Premium Glassmorphic Cards */
+.glass-card-premium {
+    background-color: rgba(255, 255, 255, 0.45);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(226, 232, 240, 0.5);
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.dark .glass-card-premium {
+    background-color: rgba(15, 23, 42, 0.55);
+    border-color: rgba(168, 85, 247, 0.15);
+    box-shadow: 0 4px 30px rgba(0, 0, 0, 0.2), inset 0 1px 1px rgba(255, 255, 255, 0.05);
+}
+
+.dark .glass-card-premium:hover {
+    border-color: rgba(168, 85, 247, 0.3);
+    box-shadow: 0 10px 30px rgba(168, 85, 247, 0.08), inset 0 1px 1px rgba(255, 255, 255, 0.1);
+}
+
+/* Header Status Pill / Compact Upgrade Button */
+#header-subscription-pill,
+.btn-upgrade-now {
+    height: 38px;
+    max-height: 38px;
+    white-space: nowrap;
+    border-radius: 9999px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 16px;
+    font-size: 12px;
+    font-weight: 700;
+    background: linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    box-shadow: 0 4px 14px rgba(139, 92, 246, 0.35);
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    cursor: pointer;
+    text-decoration: none;
+}
+
+#header-subscription-pill:hover,
+.btn-upgrade-now:hover {
+    background: linear-gradient(135deg, #9333ea 0%, #4f46e5 100%);
+    box-shadow: 0 0 20px rgba(147, 51, 234, 0.55), 0 4px 14px rgba(139, 92, 246, 0.4);
+    transform: translateY(-1px) scale(1.02);
+}
+
+#header-subscription-pill:active,
+.btn-upgrade-now:active {
+    transform: translateY(0) scale(0.98);
+}
+
+/* Pill specific overrides for plans */
+.pill-free {
+    background: rgba(148, 163, 184, 0.08);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    color: #94a3b8;
+}
+
+.pill-free:hover {
+    background: rgba(148, 163, 184, 0.15);
+    border-color: rgba(148, 163, 184, 0.4);
+    box-shadow: 0 0 12px rgba(148, 163, 184, 0.1);
+}
+
+.pill-basic {
+    background: rgba(14, 165, 233, 0.08);
+    border: 1px solid rgba(14, 165, 233, 0.2);
+    color: #38bdf8;
+}
+
+.pill-basic:hover {
+    background: rgba(14, 165, 233, 0.15);
+    border-color: rgba(14, 165, 233, 0.4);
+    box-shadow: 0 0 12px rgba(14, 165, 233, 0.15);
+}
+
+.pill-pro {
+    background: rgba(168, 85, 247, 0.08);
+    border: 1px solid rgba(168, 85, 247, 0.25);
+    color: #c084fc;
+}
+
+.pill-pro:hover {
+    background: rgba(168, 85, 247, 0.15);
+    border-color: rgba(168, 85, 247, 0.5);
+    box-shadow: 0 0 15px rgba(168, 85, 247, 0.2);
+}
+
+.pill-pro-max {
+    background: rgba(234, 179, 8, 0.08);
+    border: 1px solid rgba(234, 179, 8, 0.25);
+    color: #fbbf24;
+}
+
+.pill-pro-max:hover {
+    background: rgba(234, 179, 8, 0.15);
+    border-color: rgba(234, 179, 8, 0.5);
+    box-shadow: 0 0 15px rgba(234, 179, 8, 0.2);
+}
+
+/* Expiry Status Warning Overrides */
+.pill-warning-orange {
+    border-color: rgba(249, 115, 22, 0.4) !important;
+    color: #fb923c !important;
+    box-shadow: 0 0 10px rgba(249, 115, 22, 0.1) !important;
+}
+
+.pill-warning-orange:hover {
+    border-color: rgba(249, 115, 22, 0.7) !important;
+    background: rgba(249, 115, 22, 0.12) !important;
+    box-shadow: 0 0 15px rgba(249, 115, 22, 0.25) !important;
+}
+
+.pill-warning-red {
+    border-color: rgba(239, 68, 68, 0.4) !important;
+    color: #f87171 !important;
+    box-shadow: 0 0 10px rgba(239, 68, 68, 0.1) !important;
+}
+
+.pill-warning-red:hover {
+    border-color: rgba(239, 68, 68, 0.7) !important;
+    background: rgba(239, 68, 68, 0.12) !important;
+    box-shadow: 0 0 15px rgba(239, 68, 68, 0.25) !important;
+}
+
+/* Smooth fade-in animation for pages */
+@keyframes fadeInSub {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.animate-fade-in-sub {
+    animation: fadeInSub 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Tab Buttons Active Styles for Purple Dashboard Theme */
+.sub-tab-btn {
+    transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.sub-tab-btn.active {
+    background: linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%);
+    color: #ffffff !important;
+    box-shadow: 0 4px 14px rgba(139, 92, 246, 0.35);
+}
+
+.dur-tab-btn {
+    transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.dur-tab-btn.active {
+    background: linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%);
+    color: #ffffff !important;
+    box-shadow: 0 2px 10px rgba(139, 92, 246, 0.3);
+}
+
+/* Google One Premium Profile Ring */
+.premium-avatar-ring {
+    position: relative;
+    padding: 2.5px !important;
+    border-radius: 50% !important;
+    background: linear-gradient(135deg, #4285f4 0%, #a855f7 25%, #ea4335 50%, #fbbc05 75%, #34a853 100%);
+    background-size: 300% 300%;
+    animation: premium-ring-rotate 8s linear infinite;
+    display: inline-flex !important;
+    justify-content: center;
+    align-items: center;
+    box-shadow: 0 0 12px rgba(139, 92, 246, 0.25);
+    border: none !important;
+}
+
+.premium-avatar-ring img {
+    border-radius: 50% !important;
+    border: 2px solid #ffffff !important;
+    background-color: #ffffff !important;
+    display: block !important;
+}
+
+.dark .premium-avatar-ring img {
+    border: 2px solid #1a252f !important;
+    background-color: #1a252f !important;
+}
+
+@keyframes premium-ring-rotate {
+    0% {
+        background-position: 0% 50%;
+    }
+    50% {
+        background-position: 100% 50%;
+    }
+    100% {
+        background-position: 0% 50%;
+    }
+}
+
+/* Premium thin floating scrollbar */
+.premium-scrollbar::-webkit-scrollbar {
+  height: 5px;
+  width: 5px;
+}
+.premium-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.premium-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(99, 102, 241, 0.2);
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+.premium-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(99, 102, 241, 0.45);
+}
+.premium-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(99, 102, 241, 0.2) transparent;
+}
+
+/* Animated Conic Gradient Premium Avatar Ring */
+.premium-avatar-spin-ring {
+    background: conic-gradient(from 0deg, #3b82f6, #8b5cf6, #ec4899, #06b6d4, #10b981, #3b82f6);
+    animation: premium-avatar-spin 6s linear infinite;
+}
+
+@keyframes premium-avatar-spin {
+    from {
+        transform: rotate(0deg);
+    }
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .premium-avatar-spin-ring {
+        animation: none !important;
+        transform: none !important;
+        background: linear-gradient(135deg, #3b82f6, #8b5cf6, #ec4899, #06b6d4) !important;
+    }
+}

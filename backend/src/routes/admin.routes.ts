@@ -1,0 +1,52 @@
+import { Router } from "express";
+import { AdminController } from "../controllers/admin.controller";
+import { requireAuth } from "../middleware/auth.middleware";
+import { requireRole } from "../middleware/role.middleware";
+
+export const adminRouter = Router();
+
+// Enforce admin role for all routes in this router
+adminRouter.use(requireAuth, requireRole(["admin"]));
+
+// Mocks
+adminRouter.get("/mocks", AdminController.getMocks);
+adminRouter.post("/mocks", AdminController.createMock);
+adminRouter.get("/mocks/approval", AdminController.getPendingApprovalsCount);
+adminRouter.post("/mocks/approval", AdminController.handleMockApproval);
+adminRouter.get("/mocks/:id", AdminController.getMockById);
+adminRouter.put("/mocks/:id", AdminController.updateMock);
+adminRouter.get("/mocks/:id/control-room", AdminController.getControlRoom);
+adminRouter.post("/mocks/:id/control-room", AdminController.postControlRoom);
+adminRouter.get("/mocks/:id/analytics", AdminController.getMockAnalytics);
+
+// Questions
+adminRouter.get("/questions", AdminController.getQuestions);
+
+// Schools Content
+adminRouter.get("/content/schools", AdminController.getSchools);
+adminRouter.post("/content/schools", AdminController.createSchool);
+adminRouter.get("/content/schools/metadata", AdminController.getSchoolMetadata);
+adminRouter.get("/content/schools/blocks", AdminController.getSchoolBlocks);
+adminRouter.get("/content/schools/:id", AdminController.getSchoolDetails);
+adminRouter.put("/content/schools/:id", AdminController.updateSchool);
+
+// Coupons
+adminRouter.get("/coupons", AdminController.getCoupons);
+adminRouter.post("/coupons", AdminController.createCoupon);
+adminRouter.get("/coupons/overview", AdminController.getCouponOverview);
+adminRouter.get("/coupons/analytics", AdminController.getCouponAnalytics);
+adminRouter.get("/coupons/:id", AdminController.getCouponById);
+adminRouter.put("/coupons/:id", AdminController.updateCoupon);
+adminRouter.delete("/coupons/:id", AdminController.deleteCoupon);
+
+// Subscriptions
+adminRouter.get("/subscription/overview", AdminController.getSubscriptionOverview);
+adminRouter.get("/subscription/settings", AdminController.getSubscriptionSettings);
+adminRouter.put("/subscription/settings", AdminController.updateSubscriptionSettings);
+adminRouter.get("/subscription/plans", AdminController.getSubscriptionPlans);
+adminRouter.get("/subscription/subscribers", AdminController.getSubscribers);
+adminRouter.post("/subscription/subscribers/suspend", AdminController.suspendSubscriber);
+
+// Taxonomy & Uploads
+adminRouter.get("/taxonomy/options", AdminController.getTaxonomyOptions);
+adminRouter.post("/upload", AdminController.uploadMedia);

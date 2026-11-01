@@ -1,0 +1,431 @@
+"use client";
+
+import React, { useState, useEffect, useRef } from "react";
+import { X, Upload, Loader2, User, Phone, Target, ShieldCheck, MapPin, Calendar, Compass, Check } from "lucide-react";
+import toast from "react-hot-toast";
+import { createClient } from "@/lib/supabase/client";
+
+interface EditAspirantProfileModalProps {
+  profile: any;
+  isOpen: boolean;
+  onClose: () => void;
+  onSuccess: () => void;
+}
+
+export default function EditAspirantProfileModal({
+  profile,
+  isOpen,
+  onClose,
+  onSuccess,
+}: EditAspirantProfileModalProps) {
+  // Personal Info
+  const [displayName, setDisplayName] = useState(profile.display_name || profile.full_name || "");
+  const [phone, setPhone] = useState(profile.phone || "");
+  const [gender, setGender] = useState(profile.gender || "");
+  const [dob, setDob] = useState(profile.date_of_birth || "");
+  const [city, setCity] = useState(profile.city || "");
+  const [state, setState] = useState(profile.state || "");
+  const [postalCode, setPostalCode] = useState(profile.postal_code || "");
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(profile.avatar_url || null);
+
+  // Aspirant specific details
+  const [targetYear, setTargetYear] = useState(profile.aspirant_profile?.target_year || new Date().getFullYear());
+  const [preparationLevel, setPreparationLevel] = useState(profile.aspirant_profile?.preparation_level || "intermediate");
+  const [targetExamId, setTargetExamId] = useState(profile.aspirant_profile?.target_exam_id || "");
+
+  // Taxonomy options loaded from DB
+  const [exams, setExams] = useState<any[]>([]);
+  const [isUploading, setIsUploading] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const supabase = createClient();
+    async function loadExams() {
+      try {
+        const { data: examsData } = await supabase
+          .from("exams")
+          .select("id, name, code")
+          .eq("status", "active")
+          .order("name", { ascending: true });
+
+        if (examsData) setExams(examsData);
+      } catch (e) {
+        console.error("Error loading exams:", e);
+      }
+    }
+    loadExams();
+  }, [isOpen]);
+
+  if (!isOpen) return null;
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("File size must be under 5MB");
+      return;
+    }
+
+    setIsUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+
+      const res = await fetch("/api/profile/upload", {
+        method: "POST",
+        body: formData,
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to upload image");
+      }
+
+      setAvatarUrl(data.avatar_url);
+      toast.success("Profile photo updated");
+    } catch (err: any) {
+      toast.error(err.message || "Upload error occurred");
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (!displayName.trim()) {
+      toast.error("Full Name is required");
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      const res = await fetch("/api/profile", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          display_name: displayName,
+          phone,
+          gender,
+          date_of_birth: dob || null,
+          city,
+          state,
+          postal_code: postalCode,
+          avatar_url: avatarUrl,
+          
+          target_year: Number(targetYear),
+          preparation_level: preparationLevel,
+          target_exam_id: targetExamId || null,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to update profile");
+      }
+
+      toast.success("Profile saved successfully");
+      onSuccess();
+      onClose();
+    } catch (err: any) {
+      toast.error(err.message || "Error saving profile updates");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[150] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in overflow-y-auto">
+      {/* Redesigned Wider Modal Container (850-1100px) */}
+      <div className="relative w-full max-w-4xl bg-white dark:bg-[#0b1329] border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl animate-scale-in flex flex-col max-h-[calc(100vh-40px)] overflow-hidden">
+        
+        {/* Header Block */}
+        <div className="flex items-center justify-between p-6 border-b border-slate-100 dark:border-slate-800 shrink-0">
+          <div>
+            <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white flex items-center gap-2">
+              <User className="text-indigo-500" size={20} />
+              Edit Aspirant Settings
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Update your personal details and target competitive exam strategies.
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors p-1 rounded-lg"
+          >
+            <X size={20} />
+          </button>
+        </div>
+
+        {/* Scrollable Form Body - NO VISIBLE SCROLLBAR */}
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto no-scrollbar p-6 sm:p-8 space-y-6">
+          
+          {/* Top Info Banner - Avatar photo */}
+          <div className="flex flex-col sm:flex-row items-center gap-5 p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200/50 dark:border-slate-800/40">
+            <div className="relative w-14 h-14 rounded-2xl overflow-hidden bg-indigo-650 flex items-center justify-center text-white font-bold text-lg shrink-0">
+              {avatarUrl ? (
+                <img src={avatarUrl} alt="Avatar" className="w-full h-full object-cover" />
+              ) : (
+                <span>{displayName.slice(0, 2).toUpperCase()}</span>
+              )}
+              {isUploading && (
+                <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
+                  <Loader2 className="w-5 h-5 animate-spin text-white" />
+                </div>
+              )}
+            </div>
+            <div className="text-center sm:text-left space-y-1">
+              <h4 className="text-xs font-bold text-slate-750 dark:text-slate-200 uppercase tracking-wider">Profile Photo</h4>
+              <p className="text-[10px] text-slate-500">Supports JPG, PNG formats under 5MB size.</p>
+              <div className="flex items-center gap-2 pt-0.5 justify-center sm:justify-start">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="px-2.5 py-1.5 rounded-lg bg-indigo-650 hover:bg-indigo-550 text-white font-bold text-[10px] uppercase tracking-wider flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  Upload File
+                </button>
+                {avatarUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setAvatarUrl(null)}
+                    className="px-2.5 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-550 text-red-500 hover:text-white border border-red-550/20 font-bold text-[10px] uppercase tracking-wider transition-all cursor-pointer"
+                  >
+                    Remove
+                  </button>
+                )}
+                <input
+                  type="file"
+                  ref={fileInputRef}
+                  onChange={handleFileChange}
+                  accept="image/*"
+                  className="hidden"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Redesigned 2-Column Responsive Layout */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
+            
+            {/* COLUMN 1: Personal & Location Details */}
+            <div className="space-y-4">
+              <h3 className="text-[10px] font-black uppercase tracking-widest text-indigo-500 border-b border-slate-100 dark:border-slate-800 pb-1.5">
+                Personal Info & Address
+              </h3>
+              
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                  Full Name <span className="text-red-500">*</span>
+                </label>
+                <div className="relative">
+                  <User className="absolute left-3 top-3 w-4 h-4 text-slate-400" />
+                  <input
+                    type="text"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    required
+                    placeholder="e.g. Rahul Karmakar"
+                    className="w-full pl-9 pr-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-semibold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-indigo-500 transition-colors"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                  Mobile Phone
+                </label>
+                <div className="relative">
+                  <Phone className="absolute left-3 top-3 w-4 h-4 text-slate-400" />
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="e.g. +91 98765 43210"
+                    className="w-full pl-9 pr-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-semibold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-indigo-500 transition-colors"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                    Gender
+                  </label>
+                  <select
+                    value={gender}
+                    onChange={(e) => setGender(e.target.value)}
+                    className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-semibold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-indigo-500 transition-colors"
+                  >
+                    <option value="">Select</option>
+                    <option value="male">Male</option>
+                    <option value="female">Female</option>
+                    <option value="other">Other</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                    Date of Birth
+                  </label>
+                  <input
+                    type="date"
+                    value={dob}
+                    onChange={(e) => setDob(e.target.value)}
+                    className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-semibold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-indigo-500 transition-colors"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-4">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                    City
+                  </label>
+                  <input
+                    type="text"
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
+                    placeholder="Kolkata"
+                    className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-semibold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-indigo-500 transition-colors"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                    State
+                  </label>
+                  <input
+                    type="text"
+                    value={state}
+                    onChange={(e) => setState(e.target.value)}
+                    placeholder="West Bengal"
+                    className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-semibold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-indigo-500 transition-colors"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                    Postal Code
+                  </label>
+                  <input
+                    type="text"
+                    value={postalCode}
+                    onChange={(e) => setPostalCode(e.target.value)}
+                    placeholder="700001"
+                    className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-semibold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-indigo-500 transition-colors"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* COLUMN 2: Preparation Strategy */}
+            <div className="space-y-4">
+              <h3 className="text-[10px] font-black uppercase tracking-widest text-indigo-500 border-b border-slate-100 dark:border-slate-800 pb-1.5">
+                Preparation Strategy
+              </h3>
+
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                  Primary Target Exam
+                </label>
+                <div className="relative">
+                  <Target className="absolute left-3 top-3 w-4 h-4 text-slate-400" />
+                  <select
+                    value={targetExamId}
+                    onChange={(e) => setTargetExamId(e.target.value)}
+                    className="w-full pl-9 pr-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-semibold text-slate-808 dark:text-slate-200 focus:outline-none focus:border-indigo-500 transition-colors"
+                  >
+                    <option value="">Select Target Exam</option>
+                    {exams.map((exam) => (
+                      <option key={exam.id} value={exam.id}>
+                        {exam.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                  Target Attempt Year
+                </label>
+                <div className="relative">
+                  <Calendar className="absolute left-3 top-3 w-4 h-4 text-slate-400" />
+                  <select
+                    value={targetYear}
+                    onChange={(e) => setTargetYear(Number(e.target.value))}
+                    className="w-full pl-9 pr-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-semibold text-slate-808 dark:text-slate-200 focus:outline-none focus:border-indigo-500 transition-colors"
+                  >
+                    <option value="2025">2025</option>
+                    <option value="2026">2026</option>
+                    <option value="2027">2027</option>
+                    <option value="2028">2028</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                  Preparation Level
+                </label>
+                <div className="grid grid-cols-3 gap-2 pt-1">
+                  {[
+                    { id: "beginner", label: "Beginner" },
+                    { id: "intermediate", label: "Intermediate" },
+                    { id: "advanced", label: "Advanced" },
+                  ].map((level) => (
+                    <button
+                      key={level.id}
+                      type="button"
+                      onClick={() => setPreparationLevel(level.id)}
+                      className={`px-3 py-2.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                        preparationLevel === level.id
+                          ? "bg-indigo-600/20 border-indigo-500 text-indigo-650 dark:text-indigo-400"
+                          : "bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-500 hover:border-slate-300"
+                      }`}
+                    >
+                      {level.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+          </div>
+
+          {/* Bottom Action Footer */}
+          <div className="flex items-center justify-end gap-3 pt-6 border-t border-slate-100 dark:border-slate-800 shrink-0">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isSaving}
+              className="px-5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-805 hover:bg-slate-100 dark:hover:bg-slate-900 text-slate-600 dark:text-slate-400 font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isSaving}
+              className="px-5 py-2.5 rounded-xl bg-indigo-650 hover:bg-indigo-550 text-white font-bold text-xs uppercase tracking-wider transition-all shadow-md shadow-indigo-500/10 cursor-pointer flex items-center gap-2"
+            >
+              {isSaving ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  Saving...
+                </>
+              ) : (
+                "Save Changes"
+              )}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

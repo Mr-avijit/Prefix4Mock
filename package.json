@@ -1,0 +1,16 @@
+{
+  "name": "prefix4mock-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Prefix4Mock-New separated frontend (Next.js) and backend (Express & TypeScript)",
+  "scripts": {
+    "dev": "npm --prefix backend run dev",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build:backend": "npm --prefix backend run build",
+    "build:frontend": "npm --prefix frontend run build",
+    "build": "npm run build:backend && npm run build:frontend",
+    "start:backend": "npm --prefix backend run start",
+    "start:frontend": "npm --prefix frontend run start"
+  }
+}

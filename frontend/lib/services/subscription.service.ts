@@ -1,0 +1,2061 @@
+// lib/services/subscription.service.ts
+import { createAdminClient } from '@/lib/supabase/server';
+import { getRazorpayClient } from '@/lib/razorpay/client';
+import { CouponService } from '@/lib/services/coupon.service';
+import crypto from 'crypto';
+
+export interface PlanDuration {
+  id: string;
+  plan_id: string;
+  duration_type: string;
+  original_price: number;
+  discount_price: number;
+  discount_percent: number;
+  offer_label: string | null;
+  is_best_value: boolean;
+  is_popular: boolean;
+  auto_renew_supported: boolean;
+  auto_renew_default: boolean;
+  razorpay_plan_id: string | null;
+}
+
+export interface SubscriptionPlan {
+  id: string;
+  name: string;
+  code: string;
+  description: string | null;
+  price: number;
+  currency: string;
+  duration_days: number;
+  status: 'active' | 'draft' | 'disabled';
+  visibility: string;
+  accent_color: string;
+  is_popular: boolean;
+  is_recommended: boolean;
+  visibility_type: string;
+  education_type: string | null;
+  school_class: string | null;
+  permissions: string[];
+  allowed_coupons: string[];
+  is_archived: boolean;
+  display_order: number;
+}
+
+export class SubscriptionService {
+  /**
+   * Fetch active subscription settings.
+   */
+  static async getSettings() {
+    const supabase = createAdminClient();
+    const { data, error } = await supabase
+      .from('system_settings')
+      .select('key, value');
+
+    if (error) throw error;
+
+    const settings: Record<string, any> = {
+      enable_subscription_system: true,
+      allow_trial_plans: true,
+      auto_renewal: false,
+      grace_period: 3,
+      gst: 18,
+      currency: 'INR',
+      invoice_prefix: 'PRFX',
+      upgrade_policy: 'prorated',
+      razorpay_enabled: true,
+      razorpay_mode: 'test'
+    };
+
+    if (data) {
+      data.forEach(item => {
+        let val = item.value;
+        if (typeof val === 'string') {
+          try { val = JSON.parse(val); } catch {}
+        }
+        settings[item.key] = val;
+      });
+    }
+
+    // ── Mode Mismatch Detection ──
+    // Detect when RAZORPAY_KEY_ID prefix doesn't match razorpay_mode in system_settings.
+    // This is purely informational — env keys are always authoritative.
+    const keyId = process.env.RAZORPAY_KEY_ID || '';
+    const envMode = keyId.startsWith('rzp_live_') ? 'live' : keyId.startsWith('rzp_test_') ? 'test' : 'unknown';
+    const dbMode = settings.razorpay_mode as string;
+    settings._razorpay_env_mode = envMode;
+    settings._razorpay_mode_mismatch = (envMode !== 'unknown' && dbMode !== 'unknown' && envMode !== dbMode);
+
+    return settings;
+  }
+
+  /**
+   * Get user's active subscription entitlement.
+   */
+  static async getSubscriptionEntitlement(userId: string): Promise<{
+    state: 'FREE' | 'FREE_TRIAL' | 'ACTIVE' | 'CANCELLED' | 'SUSPENDED' | 'EXPIRED' | 'PENDING' | 'PAYMENT_FAILED';
+    hasPremiumAccess: boolean;
+    canPurchase: boolean;
+    canUpgrade: boolean;
+    canRenew: boolean;
+    remainingDays: number;
+    startsAt: string | null;
+    endsAt: string | null;
+    plan: any | null;
+    cancellationScheduled: boolean;
+    suspended: boolean;
+    trial: boolean;
+    trialDaysRemaining: number;
+  }> {
+    const db = createAdminClient();
+    const now = new Date();
+
+    // 1. Fetch user profile registration date
+    const { data: userRec } = await db
+      .from('users')
+      .select('created_at')
+      .eq('id', userId)
+      .single();
+
+    const userCreatedAt = userRec?.created_at ? new Date(userRec.created_at) : now;
+
+    // 2. Fetch user's subscriptions sorted by creation date (newest first)
+    const { data: subs } = await db
+      .from('user_subscriptions')
+      .select('*, plan:subscription_plans(*)')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false });
+
+    // 3. Define trial metadata
+    const trialDaysTotal = 14;
+    const trialEnd = new Date(userCreatedAt.getTime() + trialDaysTotal * 24 * 60 * 60 * 1000);
+    const trialDaysRemaining = Math.max(0, Math.ceil((trialEnd.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
+    const isTrialActive = trialDaysRemaining > 0;
+
+    // 4. Find key subscriptions
+    const activeSub = subs?.find(s => ['active', 'grace_period', 'renewal_pending', 'cancel_at_period_end'].includes(s.status));
+    const suspendedSub = subs?.find(s => s.status === 'suspended');
+    const cancelledSub = subs?.find(s => s.status === 'cancelled');
+    const expiredSub = subs?.find(s => s.status === 'expired');
+    const pendingSub = subs?.find(s => s.status === 'pending');
+
+    // Default FREE status payload
+    let state: 'FREE' | 'FREE_TRIAL' | 'ACTIVE' | 'CANCELLED' | 'SUSPENDED' | 'EXPIRED' | 'PENDING' | 'PAYMENT_FAILED' = 'FREE';
+    let hasPremiumAccess = false;
+    let canPurchase = true;
+    let canUpgrade = false;
+    let canRenew = false;
+    let remainingDays = 0;
+    let endsAt: string | null = null;
+    let startsAt: string | null = null;
+    let plan: any | null = null;
+    let cancellationScheduled = false;
+
+    if (activeSub) {
+      const ends = activeSub.ends_at ? new Date(activeSub.ends_at) : null;
+      if (ends && ends < now) {
+        // Naturally expired (prevent access leak if cron hasn't updated status to expired yet)
+        state = 'EXPIRED';
+        hasPremiumAccess = false;
+        canPurchase = true;
+        endsAt = activeSub.ends_at;
+        startsAt = activeSub.starts_at;
+        plan = activeSub.plan;
+      } else {
+        state = 'ACTIVE';
+        hasPremiumAccess = true;
+        canPurchase = false;
+        endsAt = activeSub.ends_at;
+        startsAt = activeSub.starts_at;
+        plan = activeSub.plan;
+        cancellationScheduled = !!(activeSub.cancel_at_period_end || activeSub.status === 'cancel_at_period_end');
+        
+        if (ends) {
+          remainingDays = Math.max(0, Math.ceil((ends.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
+        } else {
+          remainingDays = 99999; // Lifetime representation
+        }
+        
+        // Upgrade & Renewal options
+        canUpgrade = (activeSub.duration_type !== 'lifetime');
+        if (remainingDays <= 30 && activeSub.duration_type !== 'lifetime') {
+          canRenew = true;
+        }
+      }
+    } else if (suspendedSub) {
+      const ends = suspendedSub.ends_at ? new Date(suspendedSub.ends_at) : null;
+      if (ends && ends < now) {
+        // Suspended plan's original period has expired -> transition to expired
+        state = 'EXPIRED';
+        hasPremiumAccess = false;
+        canPurchase = true;
+        endsAt = suspendedSub.ends_at;
+        startsAt = suspendedSub.starts_at;
+        plan = suspendedSub.plan;
+      } else {
+        state = 'SUSPENDED';
+        hasPremiumAccess = false;
+        canPurchase = false; // Block duplicate checkout while suspended
+        endsAt = suspendedSub.ends_at;
+        startsAt = suspendedSub.starts_at;
+        plan = suspendedSub.plan;
+        if (ends) {
+          remainingDays = Math.max(0, Math.ceil((ends.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
+        }
+      }
+    } else if (cancelledSub) {
+      state = 'CANCELLED';
+      hasPremiumAccess = false;
+      canPurchase = true; // Can purchase after immediate cancellation
+      endsAt = cancelledSub.ends_at;
+      startsAt = cancelledSub.starts_at;
+      plan = cancelledSub.plan;
+    } else if (expiredSub) {
+      state = 'EXPIRED';
+      hasPremiumAccess = false;
+      canPurchase = true;
+      endsAt = expiredSub.ends_at;
+      startsAt = expiredSub.starts_at;
+      plan = expiredSub.plan;
+    } else if (pendingSub) {
+      state = 'PENDING';
+      hasPremiumAccess = false;
+      canPurchase = true;
+      endsAt = pendingSub.ends_at;
+      startsAt = pendingSub.starts_at;
+      plan = pendingSub.plan;
+    } else {
+      // Fallback to Free Trial if eligible
+      if (isTrialActive) {
+        state = 'FREE_TRIAL';
+        hasPremiumAccess = true;
+        canPurchase = true;
+        remainingDays = trialDaysRemaining;
+        endsAt = trialEnd.toISOString();
+        startsAt = userCreatedAt.toISOString();
+      } else {
+        state = 'EXPIRED'; // Trial expired
+        hasPremiumAccess = false;
+        canPurchase = true;
+        remainingDays = 0;
+      }
+    }
+
+    return {
+      state,
+      hasPremiumAccess,
+      canPurchase,
+      canUpgrade,
+      canRenew,
+      remainingDays,
+      startsAt,
+      endsAt,
+      plan,
+      cancellationScheduled,
+      suspended: state === 'SUSPENDED',
+      trial: state === 'FREE_TRIAL',
+      trialDaysRemaining
+    };
+  }
+
+  /**
+   * Save system settings.
+   */
+  static async updateSettings(settingsData: Record<string, any>) {
+    const supabase = createAdminClient();
+    for (const [key, value] of Object.entries(settingsData)) {
+      const { error } = await supabase
+        .from('system_settings')
+        .upsert({
+          key,
+          value,
+          is_public: true,
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'key' });
+
+      if (error) throw error;
+    }
+    return { success: true };
+  }
+
+  /**
+   * Get target plan duration hierarchy value.
+   */
+  private static getDurationWeight(durationType: string): number {
+    switch (durationType.toLowerCase()) {
+      case 'lifetime': return 5;
+      case '12m': return 4;
+      case '6m': return 3;
+      case '3m': return 2;
+      case '1m': return 1;
+      default: return 0;
+    }
+  }
+
+  /**
+   * Calculate proration credit for immediate upgrades.
+   */
+  static async calculateProration(userId: string, newPlanId: string) {
+    const supabase = createAdminClient();
+    
+    // Find current active subscription
+    const { data: activeSub } = await supabase
+      .from('user_subscriptions')
+      .select('id, starts_at, ends_at, price, plan_id')
+      .eq('user_id', userId)
+      .eq('status', 'active')
+      .maybeSingle();
+
+    if (!activeSub || !activeSub.ends_at) {
+      return { creditOffset: 0.00, remainingDays: 0, originalPrice: 0.00 };
+    }
+
+    // Do not allow proration credits if upgrading to the same plan
+    if (activeSub.plan_id === newPlanId) {
+      return { creditOffset: 0.00, remainingDays: 0, originalPrice: Number(activeSub.price) };
+    }
+
+    const start = new Date(activeSub.starts_at).getTime();
+    const end = new Date(activeSub.ends_at).getTime();
+    const now = Math.min(Date.now(), end);
+
+    const totalDuration = end - start;
+    const remainingDuration = end - now;
+
+    if (totalDuration <= 0 || remainingDuration <= 0) {
+      return { creditOffset: 0.00, remainingDays: 0, originalPrice: Number(activeSub.price) };
+    }
+
+    const originalPrice = Number(activeSub.price);
+    const prorationFraction = remainingDuration / totalDuration;
+    let creditOffset = originalPrice * prorationFraction;
+
+    // Safety checks
+    creditOffset = Math.max(0.00, Math.min(originalPrice, Number(creditOffset.toFixed(2))));
+    const remainingDays = Math.max(0, Math.ceil(remainingDuration / (1000 * 60 * 60 * 24)));
+
+    return {
+      creditOffset,
+      remainingDays,
+      originalPrice
+    };
+  }
+
+  /**
+   * Enforces rules and creates a Razorpay payment order or subscription checkout.
+   */
+  static async createCheckoutOrder(params: {
+    userId: string;
+    planId: string;
+    durationType: string;
+    couponCode?: string;
+    autoRenew?: boolean;
+    ipAddress?: string;
+  }) {
+    const supabase = createAdminClient();
+    const { userId, planId, durationType, couponCode, autoRenew = false, ipAddress } = params;
+
+    // 1. Fetch Plan & Durations
+    const { data: plan } = await supabase
+      .from('subscription_plans')
+      .select('*')
+      .eq('id', planId)
+      .eq('is_archived', false)
+      .maybeSingle();
+
+    if (!plan) {
+      return { success: false, message: 'Pricing plan not found or is currently archived.' };
+    }
+
+    const { data: duration } = await supabase
+      .from('subscription_plan_durations')
+      .select('*')
+      .eq('plan_id', planId)
+      .eq('duration_type', durationType)
+      .maybeSingle();
+
+    if (!duration) {
+      return { success: false, message: 'The specified plan duration type is invalid.' };
+    }
+
+    // 2. Fetch User & Current active subscription
+    const { data: userProfile } = await supabase
+      .from('users')
+      .select('id, user_roles(roles(code))')
+      .eq('id', userId)
+      .single() as any;
+
+    const joinedRole = Array.isArray(userProfile?.user_roles) ? userProfile.user_roles[0]?.roles : userProfile?.user_roles?.roles;
+    const userRole = (joinedRole as any)?.code || 'student';
+
+    // Verify visibility restrictions
+    if (plan.visibility_type !== 'both' && plan.visibility_type !== userRole) {
+      return { success: false, message: `This plan is restricted to ${plan.visibility_type} users only.` };
+    }
+
+    const { data: activeSub } = await supabase
+      .from('user_subscriptions')
+      .select('*, subscription_plans(*)')
+      .eq('user_id', userId)
+      .eq('status', 'active')
+      .maybeSingle();
+
+    let purchaseType: 'NEW' | 'RENEWAL' | 'UPGRADE' = 'NEW';
+    let prorationCredit = 0.00;
+
+    if (activeSub) {
+      if (activeSub.plan_id === planId) {
+        // If the exact same active plan + duration, and outside the 30-day early renewal window, block order
+        if (activeSub.duration_type === durationType && activeSub.ends_at) {
+          const expirationTime = new Date(activeSub.ends_at).getTime();
+          const thirtyDaysInMs = 30 * 24 * 60 * 60 * 1000;
+          if (expirationTime - Date.now() > thirtyDaysInMs) {
+            return {
+              success: false,
+              code: 'SAME_PLAN_DURATION_ACTIVE',
+              message: 'You already have an active subscription to this plan for the same duration.'
+            };
+          }
+        }
+
+        purchaseType = 'RENEWAL';
+        
+        // Renewal window check: Must be within 30 days of expiration
+        if (activeSub.ends_at) {
+          const expirationTime = new Date(activeSub.ends_at).getTime();
+          const thirtyDaysInMs = 30 * 24 * 60 * 60 * 1000;
+          if (expirationTime - Date.now() > thirtyDaysInMs) {
+            return {
+              success: false,
+              message: 'Early renewals are only allowed within 30 days of subscription expiration.'
+            };
+          }
+        }
+      } else {
+        // ── Duration Downgrade Protection ──
+        const currentWeight = this.getDurationWeight(activeSub.duration_type);
+        const targetWeight = this.getDurationWeight(durationType);
+
+        if (targetWeight < currentWeight) {
+          return {
+            success: false,
+            code: 'PLAN_DOWNGRADE_NOT_ALLOWED',
+            message: 'Downgrading your current subscription duration is not allowed during the active billing cycle.'
+          };
+        }
+
+        // ── Plan-Tier Downgrade Protection ──
+        // Uses tier_rank column on subscription_plans (0020 migration).
+        // A lower tier_rank means a lower plan tier. Block if target < current.
+        const { data: currentPlanMeta } = await supabase
+          .from('subscription_plans')
+          .select('tier_rank')
+          .eq('id', activeSub.plan_id)
+          .maybeSingle();
+
+        const { data: targetPlanMeta } = await supabase
+          .from('subscription_plans')
+          .select('tier_rank')
+          .eq('id', planId)
+          .maybeSingle();
+
+        const currentTierRank = Number(currentPlanMeta?.tier_rank ?? 0);
+        const targetTierRank = Number(targetPlanMeta?.tier_rank ?? 0);
+
+        // Only block if both ranks are explicitly set (non-zero) and target is lower
+        if (currentTierRank > 0 && targetTierRank > 0 && targetTierRank < currentTierRank) {
+          return {
+            success: false,
+            code: 'PLAN_DOWNGRADE_NOT_ALLOWED',
+            message: 'Downgrading your current subscription plan is not allowed during the active billing cycle.'
+          };
+        }
+
+        purchaseType = 'UPGRADE';
+        // Calculate proration credit for immediate upgrades
+        const prorationResult = await this.calculateProration(userId, planId);
+        prorationCredit = prorationResult.creditOffset;
+      }
+    }
+
+    // 3. Discount & Total calculations
+    const basePrice = Number(duration.discount_price);
+    let discount = 0.00;
+    let couponId: string | null = null;
+
+    if (couponCode) {
+      const couponVal = await CouponService.validateCoupon(couponCode, planId, userId);
+      if (!couponVal.valid) {
+        return { success: false, message: couponVal.message || 'Coupon code validation failed.' };
+      }
+      discount = couponVal.data?.discount || 0.00;
+      couponId = couponVal.data?.coupon_id || null;
+    }
+
+    // Authoritative server-side price calculations
+    let netPayable = basePrice - discount - prorationCredit;
+    netPayable = Math.max(0.00, Number(netPayable.toFixed(2)));
+
+    const sysSettings = await this.getSettings();
+    const gstPercent = Number(sysSettings.gst || 18);
+    const calculatedBase = netPayable / (1 + (gstPercent / 100));
+    const calculatedGst = netPayable - calculatedBase;
+
+    const roundedBase = Number(calculatedBase.toFixed(2));
+    const roundedGst = Number((netPayable - roundedBase).toFixed(2));
+
+    // 4. Handle ₹0.00 Zero-Payment Bypass Flow
+    if (netPayable === 0.00) {
+      // Direct Database-level activation
+      const now = new Date();
+      let startsAt = now;
+      
+      // If same plan renewal, extend from old expiry
+      if (purchaseType === 'RENEWAL' && activeSub && activeSub.ends_at) {
+        startsAt = new Date(activeSub.ends_at);
+      }
+
+      let endsAt: Date;
+      if (durationType.toLowerCase() === 'lifetime') {
+        endsAt = new Date(startsAt.getTime() + 100 * 365 * 24 * 60 * 60 * 1000); // 100 years
+      } else {
+        const daysMap: Record<string, number> = { '1m': 30, '3m': 90, '6m': 180, '12m': 365 };
+        const days = daysMap[durationType.toLowerCase()] || plan.duration_days || 30;
+        endsAt = new Date(startsAt.getTime() + days * 24 * 60 * 60 * 1000);
+      }
+
+      // Create internal user subscription
+      const { data: newSub, error: subErr } = await supabase
+        .from('user_subscriptions')
+        .insert({
+          user_id: userId,
+          plan_id: planId,
+          status: 'active',
+          starts_at: startsAt.toISOString(),
+          ends_at: endsAt.toISOString(),
+          auto_renew: false,
+          duration_type: durationType,
+          price: 0.00,
+          payment_status: 'paid',
+          plan_duration_id: duration.id
+        })
+        .select()
+        .single();
+
+      if (subErr || !newSub) {
+        throw new Error('Failed to create user subscription record: ' + subErr?.message);
+      }
+
+      // If upgrade, immediately expire previous subscription
+      if (purchaseType === 'UPGRADE' && activeSub) {
+        await supabase
+          .from('user_subscriptions')
+          .update({ status: 'expired', updated_at: new Date().toISOString() })
+          .eq('id', activeSub.id);
+      }
+
+      // Insert transaction record as zero value bypass
+      const { data: pRecord } = await supabase
+        .from('payments')
+        .insert({
+          user_id: userId,
+          subscription_id: newSub.id,
+          gateway: 'bypass',
+          gateway_order_id: `bypass_ord_${Date.now()}`,
+          gateway_payment_id: `bypass_pay_${Date.now()}`,
+          payment_method: 'bypass',
+          amount: 0.00,
+          currency: 'INR',
+          status: 'paid',
+          paid_at: now.toISOString()
+        })
+        .select()
+        .single();
+
+      // Redeem Coupon if applied
+      if (couponCode && pRecord) {
+        await CouponService.redeemCoupon(userId, couponCode, pRecord.id, discount);
+      }
+
+      // Generate invoice
+      const invoiceId = await this.generateUniqueInvoiceId(sysSettings.invoice_prefix || 'PRFX');
+      await supabase
+        .from('billing_invoices')
+        .insert({
+          invoice_id: invoiceId,
+          user_id: userId,
+          subscription_id: newSub.id,
+          payment_id: pRecord?.id || null,
+          plan_name: plan.name,
+          amount: 0.00,
+          gst: 0.00,
+          discount,
+          final_amount: 0.00,
+          status: 'paid',
+          invoice_date: now.toISOString(),
+          coupon_code: couponCode || null
+        });
+
+      // Audit Logging
+      await supabase.from('subscription_audit_logs').insert({
+        user_id: userId,
+        subscription_id: newSub.id,
+        action: 'bypass_activation',
+        details: `Zero-payment activation for plan: ${plan.name} (${durationType}). Applied coupon: ${couponCode || 'None'}. Proration offset: ₹${prorationCredit}.`,
+        ip_address: ipAddress
+      });
+
+      return {
+        success: true,
+        zeroAmount: true,
+        message: 'Subscription activated successfully via zero-payment promotion.'
+      };
+    }
+
+    // 5. Normal Paid Flow with Razorpay Integration
+    const razorpay = getRazorpayClient();
+
+    // ── Auto-Renewal Hard Gate ──
+    // If user explicitly requested auto-renewal but razorpay_plan_id is missing or
+    // auto_renew_supported is false — BLOCK checkout with a structured error.
+    // NEVER silently fall through to a one-time order.
+    if (autoRenew) {
+      if (!duration.auto_renew_supported) {
+        return {
+          success: false,
+          code: 'AUTO_RENEWAL_UNAVAILABLE',
+          message: 'Auto-renewal is not supported for this plan duration. Please select a monthly or annual plan to enable recurring billing.'
+        };
+      }
+      if (!duration.razorpay_plan_id || duration.razorpay_plan_id.trim() === '') {
+        return {
+          success: false,
+          code: 'AUTO_RENEWAL_UNAVAILABLE',
+          message: 'Auto-renewal is currently unavailable for this plan. The recurring billing configuration is incomplete. Please contact support or disable auto-renewal to proceed.'
+        };
+      }
+      // Validate Razorpay Plan ID format (must start with 'plan_')
+      if (!duration.razorpay_plan_id.startsWith('plan_')) {
+        return {
+          success: false,
+          code: 'AUTO_RENEWAL_UNAVAILABLE',
+          message: 'Auto-renewal configuration is invalid for this plan. Please contact support.'
+        };
+      }
+    }
+
+    // Mode B: Auto-Renewing Subscriptions (Requires gateway plan ID)
+    if (autoRenew && duration.auto_renew_supported && duration.razorpay_plan_id) {
+      try {
+        const rzpSub = await (razorpay.subscriptions.create({
+          plan_id: duration.razorpay_plan_id,
+          total_count: 120, // 10 years maximum
+          quantity: 1
+        }) as any);
+
+        const startsAt = new Date();
+        let endsAt: Date;
+        if (durationType.toLowerCase() === 'lifetime') {
+          endsAt = new Date(startsAt.getTime() + 100 * 365 * 24 * 60 * 60 * 1000);
+        } else {
+          const daysMap: Record<string, number> = { '1m': 30, '3m': 90, '6m': 180, '12m': 365 };
+          const days = daysMap[durationType.toLowerCase()] || plan.duration_days || 30;
+          endsAt = new Date(startsAt.getTime() + days * 24 * 60 * 60 * 1000);
+        }
+
+        // Insert pending user subscription
+        const { data: newSub, error: subError } = await supabase
+          .from('user_subscriptions')
+          .insert({
+            user_id: userId,
+            plan_id: planId,
+            status: 'pending',
+            starts_at: startsAt.toISOString(),
+            ends_at: endsAt.toISOString(),
+            auto_renew: true,
+            duration_type: durationType,
+            price: netPayable,
+            payment_status: 'pending',
+            plan_duration_id: duration.id
+          })
+          .select()
+          .single();
+
+        if (subError) {
+          console.error('[SubscriptionService] Mode B failed to insert user subscription:', subError);
+          return { success: false, message: 'Database error creating pending subscription: ' + subError.message, code: 'DATABASE_ERROR' };
+        }
+
+        // Insert Razorpay subscription record
+        if (newSub) {
+          const { error: rzpSubErr } = await supabase
+            .from('razorpay_subscriptions')
+            .insert({
+              user_id: userId,
+              subscription_id: newSub.id,
+              razorpay_subscription_id: rzpSub.id,
+              razorpay_plan_id: duration.razorpay_plan_id,
+              auto_renew_enabled: true,
+              auto_renew_status: rzpSub.status
+            });
+
+          if (rzpSubErr) {
+            console.error('[SubscriptionService] Mode B failed to insert razorpay subscription record:', rzpSubErr);
+            return { success: false, message: 'Database error linking gateway subscription: ' + rzpSubErr.message, code: 'DATABASE_ERROR' };
+          }
+
+          // Create pending payment entry
+          const { data: pRecord, error: payError } = await supabase
+            .from('payments')
+            .insert({
+              user_id: userId,
+              subscription_id: newSub.id,
+              gateway: 'razorpay',
+              gateway_order_id: null,
+              gateway_payment_id: null,
+              amount: netPayable,
+              currency: 'INR',
+              status: 'pending',
+              metadata: {
+                razorpay_subscription_id: rzpSub.id,
+                purchase_type: purchaseType,
+                coupon_code: couponCode,
+                coupon_id: couponId,
+                discount,
+                proration_credit: prorationCredit,
+                gst_amount: roundedGst,
+                base_amount: roundedBase
+              }
+            })
+            .select()
+            .single();
+
+          return {
+            success: true,
+            zeroAmount: false,
+            autoRenew: true,
+            checkoutPayload: {
+              subscription_id: rzpSub.id,
+              payment_record_id: pRecord?.id,
+              key_id: process.env.RAZORPAY_KEY_ID,
+              amount: Math.round(netPayable * 100),
+              plan_name: plan.name,
+              purchase_type: purchaseType
+            }
+          };
+        }
+      } catch (err: any) {
+        console.error('[SubscriptionService] Mode B Razorpay subscription creation failed:', {
+          message: err.message,
+          statusCode: err.statusCode,
+          description: err.description,
+          reason: err.reason,
+          code: err.code
+        });
+        return { 
+          success: false, 
+          message: `Razorpay subscription creation failed: ${err.description || err.message}`,
+          code: 'RAZORPAY_API_ERROR'
+        };
+      }
+    }
+
+    // Mode A: One-Time Payment Flow (Standard Razorpay Order)
+    try {
+      const rzpOrder = await razorpay.orders.create({
+        amount: Math.round(netPayable * 100), // paise
+        currency: 'INR',
+        receipt: `ord_${Date.now()}`
+      });
+
+      const startsAt = new Date();
+      let endsAt: Date;
+      if (durationType.toLowerCase() === 'lifetime') {
+        endsAt = new Date(startsAt.getTime() + 100 * 365 * 24 * 60 * 60 * 1000);
+      } else {
+        const daysMap: Record<string, number> = { '1m': 30, '3m': 90, '6m': 180, '12m': 365 };
+        const days = daysMap[durationType.toLowerCase()] || plan.duration_days || 30;
+        endsAt = new Date(startsAt.getTime() + days * 24 * 60 * 60 * 1000);
+      }
+
+      // Insert pending user subscription
+      const { data: newSub, error: subError } = await supabase
+        .from('user_subscriptions')
+        .insert({
+          user_id: userId,
+          plan_id: planId,
+          status: 'pending',
+          starts_at: startsAt.toISOString(),
+          ends_at: endsAt.toISOString(),
+          auto_renew: false,
+          duration_type: durationType,
+          price: netPayable,
+          payment_status: 'pending',
+          plan_duration_id: duration.id
+        })
+        .select()
+        .single();
+
+      if (subError) {
+        console.error('[SubscriptionService] Mode A failed to insert user subscription:', subError);
+        return { success: false, message: 'Database error creating pending subscription: ' + subError.message, code: 'DATABASE_ERROR' };
+      }
+
+      if (newSub) {
+        // Create pending payment entry
+        const { data: pRecord, error: payError } = await supabase
+          .from('payments')
+          .insert({
+            user_id: userId,
+            subscription_id: newSub.id,
+            gateway: 'razorpay',
+            gateway_order_id: rzpOrder.id,
+            gateway_payment_id: null,
+            amount: netPayable,
+            currency: 'INR',
+            status: 'created',
+            metadata: {
+              purchase_type: purchaseType,
+              coupon_code: couponCode,
+              coupon_id: couponId,
+              discount,
+              proration_credit: prorationCredit,
+              gst_amount: roundedGst,
+              base_amount: roundedBase
+            }
+          })
+          .select()
+          .single();
+
+        if (payError) {
+          console.error('[SubscriptionService] Mode A failed to insert payment record:', payError);
+          return { success: false, message: 'Database error creating pending payment log: ' + payError.message, code: 'DATABASE_ERROR' };
+        }
+
+        return {
+          success: true,
+          zeroAmount: false,
+          autoRenew: false,
+          checkoutPayload: {
+            order_id: rzpOrder.id,
+            payment_record_id: pRecord?.id,
+            key_id: process.env.RAZORPAY_KEY_ID,
+            amount: Math.round(netPayable * 100),
+            plan_name: plan.name,
+            purchase_type: purchaseType
+          }
+        };
+      }
+    } catch (err: any) {
+      console.error('[SubscriptionService] Mode A Razorpay creation failed:', {
+        message: err.message,
+        statusCode: err.statusCode,
+        description: err.description,
+        reason: err.reason,
+        code: err.code
+      });
+      return { 
+        success: false, 
+        message: `Razorpay order creation failed: ${err.description || err.message}`,
+        code: 'RAZORPAY_API_ERROR'
+      };
+    }
+
+    return { success: false, message: 'An unknown order creation error occurred.' };
+  }
+
+  /**
+   * Verify standard or recurring payment signature server-side.
+   */
+  static async verifyPayment(params: {
+    userId: string;
+    orderId?: string;
+    paymentId: string;
+    signature: string;
+    razorpaySubscriptionId?: string;
+    ipAddress?: string;
+  }) {
+    const supabase = createAdminClient();
+    const { userId, orderId, paymentId, signature, razorpaySubscriptionId, ipAddress } = params;
+
+    // 1. Cryptographic HMAC check
+    let textToHash = '';
+    if (razorpaySubscriptionId) {
+      textToHash = `${paymentId}|${razorpaySubscriptionId}`;
+    } else if (orderId) {
+      textToHash = `${orderId}|${paymentId}`;
+    } else {
+      throw new Error('Either orderId or razorpaySubscriptionId is required for payment verification.');
+    }
+
+    const expectedSignature = crypto
+      .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET!)
+      .update(textToHash)
+      .digest('hex');
+
+    if (expectedSignature !== signature) {
+      throw new Error('Cryptographic signature verification failed.');
+    }
+
+    // 2. Fetch pending payment
+    let query = supabase.from('payments').select('*');
+    if (razorpaySubscriptionId) {
+      // Find based on metadata
+      query = query.contains('metadata', { razorpay_subscription_id: razorpaySubscriptionId });
+    } else {
+      query = query.eq('gateway_order_id', orderId);
+    }
+
+    const { data: pRecord, error: pErr } = await query.maybeSingle();
+
+    if (pErr || !pRecord) {
+      throw new Error('Payment record not found in system history.');
+    }
+
+    if (pRecord.user_id !== userId) {
+      throw new Error('Forbidden. Access denied.');
+    }
+
+    // Idempotency: If already paid/captured, return success immediately
+    if (pRecord.status === 'paid' || pRecord.status === 'captured') {
+      return { success: true, message: 'Payment verified and subscription is already active.' };
+    }
+
+    // Call shared activation helper
+    await this.confirmPaymentAndActivate(supabase, pRecord, paymentId);
+
+    return { success: true };
+  }
+
+  /**
+   * Helper to fetch a payment from Razorpay with retries on network/transient failures.
+   */
+  static async fetchRazorpayPaymentWithRetry(paymentId: string, retries = 3, delay = 1000): Promise<any> {
+    const razorpay = getRazorpayClient();
+    for (let i = 0; i < retries; i++) {
+      try {
+        const rzpPayment = await razorpay.payments.fetch(paymentId);
+        if (rzpPayment && rzpPayment.method) {
+          return rzpPayment;
+        }
+      } catch (err: any) {
+        console.warn(`[fetchRazorpayPaymentWithRetry] Attempt ${i + 1} failed for payment ${paymentId}: ${err.message}`);
+        if (i < retries - 1) {
+          await new Promise((resolve) => setTimeout(resolve, delay));
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Reconcile past historical Razorpay payments where payment_method is NULL.
+   */
+  static async reconcileHistoricalPayments(): Promise<void> {
+    const supabase = createAdminClient();
+    const { data: payments, error } = await supabase
+      .from('payments')
+      .select('id, gateway_payment_id')
+      .eq('gateway', 'razorpay')
+      .is('payment_method', null)
+      .eq('status', 'paid')
+      .not('gateway_payment_id', 'is', null);
+
+    if (error) {
+      console.error('[reconcileHistoricalPayments] Query failed:', error.message);
+      return;
+    }
+
+    if (payments && payments.length > 0) {
+      console.log(`[reconcileHistoricalPayments] Reconciling ${payments.length} historical NULL payments...`);
+      for (const p of payments) {
+        try {
+          const rzpPayment = await this.fetchRazorpayPaymentWithRetry(p.gateway_payment_id);
+          const paymentMethod = rzpPayment?.method || 'unknown';
+          await supabase
+            .from('payments')
+            .update({ payment_method: paymentMethod })
+            .eq('id', p.id);
+          console.log(`[reconcileHistoricalPayments] Successfully updated payment ${p.gateway_payment_id} -> ${paymentMethod}`);
+        } catch (err: any) {
+          console.warn(`[reconcileHistoricalPayments] Failed for payment ${p.gateway_payment_id}:`, err.message);
+        }
+      }
+    }
+  }
+
+  /**
+   * Shared business helper to transition payment to paid, activate user subscription,
+   * link gateway records, redeem coupon, generate tax invoice, and record audit trail.
+   */
+  static async confirmPaymentAndActivate(supabase: any, pRecord: any, paymentId: string, passedPaymentMethod?: string) {
+    const tStart = Date.now();
+    const userId = pRecord.user_id;
+    const now = new Date();
+
+    // Fetch actual payment method from Razorpay if gateway is razorpay
+    let paymentMethod: string | null = passedPaymentMethod || null;
+    const rzpFetchStart = Date.now();
+    if (!paymentMethod && pRecord.gateway === 'razorpay') {
+      try {
+        const rzpPayment = await this.fetchRazorpayPaymentWithRetry(paymentId);
+        paymentMethod = rzpPayment?.method || null;
+      } catch (rzpErr: any) {
+        console.warn('[confirmPaymentAndActivate] Razorpay payment fetch failed:', rzpErr.message);
+      }
+    }
+    const rzpFetchMs = Date.now() - rzpFetchStart;
+
+    const finalPaymentMethod = paymentMethod || pRecord.payment_method || 'unknown';
+
+    // 1. Update payment record to paid (utilizing optimistic locking to prevent concurrent double activations)
+    const updatePaymentStart = Date.now();
+    const { data: updatedPayments, error: pUpdErr } = await supabase
+      .from('payments')
+      .update({
+        status: 'paid',
+        gateway_payment_id: paymentId,
+        payment_method: finalPaymentMethod,
+        paid_at: now.toISOString()
+      })
+      .eq('id', pRecord.id)
+      .neq('status', 'paid')
+      .select();
+
+    if (pUpdErr) throw pUpdErr;
+
+    if (!updatedPayments || updatedPayments.length === 0) {
+      console.log(`[confirmPaymentAndActivate] Payment ${pRecord.id} was already updated by another execution. Aborting duplicate activation.`);
+      return { success: true, alreadyProcessed: true };
+    }
+    const updatePaymentMs = Date.now() - updatePaymentStart;
+
+    // 2. Fetch related user subscription
+    const fetchSubStart = Date.now();
+    const { data: sub } = await supabase
+      .from('user_subscriptions')
+      .select('*, subscription_plans(*)')
+      .eq('id', pRecord.subscription_id)
+      .single();
+
+    if (!sub) {
+      throw new Error('Associated user subscription record is missing.');
+    }
+    const fetchSubMs = Date.now() - fetchSubStart;
+
+    // 3. Activate Entitlements & Expiries
+    const activateSubStart = Date.now();
+    let startsAt = now;
+
+    // Check if this was a renewal of an active subscription
+    const metadata = pRecord.metadata || {};
+    const purchaseType = metadata.purchase_type || 'NEW';
+
+    if (purchaseType === 'RENEWAL') {
+      const { data: currentActive } = await supabase
+        .from('user_subscriptions')
+        .select('ends_at')
+        .eq('user_id', userId)
+        .eq('plan_id', sub.plan_id)
+        .eq('status', 'active')
+        .maybeSingle();
+
+      if (currentActive && currentActive.ends_at) {
+        startsAt = new Date(currentActive.ends_at);
+      }
+    }
+
+    let endsAt: Date;
+    if (sub.duration_type.toLowerCase() === 'lifetime') {
+      endsAt = new Date(startsAt.getTime() + 100 * 365 * 24 * 60 * 60 * 1000); // 100 years
+    } else {
+      const days = sub.subscription_plans?.duration_days || 30;
+      endsAt = new Date(startsAt.getTime() + days * 24 * 60 * 60 * 1000);
+    }
+
+    // Update Subscription Status to active
+    await supabase
+      .from('user_subscriptions')
+      .update({
+        status: 'active',
+        starts_at: startsAt.toISOString(),
+        ends_at: endsAt.toISOString(),
+        payment_status: 'paid',
+        updated_at: now.toISOString()
+      })
+      .eq('id', sub.id);
+
+    // If Mode B recurring subscription, update the Razorpay subscriptions table mapping
+    const rzpSubId = metadata.razorpay_subscription_id;
+    if (rzpSubId) {
+      await supabase
+        .from('razorpay_subscriptions')
+        .update({
+          auto_renew_status: 'active',
+          current_billing_period_start: startsAt.toISOString(),
+          current_billing_period_end: endsAt.toISOString(),
+          next_charge_at: endsAt.toISOString(),
+          last_renewal_payment_id: paymentId,
+          last_renewal_at: now.toISOString(),
+          updated_at: now.toISOString()
+         })
+        .eq('razorpay_subscription_id', rzpSubId);
+    }
+
+    // If upgrade, immediately expire previous subscription
+    if (purchaseType === 'UPGRADE') {
+      await supabase
+        .from('user_subscriptions')
+        .update({ status: 'expired', updated_at: now.toISOString() })
+        .eq('user_id', userId)
+        .eq('status', 'active')
+        .neq('id', sub.id);
+    }
+    const activateSubMs = Date.now() - activateSubStart;
+
+    // 4. Redeem applied coupon
+    const couponStart = Date.now();
+    if (metadata.coupon_code) {
+      await CouponService.redeemCoupon(userId, metadata.coupon_code, pRecord.id, Number(metadata.discount || 0.00));
+    }
+    const couponMs = Date.now() - couponStart;
+
+    // 5. Generate Billing Invoice (idempotent — skip if already exists for this payment)
+    const invoiceStart = Date.now();
+    const { data: existingInvoice } = await supabase
+      .from('billing_invoices')
+      .select('id, invoice_id')
+      .eq('payment_id', pRecord.id)
+      .maybeSingle();
+
+    if (!existingInvoice) {
+      const settings = await this.getSettings();
+      const invoiceId = await this.generateUniqueInvoiceId(settings.invoice_prefix || 'PRFX');
+
+      const { error: invErr } = await supabase
+        .from('billing_invoices')
+        .insert({
+          invoice_id: invoiceId,
+          user_id: userId,
+          subscription_id: sub.id,
+          payment_id: pRecord.id,
+          plan_name: sub.subscription_plans?.name || 'Subscription Package',
+          amount: Number(pRecord.amount),
+          gst: Number(metadata.gst_amount || 0.00),
+          discount: Number(metadata.discount || 0.00),
+          final_amount: Number(pRecord.amount),
+          status: 'paid',
+          invoice_date: now.toISOString(),
+          coupon_code: metadata.coupon_code || null
+        });
+
+      if (invErr && !invErr.message?.includes('duplicate') && !invErr.message?.includes('unique')) {
+        console.error('[confirmPaymentAndActivate] Invoice insert failed:', invErr.message);
+      }
+    }
+    const invoiceMs = Date.now() - invoiceStart;
+
+    // 6. Audit logging (Asynchronous background path)
+    supabase.from('subscription_audit_logs').insert({
+      user_id: userId,
+      subscription_id: sub.id,
+      action: 'payment_verified',
+      details: `Successful payment confirmation & subscription activation. Plan: ${sub.subscription_plans?.name} (${sub.duration_type}). Transaction ID: ${paymentId}.`
+    }).catch((auditErr: any) => {
+      console.error('[confirmPaymentAndActivate] Asynchronous audit logging failed:', auditErr.message);
+    });
+
+    // 7. Dispatch purchase success email (Asynchronous background path - completely non-blocking)
+    (async () => {
+      try {
+        const { data: userData } = await supabase
+          .from('users')
+          .select('email, phone, user_roles(roles(code))')
+          .eq('id', userId)
+          .maybeSingle();
+
+        const { data: profileData } = await supabase
+          .from('user_profiles')
+          .select('first_name, last_name')
+          .eq('user_id', userId)
+          .maybeSingle();
+
+        const { data: invData } = await supabase
+          .from('billing_invoices')
+          .select('invoice_id')
+          .eq('payment_id', pRecord.id)
+          .maybeSingle();
+
+        const settings = await this.getSettings();
+
+        const userEmail = userData?.email || '';
+        const joinedRole = Array.isArray(userData?.user_roles) ? userData.user_roles[0]?.roles : userData?.user_roles?.roles;
+        const userRole = (joinedRole as any)?.code || 'student';
+        const userName = profileData ? `${profileData.first_name || ''} ${profileData.last_name || ''}`.trim() : 'Valued Student';
+        const invoiceNumber = invData?.invoice_id || '—';
+
+        const formatPaymentMethod = (method: string | null) => {
+          if (!method) return 'Not available';
+          const m = method.toLowerCase().trim();
+          if (m === 'upi') return 'UPI';
+          if (m === 'card') return 'Card';
+          if (m === 'netbanking') return 'Net Banking';
+          if (m === 'wallet') return 'Wallet';
+          if (m === 'emi') return 'EMI';
+          if (m === 'bypass') return 'Promo Bypass';
+          return method.charAt(0).toUpperCase() + method.slice(1);
+        };
+
+        const displayMethod = formatPaymentMethod(paymentMethod || pRecord.payment_method);
+
+        const { EmailService } = require('./email.service');
+        await EmailService.sendSubscriptionSuccessEmail(userId, userEmail, userName, {
+          role: userRole === 'student' ? 'Student' : (userRole === 'aspirant' ? 'Aspirant' : 'Expert'),
+          planName: sub.subscription_plans?.name || 'Subscription Package',
+          duration: sub.duration_type === 'lifetime' ? 'Lifetime' : `${(sub.duration_type || '').replace('m', '')} Month(s)`,
+          startDate: new Date(sub.starts_at || now).toISOString().split('T')[0],
+          endDate: new Date(sub.ends_at || now).toISOString().split('T')[0],
+          amountPaid: String(pRecord.amount),
+          paymentMethod: displayMethod,
+          paymentId: paymentId,
+          invoiceNumber: invoiceNumber,
+          autoRenew: !!sub.auto_renew,
+          couponCode: metadata.coupon_code || null,
+          supportEmail: settings.support_email || 'support@prefix.com'
+        });
+      } catch (emailErr: any) {
+        console.error('[confirmPaymentAndActivate] Failed asynchronously to send purchase success email:', emailErr.message);
+      }
+    })();
+
+    const totalDurationMs = Date.now() - tStart;
+    console.info('[confirmPaymentAndActivate] timing breakdown:', {
+      rzpFetchMs,
+      updatePaymentMs,
+      fetchSubMs,
+      activateSubMs,
+      couponMs,
+      invoiceMs,
+      totalDurationMs
+    });
+
+    return { success: true };
+  }
+
+  /**
+   * Helper to generate unique serial invoice IDs based on configuration prefix.
+   */
+  private static async generateUniqueInvoiceId(prefix: string): Promise<string> {
+    const supabase = createAdminClient();
+    const year = new Date().getFullYear();
+
+    // Fetch overall count of invoices for serial sequencing
+    const { count } = await supabase
+      .from('billing_invoices')
+      .select('id', { count: 'exact', head: true });
+
+    const serialNum = (count || 0) + 1;
+    const serialStr = String(serialNum).padStart(6, '0');
+    const candidateId = `${prefix}-${year}-${serialStr}`;
+
+    // Collision safety: check if this ID is already taken (concurrent writes)
+    const { data: existing } = await supabase
+      .from('billing_invoices')
+      .select('id')
+      .eq('invoice_id', candidateId)
+      .maybeSingle();
+
+    if (existing) {
+      // Fallback: append a short random suffix to guarantee uniqueness
+      const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+      return `${prefix}-${year}-${serialStr}-${suffix}`;
+    }
+
+    return candidateId;
+  }
+
+  /**
+   * Cancel automatic renewal / recurring cycle.
+   * If the user subscription has auto_renew = true but no razorpay_subscriptions
+   * mapping record exists, this is an orphaned state — we MUST NOT silently claim success.
+   */
+  static async cancelAutoRenew(userId: string, subscriptionId: string) {
+    const supabase = createAdminClient();
+
+    // First, check the user subscription's auto_renew flag
+    const { data: userSub } = await supabase
+      .from('user_subscriptions')
+      .select('auto_renew')
+      .eq('id', subscriptionId)
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    // Fetch Razorpay subscription mapping
+    const { data: rzpSub } = await supabase
+      .from('razorpay_subscriptions')
+      .select('*')
+      .eq('subscription_id', subscriptionId)
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (!rzpSub) {
+      // ── Orphaned Subscription Protection ──
+      // If auto_renew was true but no Razorpay mapping exists, this is a data integrity issue.
+      // Razorpay may still be charging the user. We must NOT silently claim success.
+      if (userSub?.auto_renew === true) {
+        // Write a high-priority error audit record
+        await supabase.from('subscription_audit_logs').insert({
+          user_id: userId,
+          subscription_id: subscriptionId,
+          action: 'orphaned_razorpay_subscription_error',
+          details: `CRITICAL: Attempted to cancel auto-renewal for subscription ${subscriptionId} but no razorpay_subscriptions mapping record exists. Razorpay may still have an active recurring subscription for this user. Manual intervention required.`
+        });
+        throw new Error(
+          'RAZORPAY_SUBSCRIPTION_MAPPING_MISSING: Auto-renewal cancellation cannot be confirmed. ' +
+          'No Razorpay subscription mapping was found. Your Razorpay subscription may still be active and billing you. ' +
+          'Please contact support immediately.'
+        );
+      }
+
+      // auto_renew was already false — safe to just ensure consistency
+      const { error } = await supabase
+        .from('user_subscriptions')
+        .update({ auto_renew: false, updated_at: new Date().toISOString() })
+        .eq('id', subscriptionId)
+        .eq('user_id', userId);
+
+      if (error) throw error;
+      return { success: true, message: 'Auto-renewal was already disabled.' };
+    }
+
+    // Call Razorpay API to cancel at cycle end
+    const razorpay = getRazorpayClient();
+    try {
+      await razorpay.subscriptions.cancel(rzpSub.razorpay_subscription_id, true);
+
+      // Update local mappings
+      await supabase
+        .from('razorpay_subscriptions')
+        .update({
+          cancel_at_period_end: true,
+          auto_renew_enabled: false,
+          auto_renew_status: 'cancelled',
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', rzpSub.id);
+
+      await supabase
+        .from('user_subscriptions')
+        .update({
+          auto_renew: false,
+          status: 'cancel_at_period_end',
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', subscriptionId);
+
+      // Audit Log
+      await supabase.from('subscription_audit_logs').insert({
+        user_id: userId,
+        subscription_id: subscriptionId,
+        action: 'auto_renew_cancelled',
+        details: `Cancelled auto-renewal for Razorpay Subscription: ${rzpSub.razorpay_subscription_id} at period end.`
+      });
+
+      return { success: true };
+    } catch (err: any) {
+      throw new Error('Failed to cancel recurring Razorpay subscription: ' + err.message);
+    }
+  }
+
+  /**
+   * Step 1: Verify webhook signature and persist event for idempotency.
+   * Called synchronously — returns before reconciliation starts.
+   * The webhook route returns 200 after this, then calls reconcileWebhookEventById async.
+   */
+  static async persistWebhookEvent(rawBody: string, signature: string, eventId: string): Promise<{ duplicated: boolean; eventId: string }> {
+    const supabase = createAdminClient();
+    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || '';
+
+    // Verify cryptographic webhook signature using raw bytes
+    const expectedSig = crypto
+      .createHmac('sha256', webhookSecret)
+      .update(rawBody)
+      .digest('hex');
+
+    if (expectedSig !== signature) {
+      throw new Error('Invalid Razorpay webhook signature header.');
+    }
+
+    if (!eventId) {
+      throw new Error('Webhook request missing unique event ID.');
+    }
+
+    const payload = JSON.parse(rawBody);
+    const eventType = payload.event as string;
+
+    // Idempotency: check if already processed or received
+    const { data: existingEvent } = await supabase
+      .from('razorpay_webhook_events')
+      .select('processed')
+      .eq('event_id', eventId)
+      .maybeSingle();
+
+    if (existingEvent) {
+      return { duplicated: true, eventId };
+    }
+
+    // Persist event (upsert is safe for concurrent deliveries)
+    const { error: insErr } = await supabase
+      .from('razorpay_webhook_events')
+      .upsert({
+        event_id: eventId,
+        event_type: eventType,
+        payload,
+        signature_valid: true,
+        processed: false
+      }, { onConflict: 'event_id' });
+
+    if (insErr) throw insErr;
+
+    // Insert job queue entry (ignore conflict if already exists from a previous attempt)
+    await supabase
+      .from('webhook_processing_jobs')
+      .upsert({ event_id: eventId, status: 'pending' }, { onConflict: 'event_id', ignoreDuplicates: true });
+
+    return { duplicated: false, eventId };
+  }
+
+  /**
+   * Step 2: Reconcile a persisted webhook event against the database.
+   * Called asynchronously (via setImmediate in the webhook route) after the 200 is returned.
+   * Public so that the webhook route and any future background worker can call it.
+   */
+  static async reconcileWebhookEventById(eventId: string): Promise<void> {
+    // Trigger the background worker queue processing asynchronously (fire-and-forget)
+    setImmediate(() => {
+      this.processWebhookQueue().catch((err: any) => {
+        console.error('[reconcileWebhookEventById] processWebhookQueue failed:', err.message);
+      });
+    });
+  }
+
+  /**
+   * Worker queue processor that loops to claim and run pending/retrying webhook jobs.
+   */
+  static async processWebhookQueue(): Promise<void> {
+    const supabase = createAdminClient();
+    let claimed = true;
+
+    while (claimed) {
+      // Call plpgsql claim_next_webhook_job to fetch and lock next available job atomically
+      const { data, error } = await supabase.rpc('claim_next_webhook_job');
+      if (error) {
+        console.error('[processWebhookQueue] claim_next_webhook_job RPC failed:', error.message);
+        break;
+      }
+
+      if (data && data.length > 0) {
+        const { r_job_id, r_event_id, r_attempt_count } = data[0];
+        console.info(`[processWebhookQueue] Claimed job ${r_job_id} for event ${r_event_id} (attempt ${r_attempt_count})`);
+
+        try {
+          await this.processWebhookEventById(r_event_id, r_job_id, r_attempt_count);
+        } catch (err: any) {
+          console.error(`[processWebhookQueue] Error processing event ${r_event_id}:`, err.message);
+        }
+      } else {
+        claimed = false; // No more pending or retrying jobs
+      }
+    }
+  }
+
+  /**
+   * Internal job processor executing the specific webhook event logic with state reconciliation.
+   */
+  static async processWebhookEventById(eventId: string, jobId: string, attemptCount: number): Promise<void> {
+    const supabase = createAdminClient();
+
+    const { data: event } = await supabase
+      .from('razorpay_webhook_events')
+      .select('*')
+      .eq('event_id', eventId)
+      .single();
+
+    if (!event) {
+      throw new Error(`Webhook event record not found: ${eventId}`);
+    }
+
+    try {
+      const payload = event.payload;
+      const eventType = event.event_type as string;
+
+      switch (eventType) {
+        case 'order.paid': {
+          const entity = payload.payload.order.entity;
+          const rzpOrderId = entity.id as string;
+          const { data: pRecord } = await supabase
+            .from('payments')
+            .select('*')
+            .eq('gateway_order_id', rzpOrderId)
+            .maybeSingle();
+
+          if (pRecord) {
+            if (pRecord.status !== 'paid' && pRecord.status !== 'captured') {
+              const rzpPaymentId = payload.payload.payment?.entity?.id as string;
+              const method = payload.payload.payment?.entity?.method as string;
+              await this.confirmPaymentAndActivate(supabase, pRecord, rzpPaymentId || `pay_wh_${Date.now()}`, method);
+            }
+          }
+          break;
+        }
+
+        case 'payment.captured': {
+          const entity = payload.payload.payment.entity;
+          const rzpPaymentId = entity.id as string;
+          const rzpOrderId = entity.order_id as string;
+          const method = entity.method as string;
+          if (rzpOrderId) {
+            const { data: pRecord } = await supabase
+              .from('payments')
+              .select('*')
+              .eq('gateway_order_id', rzpOrderId)
+              .maybeSingle();
+
+            if (pRecord) {
+              if (pRecord.status !== 'paid' && pRecord.status !== 'captured') {
+                await this.confirmPaymentAndActivate(supabase, pRecord, rzpPaymentId, method);
+              }
+            }
+          }
+          break;
+        }
+
+        case 'payment.failed': {
+          const entity = payload.payload.payment.entity;
+          const rzpOrderId = entity.order_id as string;
+          if (rzpOrderId) {
+            const { data: pRecord } = await supabase
+              .from('payments')
+              .select('*')
+              .eq('gateway_order_id', rzpOrderId)
+              .maybeSingle();
+
+            if (pRecord && pRecord.status !== 'paid' && pRecord.status !== 'captured') {
+              await supabase
+                .from('payments')
+                .update({ status: 'failed', updated_at: new Date().toISOString() })
+                .eq('id', pRecord.id);
+
+              await supabase
+                .from('user_subscriptions')
+                .update({ status: 'failed', payment_status: 'failed', updated_at: new Date().toISOString() })
+                .eq('id', pRecord.subscription_id);
+
+              // Dispatch payment failure email (safe try-catch)
+              try {
+                const { data: userData } = await supabase
+                  .from('users')
+                  .select('email')
+                  .eq('id', pRecord.user_id)
+                  .maybeSingle();
+
+                const { data: profileData } = await supabase
+                  .from('user_profiles')
+                  .select('first_name, last_name')
+                  .eq('user_id', pRecord.user_id)
+                  .maybeSingle();
+
+                const { data: subInfo } = await supabase
+                  .from('user_subscriptions')
+                  .select('duration_type, subscription_plans(name)')
+                  .eq('id', pRecord.subscription_id)
+                  .single();
+
+                const userEmail = userData?.email || '';
+                const userName = profileData ? `${profileData.first_name || ''} ${profileData.last_name || ''}`.trim() : 'Valued Student';
+                const settings = await this.getSettings();
+
+                const { EmailService } = require('./email.service');
+                await EmailService.sendSubscriptionFailureEmail(pRecord.user_id, userEmail, userName, {
+                  planName: (subInfo as any)?.subscription_plans?.name || 'Subscription Plan',
+                  duration: subInfo?.duration_type === 'lifetime' ? 'Lifetime' : `${(subInfo?.duration_type || '').replace('m', '')} Month(s)`,
+                  amountAttempted: String(pRecord.amount),
+                  failureStatus: entity.error_description || 'Payment declined by card gateway',
+                  orderId: pRecord.gateway_order_id || rzpOrderId,
+                  dateStr: new Date().toLocaleString('en-IN'),
+                  supportEmail: settings.support_email || 'support@prefix.com'
+                });
+              } catch (emailErr: any) {
+                console.error('[payment.failed webhook] Failed to send failure email:', emailErr.message);
+              }
+            }
+          }
+          break;
+        }
+
+        case 'subscription.activated': {
+          const entity = payload.payload.subscription.entity;
+          const rzpSubId = entity.id as string;
+
+          await supabase
+            .from('razorpay_subscriptions')
+            .update({ auto_renew_status: 'active', updated_at: new Date().toISOString() })
+            .eq('razorpay_subscription_id', rzpSubId);
+
+          const { data: subMap } = await supabase
+            .from('razorpay_subscriptions')
+            .select('subscription_id, user_id')
+            .eq('razorpay_subscription_id', rzpSubId)
+            .maybeSingle();
+
+          if (subMap) {
+            await supabase
+              .from('user_subscriptions')
+              .update({ status: 'active', payment_status: 'paid', updated_at: new Date().toISOString() })
+              .eq('id', subMap.subscription_id);
+
+            await supabase.from('subscription_audit_logs').insert({
+              user_id: subMap.user_id,
+              subscription_id: subMap.subscription_id,
+              action: 'webhook_activated',
+              details: `Razorpay subscription activated: ${rzpSubId} via webhook.`
+            });
+          }
+          break;
+        }
+
+        case 'subscription.charged': {
+          const entity = payload.payload.subscription.entity;
+          const rzpSubId = entity.id as string;
+          const rzpPaymentId = payload.payload.payment.entity.id as string;
+          const method = payload.payload.payment.entity.method as string;
+          const amountPaise = payload.payload.payment.entity.amount as number;
+          const amount = amountPaise / 100;
+
+          const { data: rzpSub } = await supabase
+            .from('razorpay_subscriptions')
+            .select('*, user_subscriptions(*)')
+            .eq('razorpay_subscription_id', rzpSubId)
+            .maybeSingle();
+
+          if (rzpSub && rzpSub.user_subscriptions) {
+            const sub = rzpSub.user_subscriptions;
+            const now = new Date();
+            const startsAt = new Date(sub.ends_at || now.toISOString());
+
+            const { data: plan } = await supabase
+              .from('subscription_plans')
+              .select('duration_days, name')
+              .eq('id', sub.plan_id)
+              .single();
+
+            let endsAt: Date | null = null;
+            if (sub.duration_type !== 'lifetime') {
+              const days = plan?.duration_days || 30;
+              endsAt = new Date(startsAt.getTime() + days * 24 * 60 * 60 * 1000);
+            }
+
+            // Idempotency: check if this payment was already recorded
+            const { data: existingPayment } = await supabase
+              .from('payments')
+              .select('id')
+              .eq('gateway_payment_id', rzpPaymentId)
+              .maybeSingle();
+
+            if (!existingPayment) {
+              await supabase
+                .from('user_subscriptions')
+                .update({
+                  status: 'active',
+                  starts_at: startsAt.toISOString(),
+                  ends_at: endsAt ? endsAt.toISOString() : null,
+                  payment_status: 'paid',
+                  updated_at: now.toISOString()
+                })
+                .eq('id', sub.id);
+
+              await supabase
+                .from('razorpay_subscriptions')
+                .update({
+                  current_billing_period_start: startsAt.toISOString(),
+                  current_billing_period_end: endsAt ? endsAt.toISOString() : null,
+                  next_charge_at: endsAt ? endsAt.toISOString() : null,
+                  renewal_attempt_count: 0,
+                  last_renewal_payment_id: rzpPaymentId,
+                  last_renewal_at: now.toISOString(),
+                  updated_at: now.toISOString()
+                })
+                .eq('id', rzpSub.id);
+
+              // Fetch actual payment method from Razorpay for this renewal payment if payload method missing
+              let paymentMethod: string | null = method || null;
+              if (!paymentMethod) {
+                try {
+                  const rzpPayment = await this.fetchRazorpayPaymentWithRetry(rzpPaymentId);
+                  paymentMethod = rzpPayment?.method || null;
+                } catch (rzpErr: any) {
+                  console.warn('[subscription.charged webhook] Razorpay payment fetch failed:', rzpErr.message);
+                }
+              }
+
+              const finalMethod = paymentMethod || 'unknown';
+
+              const { data: pRecord } = await supabase
+                .from('payments')
+                .insert({
+                  user_id: rzpSub.user_id,
+                  subscription_id: sub.id,
+                  gateway: 'razorpay',
+                  gateway_order_id: null,
+                  gateway_payment_id: rzpPaymentId,
+                  payment_method: finalMethod,
+                  amount,
+                  currency: 'INR',
+                  status: 'paid',
+                  paid_at: now.toISOString(),
+                  razorpay_subscription_id: rzpSubId,
+                  billing_cycle: Number(rzpSub.renewal_attempt_count) + 1
+                })
+                .select()
+                .single();
+
+              if (pRecord) {
+                const settings = await this.getSettings();
+                const invoiceId = await this.generateUniqueInvoiceId(settings.invoice_prefix || 'PRFX');
+                const gstPercent = Number(settings.gst || 18);
+                const base = amount / (1 + (gstPercent / 100));
+                const gst = amount - base;
+
+                await supabase.from('billing_invoices').insert({
+                  invoice_id: invoiceId,
+                  user_id: rzpSub.user_id,
+                  subscription_id: sub.id,
+                  payment_id: pRecord.id,
+                  plan_name: plan?.name || 'Extended Subscription Package',
+                  amount,
+                  gst: Number(gst.toFixed(2)),
+                  discount: 0.00,
+                  final_amount: amount,
+                  status: 'paid',
+                  invoice_date: now.toISOString()
+                });
+
+                // Send success email for auto-renewal
+                try {
+                  const { data: userData } = await supabase
+                    .from('users')
+                    .select('email, phone, user_roles(roles(code))')
+                    .eq('id', rzpSub.user_id)
+                    .maybeSingle();
+
+                  const { data: profileData } = await supabase
+                    .from('user_profiles')
+                    .select('first_name, last_name')
+                    .eq('user_id', rzpSub.user_id)
+                    .maybeSingle();
+
+                  const userEmail = userData?.email || '';
+                  const joinedRole = Array.isArray(userData?.user_roles) ? (userData?.user_roles as any[])[0]?.roles : (userData?.user_roles as any)?.roles;
+                  const userRole = (joinedRole as any)?.code || 'student';
+                  const userName = profileData ? `${profileData.first_name || ''} ${profileData.last_name || ''}`.trim() : 'Valued Student';
+
+                  const formatPaymentMethod = (methodStr: string | null) => {
+                    if (!methodStr) return 'Not available';
+                    const m = methodStr.toLowerCase().trim();
+                    if (m === 'upi') return 'UPI';
+                    if (m === 'card') return 'Card';
+                    if (m === 'netbanking') return 'Net Banking';
+                    if (m === 'wallet') return 'Wallet';
+                    if (m === 'emi') return 'EMI';
+                    if (m === 'bypass') return 'Promo Bypass';
+                    return methodStr.charAt(0).toUpperCase() + methodStr.slice(1);
+                  };
+
+                  const displayMethod = formatPaymentMethod(finalMethod);
+
+                  const { EmailService } = require('./email.service');
+                  await EmailService.sendSubscriptionSuccessEmail(rzpSub.user_id, userEmail, userName, {
+                    role: userRole === 'student' ? 'Student' : (userRole === 'aspirant' ? 'Aspirant' : 'Expert'),
+                    planName: plan?.name || 'Subscription Package',
+                    duration: sub.duration_type === 'lifetime' ? 'Lifetime' : `${(sub.duration_type || '').replace('m', '')} Month(s)`,
+                    startDate: startsAt.toISOString().split('T')[0],
+                    endDate: endsAt ? endsAt.toISOString().split('T')[0] : '—',
+                    amountPaid: String(amount),
+                    paymentMethod: displayMethod,
+                    paymentId: rzpPaymentId,
+                    invoiceNumber: invoiceId,
+                    autoRenew: true,
+                    couponCode: null,
+                    supportEmail: settings.support_email || 'support@prefix.com'
+                  });
+                } catch (emailErr: any) {
+                  console.error('[subscription.charged webhook] Failed to send renewal success email:', emailErr.message);
+                }
+              }
+
+              await supabase.from('subscription_audit_logs').insert({
+                user_id: rzpSub.user_id,
+                subscription_id: sub.id,
+                action: 'webhook_renewal_charged',
+                details: `Auto-renewal charge success: payment ${rzpPaymentId} for ${rzpSubId}. Amount: ₹${amount}.`
+              });
+            }
+          }
+          break;
+        }
+
+        case 'subscription.pending': {
+          const entity = payload.payload.subscription.entity;
+          const rzpSubId = entity.id as string;
+
+          const { data: rzpSub } = await supabase
+            .from('razorpay_subscriptions')
+            .select('subscription_id, user_id')
+            .eq('razorpay_subscription_id', rzpSubId)
+            .maybeSingle();
+
+          if (rzpSub) {
+            const settings = await this.getSettings();
+            const graceDays = Number(settings.grace_period || 3);
+            const gracePeriodEnd = new Date(Date.now() + graceDays * 24 * 60 * 60 * 1000);
+
+            await supabase
+              .from('user_subscriptions')
+              .update({ status: 'grace_period', grace_period_end: gracePeriodEnd.toISOString(), updated_at: new Date().toISOString() })
+              .eq('id', rzpSub.subscription_id);
+
+            await supabase
+              .from('razorpay_subscriptions')
+              .update({ auto_renew_status: 'pending', updated_at: new Date().toISOString() })
+              .eq('razorpay_subscription_id', rzpSubId);
+
+            await supabase.from('subscription_audit_logs').insert({
+              user_id: rzpSub.user_id,
+              subscription_id: rzpSub.subscription_id,
+              action: 'webhook_renewal_pending',
+              details: `Payment failed; grace period starts. Revokes after: ${gracePeriodEnd.toDateString()}.`
+            });
+          }
+          break;
+        }
+
+        case 'subscription.halted': {
+          const entity = payload.payload.subscription.entity;
+          const rzpSubId = entity.id as string;
+
+          const { data: rzpSub } = await supabase
+            .from('razorpay_subscriptions')
+            .select('subscription_id, user_id')
+            .eq('razorpay_subscription_id', rzpSubId)
+            .maybeSingle();
+
+          if (rzpSub) {
+            await supabase
+              .from('user_subscriptions')
+              .update({ status: 'expired', updated_at: new Date().toISOString() })
+              .eq('id', rzpSub.subscription_id);
+
+            await supabase
+              .from('razorpay_subscriptions')
+              .update({ auto_renew_status: 'halted', updated_at: new Date().toISOString() })
+              .eq('razorpay_subscription_id', rzpSubId);
+
+            await supabase.from('subscription_audit_logs').insert({
+              user_id: rzpSub.user_id,
+              subscription_id: rzpSub.subscription_id,
+              action: 'webhook_halted',
+              details: 'Subscription halted; retries exhausted. Revoking entitlements.'
+            });
+          }
+          break;
+        }
+
+        case 'subscription.cancelled': {
+          const entity = payload.payload.subscription.entity;
+          const rzpSubId = entity.id as string;
+
+          const { data: rzpSub } = await supabase
+            .from('razorpay_subscriptions')
+            .select('subscription_id, user_id')
+            .eq('razorpay_subscription_id', rzpSubId)
+            .maybeSingle();
+
+          if (rzpSub) {
+            await supabase
+              .from('user_subscriptions')
+              .update({ status: 'cancelled', cancelled_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+              .eq('id', rzpSub.subscription_id);
+
+            await supabase
+              .from('razorpay_subscriptions')
+              .update({ auto_renew_status: 'cancelled', updated_at: new Date().toISOString() })
+              .eq('razorpay_subscription_id', rzpSubId);
+
+            await supabase.from('subscription_audit_logs').insert({
+              user_id: rzpSub.user_id,
+              subscription_id: rzpSub.subscription_id,
+              action: 'webhook_cancelled',
+              details: 'Subscription cancelled successfully via webhook.'
+            });
+          }
+          break;
+        }
+
+        case 'subscription.completed': {
+          const entity = payload.payload.subscription.entity;
+          const rzpSubId = entity.id as string;
+
+          const { data: rzpSub } = await supabase
+            .from('razorpay_subscriptions')
+            .select('subscription_id, user_id')
+            .eq('razorpay_subscription_id', rzpSubId)
+            .maybeSingle();
+
+          if (rzpSub) {
+            await supabase
+              .from('user_subscriptions')
+              .update({ status: 'expired', auto_renew: false, updated_at: new Date().toISOString() })
+              .eq('id', rzpSub.subscription_id);
+
+            await supabase
+              .from('razorpay_subscriptions')
+              .update({ auto_renew_status: 'completed', auto_renew_enabled: false, updated_at: new Date().toISOString() })
+              .eq('razorpay_subscription_id', rzpSubId);
+
+            await supabase.from('subscription_audit_logs').insert({
+              user_id: rzpSub.user_id,
+              subscription_id: rzpSub.subscription_id,
+              action: 'webhook_completed',
+              details: `Subscription completed (all billing cycles exhausted). Razorpay subscription: ${rzpSubId}.`
+            });
+          }
+          break;
+        }
+
+        default:
+          console.log(`[WEBHOOK] Unhandled event type: ${eventType} (event_id: ${eventId})`);
+          break;
+      }
+
+      // Mark event as processed
+      await supabase
+        .from('razorpay_webhook_events')
+        .update({ processed: true, processed_at: new Date().toISOString() })
+        .eq('event_id', eventId);
+
+      // Mark job as completed
+      await supabase
+        .from('webhook_processing_jobs')
+        .update({
+          status: 'completed',
+          processed_at: new Date().toISOString(),
+          locked_at: null,
+          last_error: null
+        })
+        .eq('job_id', jobId);
+
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      await supabase
+        .from('razorpay_webhook_events')
+        .update({ error_message: message })
+        .eq('event_id', eventId);
+
+      const maxAttempts = 5;
+      if (attemptCount >= maxAttempts) {
+        await supabase
+          .from('webhook_processing_jobs')
+          .update({
+            status: 'dead_letter',
+            last_error: message,
+            locked_at: null
+          })
+          .eq('job_id', jobId);
+      } else {
+        const backoffSeconds = Math.pow(2, attemptCount) * 10;
+        const nextRetryAt = new Date(Date.now() + backoffSeconds * 1000);
+        await supabase
+          .from('webhook_processing_jobs')
+          .update({
+            status: 'failed',
+            last_error: message,
+            next_retry_at: nextRetryAt.toISOString(),
+            locked_at: null
+          })
+          .eq('job_id', jobId);
+      }
+
+      throw err;
+    }
+  }
+
+  /**
+   * Run daily cron routines for subscription expiry checks and reminders dispatch.
+   */
+  static async runDailySubscriptionCron(): Promise<{ expiredCount: number; reminderCount: number }> {
+    const supabase = createAdminClient();
+    const now = new Date();
+    const isoNow = now.toISOString();
+
+    // 1. Process expirations
+    const { data: expiredSubs, error: expErr } = await supabase
+      .from('user_subscriptions')
+      .select('id, user_id, plan_id, auto_renew')
+      .in('status', ['active', 'grace_period'])
+      .lt('ends_at', isoNow);
+
+    if (expErr) throw expErr;
+
+    let expiredCount = 0;
+    if (expiredSubs && expiredSubs.length > 0) {
+      for (const sub of expiredSubs) {
+        const { error: updErr } = await supabase
+          .from('user_subscriptions')
+          .update({
+            status: 'expired',
+            updated_at: isoNow
+          })
+          .eq('id', sub.id);
+
+        if (!updErr) {
+          expiredCount++;
+          // Audit log
+          await supabase.from('subscription_audit_logs').insert({
+            user_id: sub.user_id,
+            subscription_id: sub.id,
+            action: 'cron_expire',
+            details: `Subscription expired by daily cron check. Auto-renew status was: ${sub.auto_renew}.`
+          });
+        }
+      }
+    }
+
+    // 2. Process renewal reminders (subscriptions expiring in exactly 3 days)
+    const threeDaysFromNowStart = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
+    const threeDaysFromNowEnd = new Date(threeDaysFromNowStart.getTime() + 24 * 60 * 60 * 1000);
+
+    const { data: reminderSubs, error: remErr } = await supabase
+      .from('user_subscriptions')
+      .select('id, user_id, plan_id, subscription_plans(name)')
+      .eq('status', 'active')
+      .gte('ends_at', threeDaysFromNowStart.toISOString())
+      .lte('ends_at', threeDaysFromNowEnd.toISOString());
+
+    if (remErr) throw remErr;
+
+    let reminderCount = 0;
+    if (reminderSubs && reminderSubs.length > 0) {
+      for (const sub of reminderSubs) {
+        const planName = (sub as any).subscription_plans?.name || 'mock practice';
+        await supabase.from('subscription_audit_logs').insert({
+          user_id: sub.user_id,
+          subscription_id: sub.id,
+          action: 'reminder_dispatched',
+          details: `Subscription renewal reminder dispatched for plan "${planName}". Expiry in 3 days.`
+        });
+        reminderCount++;
+      }
+    }
+
+    return { expiredCount, reminderCount };
+  }
+}

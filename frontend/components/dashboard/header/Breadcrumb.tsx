@@ -1,0 +1,96 @@
+"use client";
+
+import React from "react";
+import { usePathname } from "next/navigation";
+import Link from "next/link";
+import { ChevronRight } from "lucide-react";
+
+interface BreadcrumbProps {
+  role: string;
+}
+
+export default function Breadcrumb({ role }: BreadcrumbProps) {
+  const pathname = usePathname();
+
+  const getBreadcrumbs = () => {
+    const paths = pathname.split("/").filter(Boolean);
+    const filteredPaths: string[] = [];
+
+    paths.forEach((path) => {
+      const lowerPath = path.toLowerCase();
+      const lowerRole = role.toLowerCase();
+      // Skip the role path segment to avoid duplication (e.g. ADMIN > ADMIN)
+      if (lowerPath === lowerRole) {
+        return;
+      }
+      filteredPaths.push(path);
+    });
+
+    const list = filteredPaths.map((path, index) => {
+      const origIndex = paths.indexOf(path);
+      const href = "/" + paths.slice(0, origIndex + 1).join("/");
+      const label = path.toLowerCase() === "users" 
+        ? "User Management" 
+        : path
+            .replace(/-/g, " ")
+            .replace(/\b\w/g, (char) => char.toUpperCase());
+
+      const isLast = index === filteredPaths.length - 1;
+
+      return { label, href, isLast };
+    });
+
+    // Check if we are on one of the 'More' sub-modules
+    const moreSubRoutes = ["coupons", "subscriptions", "content", "drivers"];
+    const currentSubRoute = paths[1]; // e.g. "coupons"
+    
+    if (
+      paths[0]?.toLowerCase() === "admin" && 
+      currentSubRoute && 
+      moreSubRoutes.includes(currentSubRoute.toLowerCase())
+    ) {
+      // Insert 'More' before the last item (e.g. ADMIN > MORE > COUPONS)
+      const moreCrumb = {
+        label: "More",
+        href: "/admin/more",
+        isLast: false,
+      };
+      if (list.length > 0) {
+        list.splice(list.length - 1, 0, moreCrumb);
+      }
+    }
+
+    return list;
+  };
+
+  const breadcrumbs = getBreadcrumbs();
+
+  return (
+    <div className="hidden sm:flex items-center gap-1.5 text-[10px] font-medium text-[#7A8EAC] select-none uppercase tracking-wider">
+      <Link href={`/${role.toLowerCase()}`} className="hover:text-white transition-colors font-semibold text-[#7A8EAC]">
+        {role}
+      </Link>
+      {breadcrumbs.length > 0 && <span className="text-slate-600 mx-0.5">›</span>}
+      {breadcrumbs.map((crumb, index) => (
+        <React.Fragment key={crumb.href}>
+          {index > 0 && <span className="text-slate-600 mx-0.5">›</span>}
+          {crumb.isLast ? (
+            <Link
+              href={crumb.href}
+              className="text-white font-bold truncate max-w-[120px] tracking-wide hover:text-white transition-colors"
+            >
+              {crumb.label}
+            </Link>
+          ) : (
+            <Link
+              href={crumb.href}
+              className="hover:text-white transition-colors truncate max-w-[120px]"
+            >
+              {crumb.label}
+            </Link>
+          )}
+        </React.Fragment>
+      ))}
+    </div>
+  );
+}
