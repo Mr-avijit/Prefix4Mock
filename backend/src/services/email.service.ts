@@ -1,4 +1,4 @@
-import nodemailer from "nodemailer";
+import nodemailer, { Transporter } from "nodemailer";
 import { getAdminClient } from "../config/supabase";
 import { getSignupSuccessTemplate } from "../email/templates/signup-success";
 import { getVerificationOtpTemplate } from "../email/templates/verification-otp";
@@ -8,9 +8,9 @@ import { getAccountBlockedTemplate } from "../email/templates/account-blocked";
 import { getOnboardingCompleteTemplate } from "../email/templates/onboarding-complete";
 
 // Centralized SMTP transporter instance
-let transporterInstance: nodemailer.Transporter | null = null;
+let transporterInstance: Transporter | null = null;
 
-function getTransporter(): nodemailer.Transporter {
+function getTransporter(): Transporter {
   if (transporterInstance) {
     return transporterInstance;
   }
