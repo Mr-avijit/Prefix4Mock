@@ -32,6 +32,8 @@ function validateRequiredPublicEnv(value: string | undefined, keyName: string): 
   return value;
 }
 
+import { getCanonicalBackendOrigin } from "../api-config";
+
 // Client-accessible environment variables (must use static literals for compile-time bundling)
 export const PUBLIC_ENV = {
   SUPABASE_URL: validateRequiredPublicEnv(
@@ -43,7 +45,8 @@ export const PUBLIC_ENV = {
     "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"
   ),
   APP_URL: process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
-  API_BASE_URL: process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:4000/api",
+  BACKEND_URL: getCanonicalBackendOrigin(),
+  API_BASE_URL: getCanonicalBackendOrigin(),
   RAZORPAY_KEY_ID: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "",
 };
 
@@ -57,7 +60,13 @@ export const SERVER_ENV = {
   },
   get RAZORPAY_WEBHOOK_SECRET() {
     return process.env.RAZORPAY_WEBHOOK_SECRET || "";
-  }
+  },
+  get APP_SESSION_SECRET() {
+    return process.env.APP_SESSION_SECRET || "";
+  },
+  get JWT_ACCESS_SECRET() {
+    return process.env.JWT_ACCESS_SECRET || process.env.APP_SESSION_SECRET || "";
+  },
 };
 
 

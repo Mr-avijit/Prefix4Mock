@@ -11,7 +11,7 @@ export class EmailService {
     html: string
   ): Promise<boolean> {
     try {
-      const res = await fetch(`${PUBLIC_ENV.API_BASE_URL}/notifications/email`, {
+      const res = await fetch(`${PUBLIC_ENV.API_BASE_URL}/api/notifications/email`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ to, subject, html }),

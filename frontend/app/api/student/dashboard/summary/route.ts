@@ -78,7 +78,7 @@ export async function GET(request: NextRequest) {
 
     let totalSeconds = 0;
     if (sessionsTime) {
-      sessionsTime.forEach((s) => {
+      sessionsTime.forEach((s: any) => {
         totalSeconds += s.time_spent_seconds || 0;
       });
     }

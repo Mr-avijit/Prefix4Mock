@@ -1,6 +1,6 @@
 "use server";
 
-import { createClient, createAdminClient } from "@/lib/supabase/server";
+import { createClient, createAdminClient, getAuthenticatedUser } from "@/lib/supabase/server";
 import { EmailService } from "@/lib/services/email.service";
 
 
@@ -69,9 +69,9 @@ export interface UserListItem {
  */
 async function verifyAdmin(): Promise<boolean> {
   try {
-    const client = await createClient();
-    const { data: { user }, error } = await client.auth.getUser();
-    if (error || !user) return false;
+    const user = await getAuthenticatedUser();
+    if (!user) return false;
+    if (user.role === "admin") return true;
 
     const adminClient = createAdminClient();
     const { data: roleData } = await adminClient

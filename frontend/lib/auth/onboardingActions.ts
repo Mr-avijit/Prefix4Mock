@@ -1,6 +1,6 @@
 "use server";
 
-import { createClient, createAdminClient } from "@/lib/supabase/server";
+import { createClient, createAdminClient, getAuthenticatedUser } from "@/lib/supabase/server";
 import { EmailService } from "@/lib/services/email.service";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -109,13 +109,9 @@ export async function getOnboardingState(): Promise<{
   error?: string;
 }> {
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-      error: userErr,
-    } = await supabase.auth.getUser();
+    const user = await getAuthenticatedUser();
 
-    if (userErr || !user) {
+    if (!user) {
       return { success: false, error: "Authentication required." };
     }
 
@@ -173,6 +169,7 @@ export async function getOnboardingState(): Promise<{
     }
 
     const onboardingCompleted =
+      user.onboardingCompleted ||
       user.user_metadata?.onboarding_completed === true ||
       profile?.onboarding_completed === true;
 
@@ -209,13 +206,9 @@ export async function saveStudentOnboardingData(
   data: StudentOnboardingData
 ): Promise<ActionResponse> {
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-      error: userErr,
-    } = await supabase.auth.getUser();
+    const user = await getAuthenticatedUser();
 
-    if (userErr || !user) {
+    if (!user) {
       return { success: false, error: "Session expired. Please sign in again." };
     }
 
@@ -287,13 +280,9 @@ export async function saveAspirantOnboardingData(
   data: AspirantOnboardingData
 ): Promise<ActionResponse> {
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-      error: userErr,
-    } = await supabase.auth.getUser();
+    const user = await getAuthenticatedUser();
 
-    if (userErr || !user) {
+    if (!user) {
       return { success: false, error: "Session expired. Please sign in again." };
     }
 
@@ -354,13 +343,9 @@ export async function saveExpertOnboardingData(
   data: ExpertOnboardingData
 ): Promise<ActionResponse> {
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-      error: userErr,
-    } = await supabase.auth.getUser();
+    const user = await getAuthenticatedUser();
 
-    if (userErr || !user) {
+    if (!user) {
       return { success: false, error: "Session expired. Please sign in again." };
     }
 
@@ -426,13 +411,9 @@ export async function saveExpertOnboardingData(
 
 export async function completeOnboarding(): Promise<ActionResponse> {
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-      error: userErr,
-    } = await supabase.auth.getUser();
+    const user = await getAuthenticatedUser();
 
-    if (userErr || !user) {
+    if (!user) {
       return { success: false, error: "Session expired." };
     }
 
@@ -441,14 +422,6 @@ export async function completeOnboarding(): Promise<ActionResponse> {
     if (!authCheck.approved) {
       return { success: false, error: authCheck.error };
     }
-
-    // Update user auth metadata
-    await supabase.auth.updateUser({
-      data: {
-        onboarding_completed: true,
-        onboarding_step: "completed",
-      },
-    });
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const adminSupabase = createAdminClient() as any;
@@ -465,6 +438,15 @@ export async function completeOnboarding(): Promise<ActionResponse> {
     } catch {
       // Graceful update fallback if DB column migration is pending
     }
+
+    try {
+      await adminSupabase
+        .from("users")
+        .update({
+          onboarding_completed: true,
+        })
+        .eq("id", user.id);
+    } catch (_) {}
 
     // Trigger onboarding completion email for students with verification details
     try {
@@ -514,13 +496,9 @@ export async function searchSchoolsAction(searchTerm: string): Promise<{
   error?: string;
 }> {
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-      error: userErr,
-    } = await supabase.auth.getUser();
+    const user = await getAuthenticatedUser();
 
-    if (userErr || !user) {
+    if (!user) {
       return { success: false, error: "Authentication required." };
     }
 

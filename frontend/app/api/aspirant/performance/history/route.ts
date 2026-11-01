@@ -38,7 +38,7 @@ export async function GET(request: NextRequest) {
     let runningCount = 0;
     let abandonedCount = 0;
     if (sessionCounts) {
-      sessionCounts.forEach((s) => {
+      sessionCounts.forEach((s: any) => {
         if (["created", "active", "paused"].includes(s.status)) {
           runningCount++;
         } else if (["abandoned", "expired"].includes(s.status)) {
@@ -203,7 +203,7 @@ export async function GET(request: NextRequest) {
 
     let w1Secs = 0, w2Secs = 0, w3Secs = 0, w4Secs = 0;
     if (resultsData) {
-      resultsData.forEach((s) => {
+      resultsData.forEach((s: any) => {
         const time = s.submitted_at ? new Date(s.submitted_at).getTime() : 0;
         const spent = Number(s.time_spent_seconds || 0);
         if (time >= w1Limit) {
@@ -236,7 +236,7 @@ export async function GET(request: NextRequest) {
       });
     } else if (filter === "recent") {
       const thirtyDaysAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
-      filteredList = filteredList.filter((s) => (s.submitted_at ? new Date(s.submitted_at).getTime() : 0) >= thirtyDaysAgo);
+      filteredList = filteredList.filter((s: any) => (s.submitted_at ? new Date(s.submitted_at).getTime() : 0) >= thirtyDaysAgo);
     }
 
     if (search !== "") {

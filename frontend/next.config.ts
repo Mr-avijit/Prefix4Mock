@@ -6,13 +6,27 @@ const nextConfig: NextConfig = {
     workerThreads: false,
   },
   async rewrites() {
-    const backendUrl = process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/api\/?$/, "") || "http://localhost:4000";
-    return [
-      {
-        source: "/api/:path*",
-        destination: `${backendUrl}/api/:path*`,
-      },
-    ];
+    const rawBackendUrl =
+      process.env.BACKEND_URL ||
+      process.env.NEXT_PUBLIC_BACKEND_URL ||
+      process.env.NEXT_PUBLIC_API_BASE_URL ||
+      "http://localhost:4000";
+    let origin = rawBackendUrl.trim().replace(/\/+$/, "");
+    while (origin.endsWith("/api")) {
+      origin = origin.slice(0, -4).replace(/\/+$/, "");
+    }
+    const backendOrigin = origin || "http://localhost:4000";
+
+    return {
+      beforeFiles: [
+        {
+          source: "/api/:path*",
+          destination: `${backendOrigin}/api/:path*`,
+        },
+      ],
+      afterFiles: [],
+      fallback: [],
+    };
   },
 };
 

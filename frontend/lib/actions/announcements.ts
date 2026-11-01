@@ -1,6 +1,6 @@
 "use server";
 
-import { createClient, createAdminClient } from "@/lib/supabase/server";
+import { createClient, createAdminClient, getAuthenticatedUser } from "@/lib/supabase/server";
 import {
   AnnouncementItem,
   AnnouncementPriority,
@@ -16,25 +16,23 @@ import {
  * Ensures user is an admin before executing administrative actions.
  */
 async function verifyAdminAccess() {
-  const supabase = await createClient();
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  const user = await getAuthenticatedUser();
 
-  if (authError || !user) {
+  if (!user) {
     throw new Error("Unauthorized: Authentication required.");
   }
 
-  // Check user role
-  const { data: userRole } = await supabase
-    .from("user_roles")
-    .select("roles!inner(code)")
-    .eq("user_id", user.id)
-    .single();
+  if (user.role !== "admin") {
+    // Check user role in database
+    const adminClient = createAdminClient();
+    const { data: userRole } = await adminClient
+      .from("user_roles")
+      .select("roles!inner(code)")
+      .eq("user_id", user.id)
+      .single();
 
-  const roleCode = (userRole as any)?.roles?.code;
-  if (roleCode !== "admin") {
-    // Check fallback user metadata
-    const metaRole = user.user_metadata?.role;
-    if (metaRole !== "admin") {
+    const roleCode = (userRole as any)?.roles?.code;
+    if (roleCode !== "admin") {
       throw new Error("Forbidden: Admin access required.");
     }
   }
@@ -727,12 +725,13 @@ export async function getAnnouncementAnalytics(announcementId: string): Promise<
  * USER-FACING: Fetch authorized announcements for current logged-in user
  */
 export async function getUserAnnouncements(filters: UserAnnouncementFilters = {}) {
-  const supabase = await createClient();
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  const user = await getAuthenticatedUser();
 
-  if (authError || !user) {
+  if (!user) {
     throw new Error("Authentication required.");
   }
+
+  const supabase = createAdminClient();
 
   // Get User Role & Profile attributes for database targeting match
   const { data: userRoles } = await supabase
@@ -897,8 +896,7 @@ export async function getUserAnnouncements(filters: UserAnnouncementFilters = {}
  * USER-FACING: Mark announcement as read
  */
 export async function markAnnouncementAsRead(announcementId: string) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getAuthenticatedUser();
 
   if (!user) return { success: false };
 
@@ -914,8 +912,7 @@ export async function markAnnouncementAsRead(announcementId: string) {
  * USER-FACING: Acknowledge announcement ("I Understand")
  */
 export async function acknowledgeAnnouncement(announcementId: string) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getAuthenticatedUser();
 
   if (!user) return { success: false };
 

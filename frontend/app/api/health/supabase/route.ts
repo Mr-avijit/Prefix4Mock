@@ -9,25 +9,9 @@ export async function GET() {
   try {
     const supabase = await createClient();
 
-    // 1. Check GoTrue (Auth) connection.
-    // Always available on Supabase, independent of database tables.
-    const { error: authError } = await supabase.auth.getSession();
-
-    if (authError) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Authentication service returned an error. Check publishable keys.",
-        },
-        { status: 500 }
-      );
-    }
-
-    // 2. Perform a lightweight PostgREST ping to check database API access.
-    // If it successfully reaches the server, it will return a PG 42P01 error (table not found)
-    // or a 401/403 (unauthorized/invalid API key).
-    // If the project URL is invalid or network is unreachable, it will throw a fetch error.
-    const { error: dbError } = await supabase.from("connection_ping").select("*").limit(1);
+    // Perform a lightweight PostgREST ping to check database API access.
+    // If it successfully reaches the server, it verifies credentials and network connectivity.
+    const { error: dbError } = await supabase.from("roles").select("id").limit(1);
 
     if (dbError && dbError.message.includes("fetch")) {
       return NextResponse.json(

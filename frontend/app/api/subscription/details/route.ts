@@ -41,7 +41,7 @@ export async function GET() {
       razorpay_mode: 'test'
     };
     if (settingsRows) {
-      settingsRows.forEach(item => {
+      settingsRows.forEach((item: any) => {
         let val: any = item.value;
         if (typeof val === 'string') {
           try { val = JSON.parse(val); } catch {}
@@ -74,7 +74,7 @@ export async function GET() {
       .order('created_at', { ascending: false });
 
     // Find primary active subscription
-    const activeSub = userSubs?.find(s =>
+    const activeSub = userSubs?.find((s: any) =>
       ['active', 'grace_period', 'renewal_pending', 'cancel_at_period_end'].includes(s.status)
     ) || userSubs?.[0];
 
@@ -285,7 +285,7 @@ export async function GET() {
       return method.charAt(0).toUpperCase() + method.slice(1);
     };
 
-    const formattedPayments = (payments || []).map(p => ({
+    const formattedPayments = (payments || []).map((p: any) => ({
       id: p.id,
       payment_id: p.gateway_payment_id || p.id || '—',
       gateway: p.gateway || 'Razorpay',

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { useAuth } from "@/components/shared/AuthProvider";
 import { Cpu, HardDrive, Zap, RotateCw, Mail, CreditCard, ShieldAlert, CheckCircle2, Sparkles } from "lucide-react";
 
 interface DriverConfig {
@@ -80,6 +81,7 @@ const DEFAULT_DRIVERS: DriverConfig[] = [
 
 export default function DriverManagementClient() {
   const supabase = createClient();
+  const { user: currentAuthUser } = useAuth();
   const [drivers, setDrivers] = useState<DriverConfig[]>(DEFAULT_DRIVERS);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -126,7 +128,6 @@ export default function DriverManagementClient() {
     setSuccess(null);
 
     try {
-      const { data: { user } } = await supabase.auth.getUser();
       const matched = drivers.find((d) => d.key === key);
       if (!matched) return;
 
@@ -134,7 +135,7 @@ export default function DriverManagementClient() {
         key: key,
         value: { active: newActive, future: matched.future },
         is_public: false,
-        updated_by: user?.id || null,
+        updated_by: currentAuthUser?.id || null,
         updated_at: new Date().toISOString(),
       };
 

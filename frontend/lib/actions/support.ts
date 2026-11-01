@@ -1,6 +1,6 @@
 "use server";
 
-import { createClient, createAdminClient } from "@/lib/supabase/server";
+import { createClient, createAdminClient, getAuthenticatedUser as getAuthUser } from "@/lib/supabase/server";
 import {
   HelpCategory,
   HelpArticle,
@@ -21,18 +21,18 @@ import {
  * Helper to verify Admin authorization
  */
 async function verifyAdminAccess() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
+  const user = await getAuthUser();
 
-  if (authError || !user) {
+  if (!user) {
     throw new Error("Unauthorized: Authentication required.");
   }
 
-  // Check user_roles table first
-  const { data: userRole } = await supabase
+  if (user.role === "admin") {
+    return user;
+  }
+
+  const adminClient = createAdminClient();
+  const { data: userRole } = await adminClient
     .from("user_roles")
     .select("roles!inner(code)")
     .eq("user_id", user.id)
@@ -43,11 +43,6 @@ async function verifyAdminAccess() {
     return user;
   }
 
-  // Check user metadata fallback
-  if (user.user_metadata?.role === "admin") {
-    return user;
-  }
-
   throw new Error("Forbidden: Admin access required.");
 }
 
@@ -55,11 +50,7 @@ async function verifyAdminAccess() {
  * Helper to get current authenticated user or return null
  */
 async function getAuthenticatedUser() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  return user || null;
+  return getAuthUser();
 }
 
 /**

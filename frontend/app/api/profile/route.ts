@@ -359,16 +359,6 @@ export async function PUT(request: NextRequest) {
       }
     }
 
-    // 4. Optionally sync metadata to auth.users if avatar or display_name updated
-    if (display_name || avatar_url) {
-      await supabase.auth.updateUser({
-        data: {
-          ...(display_name ? { display_name, full_name: display_name } : {}),
-          ...(avatar_url ? { avatar_url } : {}),
-        },
-      });
-    }
-
     return NextResponse.json({
       success: true,
       message: "Profile updated successfully",

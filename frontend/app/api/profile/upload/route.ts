@@ -100,11 +100,6 @@ export async function POST(request: NextRequest) {
       .update({ avatar_url: avatarUrl, updated_at: new Date().toISOString() })
       .eq("user_id", user.id);
 
-    // Also update auth user metadata
-    await supabase.auth.updateUser({
-      data: { avatar_url: avatarUrl },
-    });
-
     return NextResponse.json({
       success: true,
       avatar_url: avatarUrl,

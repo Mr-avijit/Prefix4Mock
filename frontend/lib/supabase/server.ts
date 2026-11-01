@@ -11,10 +11,12 @@ import { Database } from "@/types/database";
 export async function createClient() {
   const reqHeaders = await headers();
   const authHeader = reqHeaders.get("authorization");
+  const cookieStore = await cookies();
 
+  let client: any;
   if (authHeader && authHeader.startsWith("Bearer ")) {
     const token = authHeader.substring(7);
-    return createServerClient<Database>(
+    client = createServerClient<Database>(
       PUBLIC_ENV.SUPABASE_URL,
       PUBLIC_ENV.SUPABASE_PUBLISHABLE_KEY,
       {
@@ -31,32 +33,83 @@ export async function createClient() {
         }
       }
     );
+  } else {
+    client = createServerClient<Database>(
+      PUBLIC_ENV.SUPABASE_URL,
+      PUBLIC_ENV.SUPABASE_PUBLISHABLE_KEY,
+      {
+        cookies: {
+          getAll() {
+            return cookieStore.getAll();
+          },
+          setAll(cookiesToSet) {
+            try {
+              cookiesToSet.forEach(({ name, value, options }) =>
+                cookieStore.set(name, value, options)
+              );
+            } catch {
+              // The `setAll` method was called from a Server Component.
+              // This can be ignored if you have middleware refreshing
+              // user sessions.
+            }
+          },
+        },
+      }
+    );
   }
 
-  const cookieStore = await cookies();
-
-  return createServerClient<Database>(
-    PUBLIC_ENV.SUPABASE_URL,
-    PUBLIC_ENV.SUPABASE_PUBLISHABLE_KEY,
-    {
-      cookies: {
-        getAll() {
-          return cookieStore.getAll();
+  // Intercept auth.getUser and auth.getSession to resolve through native backend JWT
+  const originalGetUser = client.auth.getUser.bind(client.auth);
+  client.auth.getUser = async (jwt?: string) => {
+    const authUser = await getAuthenticatedUser();
+    if (authUser) {
+      return {
+        data: {
+          user: {
+            id: authUser.id,
+            email: authUser.email,
+            phone: authUser.phone || "",
+            role: authUser.role,
+            aud: "authenticated",
+            app_metadata: { provider: "custom", role: authUser.role },
+            user_metadata: authUser.user_metadata || {},
+            created_at: new Date().toISOString(),
+          },
         },
-        setAll(cookiesToSet) {
-          try {
-            cookiesToSet.forEach(({ name, value, options }) =>
-              cookieStore.set(name, value, options)
-            );
-          } catch {
-            // The `setAll` method was called from a Server Component.
-            // This can be ignored if you have middleware refreshing
-            // user sessions.
-          }
-        },
-      },
+        error: null,
+      };
     }
-  );
+    return originalGetUser(jwt);
+  };
+
+  const originalGetSession = client.auth.getSession.bind(client.auth);
+  client.auth.getSession = async () => {
+    const authUser = await getAuthenticatedUser();
+    if (authUser) {
+      return {
+        data: {
+          session: {
+            access_token: "",
+            token_type: "bearer",
+            user: {
+              id: authUser.id,
+              email: authUser.email,
+              phone: authUser.phone || "",
+              role: authUser.role,
+              aud: "authenticated",
+              app_metadata: { provider: "custom", role: authUser.role },
+              user_metadata: authUser.user_metadata || {},
+              created_at: new Date().toISOString(),
+            },
+          },
+        },
+        error: null,
+      };
+    }
+    return originalGetSession();
+  };
+
+  return client;
 }
 
 /**
@@ -74,4 +127,151 @@ export function createAdminClient() {
       },
     }
   );
+}
+
+export interface ServerAuthUser {
+  id: string;
+  email: string;
+  phone?: string | null;
+  role: string;
+  accountStatus: string;
+  onboardingCompleted: boolean;
+  user_metadata?: Record<string, any>;
+}
+
+import crypto from "crypto";
+import { getCanonicalBackendOrigin } from "../api-config";
+
+/**
+ * Authoritatively resolves the current authenticated user in Server Actions and Route Handlers.
+ * Evaluates:
+ * 1. Bearer token in Authorization header.
+ * 2. Native JWT Access Token (app_access_token or app_session cookie).
+ * 3. Transparent server-side refresh via app_refresh_token if access token expired.
+ * (Zero dependency on Supabase GoTrue Auth)
+ */
+export async function getAuthenticatedUser(): Promise<ServerAuthUser | null> {
+  let token: string | null = null;
+
+  try {
+    const reqHeaders = await headers();
+    const authHeader = reqHeaders.get("authorization");
+    if (authHeader && authHeader.startsWith("Bearer ")) {
+      token = authHeader.substring(7).trim();
+    }
+  } catch (_) {}
+
+  const cookieStore = await cookies();
+  if (!token) {
+    token = cookieStore.get("app_access_token")?.value || cookieStore.get("app_session")?.value || null;
+  }
+
+  const secrets = [
+    SERVER_ENV.JWT_ACCESS_SECRET,
+    SERVER_ENV.APP_SESSION_SECRET,
+    process.env.JWT_ACCESS_SECRET,
+    process.env.APP_SESSION_SECRET,
+  ].filter(Boolean) as string[];
+
+  if (token && token.includes(".")) {
+    try {
+      const parts = token.split(".");
+      if (parts.length === 3) {
+        const [headerB64, payloadB64, sigB64] = parts;
+        const payloadJson = Buffer.from(payloadB64, "base64url").toString("utf-8");
+        const payload = JSON.parse(payloadJson);
+
+        // Verify cryptographic signature against configured secrets
+        const dataToVerify = `${headerB64}.${payloadB64}`;
+        let isSignatureValid = false;
+
+        for (const secret of secrets) {
+          const expectedSig = crypto
+            .createHmac("sha256", secret)
+            .update(dataToVerify)
+            .digest("base64url");
+          if (crypto.timingSafeEqual(Buffer.from(sigB64), Buffer.from(expectedSig))) {
+            isSignatureValid = true;
+            break;
+          }
+        }
+
+        if (isSignatureValid && payload.sub && (!payload.exp || payload.exp * 1000 > Date.now())) {
+          return {
+            id: payload.sub,
+            email: payload.email || "",
+            phone: null,
+            role: payload.role || "student",
+            accountStatus: payload.accountStatus || "active",
+            onboardingCompleted: Boolean(payload.onboardingCompleted),
+            user_metadata: {
+              role: payload.role,
+              account_status: payload.accountStatus,
+              onboarding_completed: payload.onboardingCompleted,
+            },
+          };
+        }
+      }
+    } catch {
+      // Signature verification failed or malformed token
+    }
+  }
+
+  // 4. If access token is expired or missing, attempt transparent refresh using app_refresh_token
+  const refreshToken = cookieStore.get("app_refresh_token")?.value;
+  if (refreshToken) {
+    try {
+      const backendOrigin = getCanonicalBackendOrigin();
+      const res = await fetch(`${backendOrigin}/api/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken }),
+        cache: "no-store",
+      });
+
+      if (res.ok) {
+        const json = await res.json();
+        const data = json.data;
+        if (data?.accessToken && data?.user) {
+          // Update cookieStore with new access token
+          try {
+            cookieStore.set("app_access_token", data.accessToken, {
+              httpOnly: true,
+              secure: process.env.NODE_ENV === "production",
+              sameSite: "lax",
+              path: "/",
+              maxAge: 15 * 60,
+            });
+            cookieStore.set("app_session", data.accessToken, {
+              httpOnly: true,
+              secure: process.env.NODE_ENV === "production",
+              sameSite: "lax",
+              path: "/",
+              maxAge: 15 * 60,
+            });
+          } catch (_) {
+            // Read-only cookie context in some Server Component phases
+          }
+
+          return {
+            id: data.user.id,
+            email: data.user.email || "",
+            phone: null,
+            role: data.user.role || "student",
+            accountStatus: data.user.accountStatus || "active",
+            onboardingCompleted: Boolean(data.user.onboardingCompleted),
+            user_metadata: {
+              role: data.user.role,
+              account_status: data.user.accountStatus,
+              onboarding_completed: data.user.onboardingCompleted,
+            },
+          };
+        }
+      }
+    } catch (_) {
+      // Refresh network failure
+    }
+  }
+
+  return null;
 }

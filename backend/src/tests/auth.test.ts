@@ -2,6 +2,7 @@ import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import { GoogleAuthService } from "../services/google-auth.service";
 import { SessionService } from "../services/session.service";
+import { OtpService } from "../services/otp.service";
 import { authenticateToken } from "../middleware/auth.middleware";
 import { requireRole } from "../middleware/role.middleware";
 import { config } from "../config/env";
@@ -364,6 +365,228 @@ async function runAllTests() {
   };
   await CronController.runSubscriptionExpiry(cronReqMissing, cronResMissing);
   assert(cronMissingStatus === 401, "Cron trigger with missing authorization rejected with 401 (fail-closed)");
+
+  // ─────────────────────────────────────────────────────────────
+  // 7. Native Email OTP Cryptography & Challenge Lifecycle Tests
+  // ─────────────────────────────────────────────────────────────
+  console.log("\n🔹 Test Suite 7: Native Email OTP Cryptography & Challenge Lifecycle");
+
+  // A. Crypto utilities unit tests
+  const otpCode = OtpService.generateOtpCode();
+  assert(/^\d{6}$/.test(otpCode), "OTP generated as 6-digit numeric string");
+
+  const salt1 = OtpService.generateSalt();
+  const salt2 = OtpService.generateSalt();
+  assert(salt1.length === 32 && salt1 !== salt2, "Cryptographic salt is 32-character hex and random");
+
+  const hashA = OtpService.hashOtp("123456", salt1);
+  const hashB = OtpService.hashOtp("123456", salt1);
+  const hashC = OtpService.hashOtp("123456", salt2);
+  assert(hashA === hashB, "HMAC-SHA256 OTP hashing is deterministic for identical secret + salt");
+  assert(hashA !== hashC, "HMAC-SHA256 OTP hash varies per unique salt");
+
+  const { ipHash, uaHash } = OtpService.hashClientContext("192.168.1.100", "Mozilla/5.0 TestBrowser");
+  assert(typeof ipHash === "string" && ipHash.length === 64, "Client IP hashed with SHA-256 for privacy");
+  assert(typeof uaHash === "string" && uaHash.length === 64, "User-Agent hashed with SHA-256 for privacy");
+
+  // B. Challenge issuance & database lifecycle
+  const testOtpEmail = "test.otp.suite@prefix4mock.test";
+  // Clean up any stale records before starting
+  await adminClient.from("auth_otps").delete().eq("email", testOtpEmail);
+
+  const issueResult1 = await OtpService.issueOtpChallenge({
+    email: testOtpEmail,
+    purpose: "signin",
+    ip: "127.0.0.1",
+    userAgent: "AutomatedTestRunner/1.0",
+  });
+  assert(issueResult1.success === true && !!issueResult1.otp, "First OTP challenge successfully issued");
+  assert(/^\d{6}$/.test(issueResult1.otp || ""), "Issued challenge returned valid 6-digit OTP code");
+
+  // C. Resend cooldown test (immediate second request must be rejected)
+  const issueResultCooldown = await OtpService.issueOtpChallenge({
+    email: testOtpEmail,
+    purpose: "signin",
+    ip: "127.0.0.1",
+    userAgent: "AutomatedTestRunner/1.0",
+  });
+  assert(
+    issueResultCooldown.success === false && issueResultCooldown.error === "cooldown",
+    "Immediate second OTP request blocked by 60-second resend cooldown"
+  );
+
+  // D. Incorrect OTP verification & attempt decrement
+  const wrongVerify = await OtpService.verifyOtpChallenge({
+    email: testOtpEmail,
+    purpose: "signin",
+    token: "000000",
+  });
+  assert(
+    wrongVerify.success === false && wrongVerify.error === "incorrect_otp",
+    "Incorrect OTP code rejected with incorrect_otp error"
+  );
+  assert(wrongVerify.attemptsRemaining === 4, "Attempts remaining accurately decremented to 4");
+
+  // Exhaust remaining 4 attempts to trigger lockout
+  await OtpService.verifyOtpChallenge({ email: testOtpEmail, purpose: "signin", token: "000001" });
+  await OtpService.verifyOtpChallenge({ email: testOtpEmail, purpose: "signin", token: "000002" });
+  await OtpService.verifyOtpChallenge({ email: testOtpEmail, purpose: "signin", token: "000003" });
+  const lockoutVerify = await OtpService.verifyOtpChallenge({
+    email: testOtpEmail,
+    purpose: "signin",
+    token: "000004",
+  });
+  assert(
+    lockoutVerify.success === false && lockoutVerify.error === "max_attempts_exceeded",
+    "OTP challenge locked out with max_attempts_exceeded after 5 incorrect attempts"
+  );
+
+  // Even the correct code is now rejected after lockout
+  const postLockoutVerify = await OtpService.verifyOtpChallenge({
+    email: testOtpEmail,
+    purpose: "signin",
+    token: issueResult1.otp!,
+  });
+  assert(postLockoutVerify.success === false, "Correct code rejected once max attempts exceeded");
+
+  // E. Single-use consumption test
+  // Invalidate previous challenges and issue a fresh one
+  await adminClient.from("auth_otps").update({ invalidated_at: new Date().toISOString() }).eq("email", testOtpEmail);
+
+  const issueResult2 = await OtpService.issueOtpChallenge({
+    email: testOtpEmail,
+    purpose: "signup",
+    ip: "127.0.0.1",
+    userAgent: "AutomatedTestRunner/1.0",
+  });
+  assert(issueResult2.success === true && !!issueResult2.otp, "Fresh OTP challenge issued for single-use verification test");
+
+  const validVerify = await OtpService.verifyOtpChallenge({
+    email: testOtpEmail,
+    purpose: "signup",
+    token: issueResult2.otp!,
+  });
+  assert(validVerify.success === true, "Valid OTP verified and consumed successfully");
+
+  // Attempt replay of the consumed OTP
+  const replayVerify = await OtpService.verifyOtpChallenge({
+    email: testOtpEmail,
+    purpose: "signup",
+    token: issueResult2.otp!,
+  });
+  assert(
+    replayVerify.success === false && replayVerify.error === "invalid_or_expired",
+    "Replay attack prevented: Consumed OTP cannot be reused (atomic single-use)"
+  );
+
+  // Clean up test OTPs
+  await adminClient.from("auth_otps").delete().eq("email", testOtpEmail);
+
+  // ─────────────────────────────────────────────────────────────
+  // 8. Session Rotation & Multi-Device Session Management Tests
+  // ─────────────────────────────────────────────────────────────
+  console.log("\n🔹 Test Suite 8: Session Rotation & Device Session Management");
+
+  if (realUser) {
+    const sessionUser: AuthenticatedUser = {
+      id: realUser.id,
+      email: realUser.email,
+      role: "student",
+      accountStatus: realUser.account_status,
+      onboardingCompleted: true,
+    };
+
+    // Create Device 1 session
+    const dev1Session = await SessionService.createSession(sessionUser, {
+      ip: "192.168.1.10",
+      headers: { "user-agent": "Prefix4Mock-MobileApp/1.0" },
+    } as any);
+
+    // Create Device 2 session
+    const dev2Session = await SessionService.createSession(sessionUser, {
+      ip: "192.168.1.20",
+      headers: { "user-agent": "Prefix4Mock-DesktopChrome/1.0" },
+    } as any);
+
+    assert(!!dev1Session.sessionId && !!dev2Session.sessionId, "Two distinct device sessions created");
+
+    // List user sessions
+    const activeSessions = await SessionService.getUserSessions(realUser.id, dev1Session.sessionId);
+    assert(activeSessions.length >= 2, "getUserSessions returned all active user sessions");
+
+    const currentFound = activeSessions.find((s) => s.id === dev1Session.sessionId);
+    const otherFound = activeSessions.find((s) => s.id === dev2Session.sessionId);
+    assert(currentFound?.isCurrent === true, "Current session correctly flagged as isCurrent = true");
+    assert(otherFound?.isCurrent === false, "Other device session correctly flagged as isCurrent = false");
+
+    // Test Session Rotation (prevent session fixation)
+    const rotated = await SessionService.rotateSession(dev1Session.token);
+    assert(rotated !== null && rotated.sessionId !== dev1Session.sessionId, "Session rotated to new session ID");
+
+    // Old token should now be invalid
+    const oldVerify = await SessionService.verifySessionToken(dev1Session.token);
+    assert(oldVerify === null, "Old session token revoked upon rotation");
+
+    // New token should be valid
+    const newVerify = await SessionService.verifySessionToken(rotated!.token);
+    assert(newVerify !== null && newVerify.id === realUser.id, "New rotated session token is valid");
+
+    // Test Revoke All Other Sessions (Logout All Devices)
+    await SessionService.revokeAllUserSessions(realUser.id, rotated!.sessionId);
+
+    // Device 2 session must now be revoked
+    const dev2Verify = await SessionService.verifySessionToken(dev2Session.token);
+    assert(dev2Verify === null, "Device 2 session revoked via revokeAllUserSessions");
+
+    // Current rotated session must still be active
+    const currentStillActive = await SessionService.verifySessionToken(rotated!.token);
+    assert(currentStillActive !== null, "Current active session preserved after revokeAllUserSessions");
+
+    // Clean up
+    await SessionService.revokeSession(rotated!.sessionId);
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // 9. Database link_or_create_email_user Atomic RPC & Idempotency
+  // ─────────────────────────────────────────────────────────────
+  console.log("\n🔹 Test Suite 9: Database link_or_create_email_user Atomic RPC & Idempotency");
+
+  const testNativeEmail = "test.native.user@prefix4mock.test";
+  // Clean up any stale user from previous runs
+  await adminClient.from("users").delete().eq("email", testNativeEmail);
+
+  // A. Create new native email user
+  const { data: newEmailUserData, error: newEmailUserError } = await adminClient.rpc("link_or_create_email_user", {
+    p_email: testNativeEmail,
+    p_purpose: "signup",
+  });
+
+  if (newEmailUserError) {
+    console.error("  [DEBUG] newEmailUserError:", newEmailUserError);
+  }
+
+  assert(!newEmailUserError && newEmailUserData && newEmailUserData.length > 0, "Native email user created via atomic RPC");
+  if (newEmailUserData && newEmailUserData.length > 0) {
+    const userRow = newEmailUserData[0];
+    assert(userRow.out_is_new_user === true, "New email user flagged as is_new_user = true");
+    assert(userRow.out_role === "student", "Default role assigned as student");
+    assert(userRow.out_account_status === "pending", "Initial account status set to pending for review");
+
+    // B. Call again with same email (Idempotency test)
+    const { data: repeatData, error: repeatError } = await adminClient.rpc("link_or_create_email_user", {
+      p_email: testNativeEmail,
+      p_purpose: "signin",
+    });
+
+    assert(!repeatError && repeatData && repeatData.length > 0, "Idempotent RPC call succeeded for existing email user");
+    if (repeatData && repeatData.length > 0) {
+      assert(repeatData[0].out_user_id === userRow.out_user_id, "Returned same user ID for existing email");
+      assert(repeatData[0].out_is_new_user === false, "Flagged is_new_user = false on subsequent call");
+    }
+
+    // Clean up
+    await adminClient.from("users").delete().eq("id", userRow.out_user_id);
+  }
 
   console.log("\n=======================================================");
   console.log(`  TEST RESULTS: ${passedTests} PASSED, ${failedTests} FAILED (TOTAL: ${totalTests})`);

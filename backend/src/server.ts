@@ -1,7 +1,10 @@
 import { createApp } from "./app";
-import { config } from "./config/env";
+import { config, validateEnv } from "./config/env";
 import { logger } from "./utils/logger";
 import { EmailService } from "./services/email.service";
+
+// Validate environment variables at application startup
+validateEnv();
 
 const app = createApp();
 const PORT = config.PORT || 4000;

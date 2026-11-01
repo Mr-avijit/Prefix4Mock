@@ -26,14 +26,25 @@ export interface BackendConfig {
   GOOGLE_CLIENT_SECRET: string;
   GOOGLE_CALLBACK_URL: string;
   APP_SESSION_SECRET: string;
+  APP_SESSION_TTL: string;
+  JWT_ACCESS_SECRET: string;
+  JWT_ACCESS_TTL: string;
+  JWT_REFRESH_PEPPER: string;
+  JWT_REFRESH_TTL: string;
+  JWT_REFRESH_ABSOLUTE_TTL: string;
+  JWT_ISSUER: string;
+  JWT_AUDIENCE: string;
   BACKEND_URL: string;
 }
+
+const rawBackendUrl = process.env.BACKEND_URL || process.env.BACKEND_BASE_URL || `http://localhost:${process.env.PORT || "4000"}`;
+const normalizedBackendUrl = rawBackendUrl.replace(/\/+$/, "").replace(/\/api\/?$/, "");
 
 export const config: BackendConfig = {
   PORT: parseInt(process.env.PORT || "4000", 10),
   NODE_ENV: process.env.NODE_ENV || "development",
-  FRONTEND_URL: process.env.FRONTEND_URL || process.env.APP_BASE_URL || "http://localhost:3000",
-  BACKEND_URL: process.env.BACKEND_URL || process.env.BACKEND_BASE_URL || `http://localhost:${process.env.PORT || "4000"}`,
+  FRONTEND_URL: (process.env.FRONTEND_URL || process.env.APP_BASE_URL || "http://localhost:3000").replace(/\/+$/, ""),
+  BACKEND_URL: normalizedBackendUrl,
   SUPABASE_URL: process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "",
   SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || "",
   SUPABASE_PUBLISHABLE_KEY: process.env.SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "",
@@ -50,25 +61,46 @@ export const config: BackendConfig = {
   CRON_SECRET: process.env.CRON_SECRET,
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || "",
   GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET || "",
-  GOOGLE_CALLBACK_URL: process.env.GOOGLE_CALLBACK_URL || `http://localhost:${process.env.PORT || "4000"}/api/auth/google/callback`,
-  APP_SESSION_SECRET: process.env.APP_SESSION_SECRET || "prefix4mock-super-secure-app-session-secret-key-32chars!",
+  GOOGLE_CALLBACK_URL: process.env.GOOGLE_CALLBACK_URL || `${normalizedBackendUrl}/api/auth/google/callback`,
+  APP_SESSION_SECRET: process.env.APP_SESSION_SECRET || process.env.JWT_ACCESS_SECRET || "prefix4mock-super-secure-app-session-secret-key-32chars!",
+  APP_SESSION_TTL: process.env.APP_SESSION_TTL || "7d",
+  JWT_ACCESS_SECRET: process.env.JWT_ACCESS_SECRET || process.env.APP_SESSION_SECRET || "prefix4mock-access-token-secret-key-at-least-32chars!",
+  JWT_ACCESS_TTL: process.env.JWT_ACCESS_TTL || "15m",
+  JWT_REFRESH_PEPPER: process.env.JWT_REFRESH_PEPPER || "prefix4mock-refresh-pepper-secret-key-at-least-32chars!",
+  JWT_REFRESH_TTL: process.env.JWT_REFRESH_TTL || "7d",
+  JWT_REFRESH_ABSOLUTE_TTL: process.env.JWT_REFRESH_ABSOLUTE_TTL || "30d",
+  JWT_ISSUER: process.env.JWT_ISSUER || "prefix4mock-api",
+  JWT_AUDIENCE: process.env.JWT_AUDIENCE || "prefix4mock-client",
 };
 
 export function validateEnv() {
   const missing: string[] = [];
   if (!config.SUPABASE_URL) missing.push("SUPABASE_URL");
   if (!config.SUPABASE_SERVICE_ROLE_KEY) missing.push("SUPABASE_SERVICE_ROLE_KEY");
+  if (!config.GOOGLE_CLIENT_ID) missing.push("GOOGLE_CLIENT_ID");
+  if (!config.GOOGLE_CLIENT_SECRET) missing.push("GOOGLE_CLIENT_SECRET");
+  if (!config.JWT_ACCESS_SECRET || config.JWT_ACCESS_SECRET.length < 32) {
+    missing.push("JWT_ACCESS_SECRET (must be >= 32 characters)");
+  }
+  if (!config.JWT_REFRESH_PEPPER || config.JWT_REFRESH_PEPPER.length < 32) {
+    missing.push("JWT_REFRESH_PEPPER (must be >= 32 characters)");
+  }
+  if (!config.APP_SESSION_SECRET || config.APP_SESSION_SECRET.length < 32) {
+    missing.push("APP_SESSION_SECRET (must be >= 32 characters)");
+  }
 
-  if (config.NODE_ENV === "production") {
-    if (!config.GOOGLE_CLIENT_ID) missing.push("GOOGLE_CLIENT_ID");
-    if (!config.GOOGLE_CLIENT_SECRET) missing.push("GOOGLE_CLIENT_SECRET");
-    if (!process.env.APP_SESSION_SECRET) missing.push("APP_SESSION_SECRET");
+  const smtpUser = config.GMAIL_SMTP_USER;
+  const smtpPass = config.GMAIL_SMTP_APP_PASSWORD;
+  if (!smtpUser || !smtpPass) {
+    missing.push("SMTP_USER / SMTP_PASS");
   }
 
   if (missing.length > 0 && config.NODE_ENV === "production") {
-    console.error(`[FATAL] Missing required environment variables: ${missing.join(", ")}`);
+    console.error(`[FATAL] Missing required production environment variables: ${missing.join(", ")}`);
     process.exit(1);
   } else if (missing.length > 0) {
     console.warn(`[WARNING] Missing environment variables for full operation: ${missing.join(", ")}. Running in development fallback mode.`);
+  } else {
+    console.log("[Config] All required authentication & environment variables validated successfully.");
   }
 }

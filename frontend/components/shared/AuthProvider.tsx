@@ -10,6 +10,7 @@ import React, {
 import type { User, Session } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
 import { PUBLIC_ENV } from "@/lib/constants/env";
+import { API_ENDPOINTS } from "@/lib/api-config";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -61,6 +62,8 @@ interface AuthContextValue {
   refreshSession: () => Promise<void>;
   /** Sign the user out and clear local state */
   logout: () => Promise<{ success: boolean; error?: string }>;
+  /** Sign the user out from all devices */
+  logoutAll: () => Promise<{ success: boolean; error?: string }>;
 }
 
 // ─── Context ──────────────────────────────────────────────────────────────────
@@ -251,11 +254,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         headers["Authorization"] = `Bearer ${storedToken}`;
       }
 
-      const res = await fetch(`${PUBLIC_ENV.API_BASE_URL.replace(/\/$/, "")}/api/auth/session`, {
+      let res = await fetch(API_ENDPOINTS.auth.session(), {
         method: "GET",
         credentials: "include",
         headers,
       });
+
+      // If access token expired (401), attempt transparent refresh rotation
+      if (res.status === 401) {
+        try {
+          const refreshRes = await fetch(API_ENDPOINTS.auth.refresh(), {
+            method: "POST",
+            credentials: "include",
+          });
+          if (refreshRes.ok) {
+            const refreshJson = await refreshRes.json();
+            const newToken = refreshJson.data?.accessToken || refreshJson.data?.token;
+            if (newToken) {
+              try {
+                sessionStorage.setItem("app_session_token", newToken);
+              } catch (_) {}
+              headers["Authorization"] = `Bearer ${newToken}`;
+              res = await fetch(API_ENDPOINTS.auth.session(), {
+                method: "GET",
+                credentials: "include",
+                headers,
+              });
+            }
+          }
+        } catch (_) {}
+      }
 
       if (res.ok) {
         const json = await res.json();
@@ -292,15 +320,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
           setIsRegistered(true);
           setAccountStatus(data.user.accountStatus);
-          setLastAuthMethod("google");
+          const detectedMethod = data.authType === "app_session" ? "google" : "email_otp";
+          setLastAuthMethod(detectedMethod);
           try {
-            localStorage.setItem("prefix4mock-last-auth-method", "google");
+            localStorage.setItem("prefix4mock-last-auth-method", detectedMethod);
           } catch (_) {}
           return true;
         }
       }
     } catch (_) {
-      // Backend session check fallback
+      // Backend session check failed
     }
     return false;
   }, []);
@@ -309,31 +338,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshSession = useCallback(async () => {
     setIsLoading(true);
-
-    // 1. Try application backend session first
     const hasAppSession = await checkBackendSession();
-    if (hasAppSession) {
-      setIsLoading(false);
-      setAuthResolutionStatus("resolved");
-      return;
-    }
-
-    // 2. Fall back to Supabase session for legacy users
-    const {
-      data: { session: freshSession },
-    } = await supabase.auth.getSession();
-    setSession(freshSession);
-    setUser(freshSession?.user ?? null);
-    if (freshSession?.user) {
-      const method = resolveLastAuthMethod(freshSession.user);
-      setLastAuthMethod(method);
-      if (method === "google") {
-        try {
-          localStorage.setItem("prefix4mock-last-auth-method", "google");
-        } catch (_) {}
-      }
-      await fetchProfileAndRoles(freshSession.user.id);
-    } else {
+    if (!hasAppSession) {
+      setUser(null);
+      setSession(null);
       setProfile(null);
       setRoles([]);
       setIsRegistered(false);
@@ -343,13 +351,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setLastAuthMethod(null);
     }
     setIsLoading(false);
-  }, [supabase, fetchProfileAndRoles, resolveLastAuthMethod, checkBackendSession]);
+    setAuthResolutionStatus("resolved");
+  }, [checkBackendSession]);
 
   // ── Logout ─────────────────────────────────────────────────────────────────
 
   const logout = useCallback(async () => {
     try {
-      await fetch(`${PUBLIC_ENV.API_BASE_URL.replace(/\/$/, "")}/api/auth/logout`, {
+      await fetch(API_ENDPOINTS.auth.logout(), {
         method: "POST",
         credentials: "include",
       });
@@ -360,7 +369,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       localStorage.removeItem("prefix4mock-last-auth-method");
     } catch (_) {}
 
-    const { error } = await supabase.auth.signOut();
     setUser(null);
     setSession(null);
     setProfile(null);
@@ -371,76 +379,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setRegistrationDraftStep(null);
     setLastAuthMethod(null);
     return { success: true };
-  }, [supabase]);
+  }, []);
 
-  // ── Initial load + auth state listener ───────────────────────────────────
+  const logoutAll = useCallback(async () => {
+    try {
+      await fetch(API_ENDPOINTS.auth.logoutAll(), {
+        method: "POST",
+        credentials: "include",
+      });
+    } catch (_) {}
+
+    try {
+      sessionStorage.removeItem("app_session_token");
+      localStorage.removeItem("prefix4mock-last-auth-method");
+    } catch (_) {}
+
+    setUser(null);
+    setSession(null);
+    setProfile(null);
+    setRoles([]);
+    setIsRegistered(false);
+    setAccountStatus(null);
+    setRegistrationDraftExists(false);
+    setRegistrationDraftStep(null);
+    setLastAuthMethod(null);
+    return { success: true };
+  }, []);
+
+  // ── Initial load ───────────────────────────────────────────────────────────
 
   useEffect(() => {
     setAuthResolutionStatus("resolving");
-
-    // 1. Check application session first
-    checkBackendSession().then((hasAppSession) => {
-      if (hasAppSession) {
-        setIsLoading(false);
-        setIsInitializing(false);
-        setAuthResolutionStatus("resolved");
-        return;
-      }
-
-      // 2. Fall back to Supabase Auth session for legacy users
-      supabase.auth.getSession().then(({ data: { session: s } }) => {
-        setSession(s);
-        setUser(s?.user ?? null);
-        if (s?.user) {
-          const method = resolveLastAuthMethod(s.user);
-          setLastAuthMethod(method);
-          if (method === "google") {
-            try {
-              localStorage.setItem("prefix4mock-last-auth-method", "google");
-            } catch (_) {}
-          }
-          fetchProfileAndRoles(s.user.id).finally(() => {
-            setIsLoading(false);
-            setIsInitializing(false);
-          });
-        } else {
-          setIsLoading(false);
-          setIsInitializing(false);
-          setAuthResolutionStatus("resolved");
-        }
-      });
+    checkBackendSession().finally(() => {
+      setIsLoading(false);
+      setIsInitializing(false);
+      setAuthResolutionStatus("resolved");
     });
-
-    // Subscribe to legacy Supabase auth state changes
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, s) => {
-      setSession(s);
-      setUser(s?.user ?? null);
-      if (s?.user) {
-        setAuthResolutionStatus("resolving");
-        const method = resolveLastAuthMethod(s.user);
-        setLastAuthMethod(method);
-        if (method === "google") {
-          try {
-            localStorage.setItem("prefix4mock-last-auth-method", "google");
-          } catch (_) {}
-        }
-        fetchProfileAndRoles(s.user.id);
-      } else {
-        setProfile(null);
-        setRoles([]);
-        setIsRegistered(false);
-        setAccountStatus(null);
-        setRegistrationDraftExists(false);
-        setRegistrationDraftStep(null);
-        setLastAuthMethod(null);
-        setAuthResolutionStatus("resolved");
-      }
-    });
-
-    return () => subscription.unsubscribe();
-  }, [supabase, fetchProfileAndRoles, resolveLastAuthMethod, checkBackendSession]);
+  }, [checkBackendSession]);
 
   // ── Role helpers ──────────────────────────────────────────────────────────
 
@@ -476,6 +451,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     accountAccessState,
     refreshSession,
     logout,
+    logoutAll,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

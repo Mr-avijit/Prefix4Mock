@@ -1,6 +1,6 @@
 "use server";
 
-import { createClient, createAdminClient } from "@/lib/supabase/server";
+import { createClient, createAdminClient, getAuthenticatedUser } from "@/lib/supabase/server";
 import { Question, QuestionOption, QuestionFilter, QuestionType, QuestionStatus } from "@/types/question";
 
 /**
@@ -8,23 +8,9 @@ import { Question, QuestionOption, QuestionFilter, QuestionType, QuestionStatus 
  */
 async function getCurrentUserRole(): Promise<{ userId: string | null; role: string | null }> {
   try {
-    const client = await createClient();
-    const { data: { user }, error } = await client.auth.getUser();
-    if (error || !user) return { userId: null, role: null };
-
-    const adminClient = createAdminClient();
-    const { data: roleData } = await adminClient
-      .from("user_roles")
-      .select("roles(code)")
-      .eq("user_id", user.id)
-      .maybeSingle();
-
-    const joinedRole = Array.isArray(roleData?.roles) ? roleData.roles[0] : roleData?.roles;
-    const userRole = joinedRole && typeof joinedRole === "object" && "code" in joinedRole 
-      ? (joinedRole as { code: string }).code 
-      : null;
-
-    return { userId: user.id, role: userRole };
+    const user = await getAuthenticatedUser();
+    if (!user) return { userId: null, role: null };
+    return { userId: user.id, role: user.role };
   } catch {
     return { userId: null, role: null };
   }

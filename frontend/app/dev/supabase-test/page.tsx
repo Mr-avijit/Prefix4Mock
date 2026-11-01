@@ -19,14 +19,14 @@ export default function SupabaseTestPage() {
         }
         setInitStatus("success");
 
-        // Verify connection to auth API
-        supabase.auth.getSession()
-          .then(({ error }) => {
+        // Verify connection to database API
+        Promise.resolve(supabase.from("roles").select("id", { count: "exact", head: true }))
+          .then(({ error }: any) => {
             if (error) {
               setSessionStatus("Connection Error");
               setErrorMsg(error.message);
             } else {
-              setSessionStatus("Successfully Communicated");
+              setSessionStatus("Database Successfully Connected");
             }
           })
           .catch((err: unknown) => {

@@ -7,7 +7,7 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
-    "test": "tsx src/tests/auth.test.ts"
+    "test": "tsx src/tests/auth.test.ts && tsx src/tests/google-flow.test.ts && tsx src/tests/jwt-refresh-lifecycle.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.1",

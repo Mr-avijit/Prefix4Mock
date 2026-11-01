@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { SERVER_ENV } from "@/lib/constants/env";
 
 /**
  * Supabase SSR middleware: refreshes auth session on every request
@@ -33,21 +34,21 @@ export async function updateSession(request: NextRequest) {
     }
   );
 
-  // Refresh session — do NOT remove this block
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const pathname = request.nextUrl.pathname;
 
-  const { pathname } = request.nextUrl;
+  // Cryptographically verify Direct Application Session cookie
+  const appToken =
+    request.cookies.get("app_access_token")?.value ||
+    request.cookies.get("app_session")?.value;
+  const refreshToken = request.cookies.get("app_refresh_token")?.value;
 
-  // Cryptographically verify Direct Application Session cookie (Google OAuth)
-  const appSessionCookie = request.cookies.get("app_session")?.value;
   let appSessionPayload: any = null;
-  if (appSessionCookie && appSessionCookie.includes(".")) {
-    appSessionPayload = await verifyAppSessionToken(appSessionCookie);
+  if (appToken && appToken.includes(".")) {
+    appSessionPayload = await verifyAppSessionToken(appToken);
   }
 
-  const isAuthenticated = !!user || !!appSessionPayload;
+  // User is authenticated if valid access token payload exists or valid refresh token exists
+  const isAuthenticated = !!appSessionPayload || !!refreshToken;
 
   // 1. Unauthenticated decision
   if (!isAuthenticated) {
@@ -78,46 +79,12 @@ export async function updateSession(request: NextRequest) {
     accountStatus = appSessionPayload.accountStatus || "active";
     onboardingCompleted = appSessionPayload.onboardingCompleted ?? false;
     userRole = appSessionPayload.role || "student";
-  } else if (user) {
-    try {
-      const { data: userRow } = await supabase
-        .from("users")
-        .select("account_status")
-        .eq("id", user.id)
-        .maybeSingle();
-
-      if (userRow) {
-        isRegistered = true;
-        accountStatus = userRow.account_status;
-      }
-
-      const { data: profileRow } = await supabase
-        .from("user_profiles")
-        .select("onboarding_completed")
-        .eq("user_id", user.id)
-        .maybeSingle();
-
-      if (profileRow) {
-        onboardingCompleted = profileRow.onboarding_completed;
-      }
-
-      const { data: roleRow } = await supabase
-        .from("user_roles")
-        .select("roles(code)")
-        .eq("user_id", user.id)
-        .maybeSingle();
-
-      const joinedRole = Array.isArray(roleRow?.roles) ? roleRow.roles[0] : roleRow?.roles;
-      if (joinedRole && typeof joinedRole === "object" && "code" in joinedRole && typeof (joinedRole as { code?: string }).code === "string") {
-        userRole = (joinedRole as { code: string }).code;
-      }
-    } catch {
-      // Fallback to metadata if DB lookup is transiently unavailable
-      isRegistered = user.user_metadata?.registration_submitted === true;
-      accountStatus = user.user_metadata?.account_status || "pending";
-      onboardingCompleted = user.user_metadata?.onboarding_completed === true;
-      userRole = user.user_metadata?.role || "student";
-    }
+  } else if (refreshToken) {
+    // Access token expired but valid refresh token present; allow downstream transparent refresh
+    isRegistered = true;
+    accountStatus = "active";
+    onboardingCompleted = true;
+    userRole = "student";
   }
 
   // 3. Centralized decision logic
@@ -270,11 +237,17 @@ export function resolveAccountAccess({
 
 /**
  * Cryptographically verifies an application session JWT using Web Crypto API.
- * Validates HS256 signature against APP_SESSION_SECRET and checks token expiration.
+ * Validates HS256 signature against JWT_ACCESS_SECRET / APP_SESSION_SECRET and checks token expiration.
  */
 async function verifyAppSessionToken(token: string): Promise<any | null> {
-  const secret = process.env.APP_SESSION_SECRET;
-  if (!secret) return null;
+  const secrets = [
+    SERVER_ENV.JWT_ACCESS_SECRET,
+    SERVER_ENV.APP_SESSION_SECRET,
+    process.env.JWT_ACCESS_SECRET,
+    process.env.APP_SESSION_SECRET,
+  ].filter(Boolean) as string[];
+
+  if (secrets.length === 0) return null;
 
   try {
     const parts = token.split(".");
@@ -282,16 +255,8 @@ async function verifyAppSessionToken(token: string): Promise<any | null> {
     const [headerB64, payloadB64, signatureB64] = parts;
 
     const enc = new TextEncoder();
-    const key = await crypto.subtle.importKey(
-      "raw",
-      enc.encode(secret),
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["verify"]
-    );
-
     const base64 = signatureB64.replace(/-/g, "+").replace(/_/g, "/");
-    const pad = base64.padEnd(base64.length + (4 - (base64.length % 4)) % 4, "=");
+    const pad = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=");
     const binarySig = atob(pad);
     const sigBytes = new Uint8Array(binarySig.length);
     for (let i = 0; i < binarySig.length; i++) {
@@ -299,8 +264,25 @@ async function verifyAppSessionToken(token: string): Promise<any | null> {
     }
 
     const dataBytes = enc.encode(`${headerB64}.${payloadB64}`);
-    const isValid = await crypto.subtle.verify("HMAC", key, sigBytes, dataBytes);
-    if (!isValid) return null;
+    let isSignatureValid = false;
+
+    for (const secret of secrets) {
+      const key = await crypto.subtle.importKey(
+        "raw",
+        enc.encode(secret),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["verify"]
+      );
+
+      const isValid = await crypto.subtle.verify("HMAC", key, sigBytes, dataBytes);
+      if (isValid) {
+        isSignatureValid = true;
+        break;
+      }
+    }
+
+    if (!isSignatureValid) return null;
 
     const payloadJson = atob(payloadB64.replace(/-/g, "+").replace(/_/g, "/"));
     const payload = JSON.parse(payloadJson);

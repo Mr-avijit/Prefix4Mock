@@ -97,9 +97,9 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: "Mock has no questions associated" }, { status: 400 });
       }
 
-      questionIds = mockQuestions.map(mq => mq.question_id);
+      questionIds = mockQuestions.map((mq: any) => mq.question_id);
 
-      mockQuestions.forEach(mq => {
+      mockQuestions.forEach((mq: any) => {
         const q = mq.question as any;
         const m = Number(mq.marks_override || q?.marks || 1);
         const nm = Number(mq.negative_marks_override || q?.negative_marks || 0);
@@ -116,7 +116,7 @@ export async function POST(request: NextRequest) {
       .eq("is_correct", true);
 
     const correctOptionsMap: Record<string, string[]> = {};
-    correctOptions?.forEach(opt => {
+    correctOptions?.forEach((opt: any) => {
       if (!correctOptionsMap[opt.question_id]) {
         correctOptionsMap[opt.question_id] = [];
       }
@@ -130,7 +130,7 @@ export async function POST(request: NextRequest) {
       .eq("session_id", sessionId);
 
     const studentAnswersMap: Record<string, any> = {};
-    savedAnswers?.forEach(ans => {
+    savedAnswers?.forEach((ans: any) => {
       studentAnswersMap[ans.question_id] = ans;
     });
 

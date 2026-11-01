@@ -49,6 +49,7 @@ import {
 import { PremiumInput, VerifiedInput, PremiumSelect } from "@/components/ui/premium-input";
 import { createClient } from "@/lib/supabase/client";
 import { PUBLIC_ENV } from "@/lib/constants/env";
+import { API_ENDPOINTS } from "@/lib/api-config";
 import {
   sendEmailOtp,
   verifyEmailOtp,
@@ -448,7 +449,7 @@ function GenderDropdownPortal({
 // ─── Main AuthModal Component ──────────────────────────────────────────────────
 
 export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: AuthModalProps) {
-  const { user, isRegistered, registrationDraftExists, refreshSession, logout, accountStatus, profile, roles, authResolutionStatus, accountAccessState } = useAuth();
+  const { user, isRegistered, registrationDraftExists, refreshSession, logout, accountStatus, profile, roles, authResolutionStatus, accountAccessState, onboardingCompleted } = useAuth();
   const supabase = createClient();
   const router = useRouter();
 
@@ -627,6 +628,23 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
   const [showResumePrompt, setShowResumePrompt] = useState<boolean>(false);
   const hasInitializedOpen = useRef(false);
 
+  // PHASE 6: Centralized Auto-Close after confirmed sign-in across all methods (Google & Email OTP)
+  useEffect(() => {
+    if (!isOpen) return;
+
+    if (mode === "signin" && authResolutionStatus === "resolved" && user) {
+      if (accountAccessState === "approved_active" || accountAccessState === "approved_needs_onboarding") {
+        onClose();
+      } else if (accountAccessState === "registration_pending") {
+        setMode("pending");
+      } else if (accountAccessState === "rejected") {
+        setMode("rejected");
+      } else if (accountAccessState === "suspended" || accountAccessState === "blocked") {
+        setMode("suspended");
+      }
+    }
+  }, [isOpen, mode, authResolutionStatus, user, accountAccessState, onClose]);
+
   // Initialize modal mode and resume prompt state exactly once on modal open
   useEffect(() => {
     if (isOpen) {
@@ -761,39 +779,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
         }
       }
 
-      // 2. Fetch fresh user directly from Supabase API to guarantee complete identities array & avatar metadata
-      try {
-        const { data: { user: freshUser } } = await supabase.auth.getUser();
-        if (freshUser && isMounted) {
-          const normFresh = extractNormalizedIdentity(freshUser);
-          if (normFresh.avatarUrl) {
-            setAvatarUrl(normFresh.avatarUrl);
-            setIsAvatarError(false);
-          }
-          if (normFresh.name && !fullName) setFullName(normFresh.name);
-          if (normFresh.dob && !dob) setDob(normFresh.dob);
-
-          if (normFresh.provider === "google") {
-            setVerifiedProvider("google");
-            setVerifiedContact(normFresh.email || "Google Account");
-          } else if (normFresh.email) {
-            setVerifiedProvider("email");
-            setVerifiedContact(normFresh.email);
-          } else if (normFresh.phone) {
-            setVerifiedProvider("phone");
-            setVerifiedContact(normFresh.phone);
-          }
-
-          if (mode === "signup" && signupStep === 1) {
-            setSignupStep(2);
-            setOtpState("authenticated");
-          }
-        }
-      } catch (err) {
-        console.error("[AuthModal] User sync error:", err);
-      } finally {
-        if (isMounted) setIsAvatarLoading(false);
-      }
+      setIsAvatarLoading(false);
     };
 
     syncUserIdentity();
@@ -801,7 +787,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
     return () => {
       isMounted = false;
     };
-  }, [isOpen, user, mode, signupStep, fullName, dob, supabase.auth]);
+  }, [isOpen, user, mode, signupStep, fullName, dob]);
 
   // Timers for OTP
   useEffect(() => {
@@ -839,9 +825,8 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
     setLoadingText("Connecting to Google...");
     setInlineError("");
     try {
-      const targetNext = mode === "signup" ? "/?auth=signup" : "/?auth=signin";
-      const backendBaseUrl = PUBLIC_ENV.API_BASE_URL.replace(/\/$/, "");
-      window.location.href = `${backendBaseUrl}/api/auth/google?next=${encodeURIComponent(targetNext)}`;
+      const targetNext = mode === "signup" ? "/?auth=signup" : "/";
+      window.location.href = API_ENDPOINTS.auth.google(targetNext);
     } catch {
       setIsLoading(false);
       setInlineError("Could not connect to Google authentication.");
@@ -944,7 +929,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
 
     try {
       const res = isEmail
-        ? await verifyEmailOtp(target, code)
+        ? await verifyEmailOtp(target, code, mode === "signup" ? "signup" : "signin")
         : await verifyPhoneOtp(target, code);
 
       setIsLoading(false);
@@ -965,34 +950,46 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
 
         if (mode === "signin") {
           // Post-Verification Decision Matrix: Query fresh application status
-          const { data: { session: freshSession } } = await supabase.auth.getSession();
-          const freshUser = freshSession?.user;
+          let freshUserId: string | null = null;
+          let status: string | null = null;
+          let onboarded = false;
+          let isReg = false;
 
-          if (freshUser) {
-            // 1. Fetch user record from public.users
-            const { data: userData } = await supabase
-              .from("users")
-              .select("account_status")
-              .eq("id", freshUser.id)
-              .maybeSingle();
+          // Check direct backend session first
+          try {
+            const backendRes = await fetch(API_ENDPOINTS.auth.me(), {
+              credentials: "include",
+            });
+            if (backendRes.ok) {
+              const bJson = await backendRes.json();
+              if (bJson.data?.user) {
+                freshUserId = bJson.data.user.id;
+                status = bJson.data.user.accountStatus;
+                onboarded = Boolean(bJson.data.user.onboardingCompleted);
+                isReg = true;
+              }
+            }
+          } catch (_) {}
 
-            // 2. Fetch base profile onboarding status
-            const { data: profileData } = await supabase
-              .from("user_profiles")
-              .select("onboarding_completed")
-              .eq("user_id", freshUser.id)
-              .maybeSingle();
+          // Re-sync with native AuthProvider session if not resolved by direct call
+          if (!freshUserId) {
+            await refreshSession();
+            if (user) {
+              freshUserId = user.id;
+              status = accountStatus;
+              onboarded = Boolean(onboardingCompleted);
+              isReg = isRegistered;
+            }
+          }
 
-            // 3. Fetch registration draft info
+          if (freshUserId) {
+            // Fetch registration draft info
             const { data: draftData } = await supabase
               .from("registration_drafts")
               .select("current_step")
-              .eq("auth_user_id", freshUser.id)
+              .eq("auth_user_id", freshUserId)
               .maybeSingle();
 
-            const isReg = !!userData;
-            const status = userData?.account_status || null;
-            const onboarded = !!profileData?.onboarding_completed;
             const hasDraft = !!draftData;
 
             if (!isReg) {
@@ -1919,30 +1916,13 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
                         await refreshSession();
                         setIsLoading(false);
                         
-                        // Query the updated state directly
-                        const { data: { session: freshSession } } = await supabase.auth.getSession();
-                        const freshUser = freshSession?.user;
-                        if (freshUser) {
-                          const { data: userData } = await supabase
-                            .from("users")
-                            .select("account_status")
-                            .eq("id", freshUser.id)
-                            .maybeSingle();
-
-                          const status = userData?.account_status || null;
+                        if (user) {
+                          const status = accountStatus;
                           if (status === "approved" || status === "active") {
                             toast.success("Congratulations! Your account has been approved.");
                             onClose();
                             
-                            const { data: profileRow } = await supabase
-                              .from("user_profiles")
-                              .select("onboarding_completed")
-                              .eq("user_id", freshUser.id)
-                              .maybeSingle();
-                            
-                            const onboarded = !!profileRow?.onboarding_completed;
-
-                            if (!onboarded) {
+                            if (!onboardingCompleted) {
                               router.push("/onboarding");
                             } else {
                               router.push("/");

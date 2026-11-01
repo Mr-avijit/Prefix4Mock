@@ -41,7 +41,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Failed to load user roles" }, { status: 500 });
     }
 
-    const aspirantUserIds = allAspirantRoles.map((r) => r.user_id);
+    const aspirantUserIds = allAspirantRoles.map((r: any) => r.user_id);
     if (aspirantUserIds.length === 0) {
       return NextResponse.json({
         success: true,
@@ -65,7 +65,7 @@ export async function GET(request: NextRequest) {
 
     // Map profiles by user_id
     const profileMap = new Map<string, any>();
-    profiles.forEach((p) => {
+    profiles.forEach((p: any) => {
       const fullName = p.display_name || `${p.first_name || ""} ${p.last_name || ""}`.trim();
       profileMap.set(p.user_id, {
         name: fullName || "Aspirant",
@@ -85,12 +85,12 @@ export async function GET(request: NextRequest) {
 
     const activeUserSet = new Set(
       activeUsers
-        .filter((u) => (u.account_status || "ACTIVE").toUpperCase() === "ACTIVE")
-        .map((u) => u.id)
+        .filter((u: any) => (u.account_status || "ACTIVE").toUpperCase() === "ACTIVE")
+        .map((u: any) => u.id)
     );
 
     // Filter aspirantUserIds by active users
-    const activeAspirantIds = aspirantUserIds.filter((uid) => activeUserSet.has(uid));
+    const activeAspirantIds = aspirantUserIds.filter((uid: any) => activeUserSet.has(uid));
     if (activeAspirantIds.length === 0) {
       return NextResponse.json({
         success: true,

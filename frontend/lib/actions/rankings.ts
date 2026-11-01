@@ -1,6 +1,6 @@
 "use server";
 
-import { createClient, createAdminClient } from "@/lib/supabase/server";
+import { createClient, createAdminClient, getAuthenticatedUser } from "@/lib/supabase/server";
 
 // Interfaces
 export interface RankingsSummary {
@@ -117,21 +117,24 @@ export interface UserRankingsAnalytics {
 // Check admin role helper
 async function verifyAdmin(): Promise<{ isAuthorized: boolean; isSuperAdmin: boolean; userId?: string }> {
   try {
-    const client = await createClient();
-    const { data: { user }, error } = await client.auth.getUser();
-    if (error || !user) return { isAuthorized: false, isSuperAdmin: false };
+    const user = await getAuthenticatedUser();
+    if (!user) return { isAuthorized: false, isSuperAdmin: false };
 
     const adminClient = createAdminClient();
-    const { data: roleData } = await adminClient
-      .from("user_roles")
-      .select("roles(code)")
-      .eq("user_id", user.id)
-      .maybeSingle();
 
-    const joinedRole = Array.isArray(roleData?.roles) ? roleData.roles[0] : roleData?.roles;
-    const userRole = joinedRole && typeof joinedRole === "object" && "code" in joinedRole 
-      ? (joinedRole as { code: string }).code 
-      : null;
+    let userRole = user.role;
+    if (userRole !== "admin") {
+      const { data: roleData } = await adminClient
+        .from("user_roles")
+        .select("roles(code)")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      const joinedRole = Array.isArray(roleData?.roles) ? roleData.roles[0] : roleData?.roles;
+      userRole = joinedRole && typeof joinedRole === "object" && "code" in joinedRole 
+        ? (joinedRole as { code: string }).code 
+        : userRole;
+    }
 
     if (userRole !== "admin") return { isAuthorized: false, isSuperAdmin: false };
 

@@ -6,6 +6,8 @@ import { getAccountApprovedTemplate } from "../email/templates/account-approved"
 import { getAccountSuspendedTemplate } from "../email/templates/account-suspended";
 import { getAccountBlockedTemplate } from "../email/templates/account-blocked";
 import { getOnboardingCompleteTemplate } from "../email/templates/onboarding-complete";
+import { getLoginOtpTemplate } from "../email/templates/login-otp";
+import { getSuspiciousLoginTemplate } from "../email/templates/suspicious-login";
 
 // Centralized SMTP transporter instance
 let transporterInstance: Transporter | null = null;
@@ -157,8 +159,75 @@ export class EmailService {
     const subject = "PREFIX 4 MOCK Verification Code (Resent)";
 
     const sent = await this.sendEmail({ to: email, subject, text, html });
-    if (sent) {
+    if (sent && userId) {
       await this.recordNotification(userId, "email_otp_resend", subject, text, { email, expiresIn });
+    }
+    return sent;
+  }
+
+  static async sendLoginOtpEmail({
+    email,
+    otp,
+    expiresIn = "5 minutes",
+    userId,
+  }: {
+    email: string;
+    otp: string;
+    expiresIn?: string;
+    userId?: string | null;
+  }): Promise<boolean> {
+    const html = getLoginOtpTemplate({ email, otp, expiresIn });
+    const text = `Your PREFIX 4 MOCK sign-in verification code is: ${otp}. Valid for ${expiresIn}.`;
+    const subject = "Your PREFIX 4 MOCK Sign-In Code";
+
+    const sent = await this.sendEmail({ to: email, subject, text, html });
+    if (sent && userId) {
+      await this.recordNotification(userId, "login_otp", subject, text, { email, expiresIn });
+    }
+    return sent;
+  }
+
+  static async sendSignupOtpEmail({
+    email,
+    otp,
+    expiresIn = "5 minutes",
+    userId,
+  }: {
+    email: string;
+    otp: string;
+    expiresIn?: string;
+    userId?: string | null;
+  }): Promise<boolean> {
+    const html = getVerificationOtpTemplate({ email, otp, expiresIn });
+    const text = `Your PREFIX 4 MOCK signup verification code is: ${otp}. Valid for ${expiresIn}.`;
+    const subject = "Verify Your Email - PREFIX 4 MOCK Registration";
+
+    const sent = await this.sendEmail({ to: email, subject, text, html });
+    if (sent && userId) {
+      await this.recordNotification(userId, "signup_otp", subject, text, { email, expiresIn });
+    }
+    return sent;
+  }
+
+  static async sendSuspiciousLoginAlert({
+    email,
+    ipAddress,
+    userAgent,
+    userId,
+  }: {
+    email: string;
+    ipAddress?: string;
+    userAgent?: string;
+    userId?: string | null;
+  }): Promise<boolean> {
+    const time = new Date().toUTCString();
+    const html = getSuspiciousLoginTemplate({ email, ipAddress, userAgent, time });
+    const text = `Security Alert: New sign-in detected on your PREFIX 4 MOCK account from IP ${ipAddress || "Unknown"} at ${time}.`;
+    const subject = "Security Alert: New Sign-In to PREFIX 4 MOCK";
+
+    const sent = await this.sendEmail({ to: email, subject, text, html });
+    if (sent && userId) {
+      await this.recordNotification(userId, "suspicious_login_alert", subject, text, { ipAddress, userAgent, time });
     }
     return sent;
   }

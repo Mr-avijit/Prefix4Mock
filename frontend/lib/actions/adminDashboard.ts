@@ -1,6 +1,6 @@
 "use server";
 
-import { createClient, createAdminClient } from "@/lib/supabase/server";
+import { createClient, createAdminClient, getAuthenticatedUser } from "@/lib/supabase/server";
 
 export interface AdminDashboardData {
   success: boolean;
@@ -38,28 +38,30 @@ export interface AdminDashboardData {
 export async function getAdminDashboardSummary(): Promise<AdminDashboardData> {
   try {
     // 1. Authenticate user
-    const client = await createClient();
-    const { data: { user }, error: authError } = await client.auth.getUser();
+    const user = await getAuthenticatedUser();
 
-    if (authError || !user) {
+    if (!user) {
       return { success: false, error: "Unauthorized: No active session." };
     }
 
-    // 2. Fetch and check role (using admin client to bypass possible RLS on user_roles lookup)
     const adminClient = createAdminClient();
-    const { data: roleData } = await adminClient
-      .from("user_roles")
-      .select("roles(code)")
-      .eq("user_id", user.id)
-      .maybeSingle();
 
-    const joinedRole = Array.isArray(roleData?.roles) ? roleData.roles[0] : roleData?.roles;
-    const userRole = joinedRole && typeof joinedRole === "object" && "code" in joinedRole 
-      ? (joinedRole as { code: string }).code 
-      : null;
+    // 2. Fetch and check role
+    if (user.role !== "admin") {
+      const { data: roleData } = await adminClient
+        .from("user_roles")
+        .select("roles(code)")
+        .eq("user_id", user.id)
+        .maybeSingle();
 
-    if (userRole !== "admin") {
-      return { success: false, error: "Access denied: Administrative privileges required." };
+      const joinedRole = Array.isArray(roleData?.roles) ? roleData.roles[0] : roleData?.roles;
+      const userRole = joinedRole && typeof joinedRole === "object" && "code" in joinedRole 
+        ? (joinedRole as { code: string }).code 
+        : null;
+
+      if (userRole !== "admin") {
+        return { success: false, error: "Access denied: Administrative privileges required." };
+      }
     }
 
     // 3. Query actual counts
@@ -314,9 +316,8 @@ export async function adminApproveUser(
 ): Promise<{ success: boolean; error?: string }> {
   try {
     // 1. Authenticate
-    const client = await createClient();
-    const { data: { user }, error: authError } = await client.auth.getUser();
-    if (authError || !user) {
+    const user = await getAuthenticatedUser();
+    if (!user) {
       return { success: false, error: "Unauthorized." };
     }
 

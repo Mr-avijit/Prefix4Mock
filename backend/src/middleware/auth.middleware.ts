@@ -1,4 +1,5 @@
 import { Response, NextFunction } from "express";
+import jwt from "jsonwebtoken";
 import { getAdminClient } from "../config/supabase";
 import { AuthenticatedRequest, UserRole } from "../types";
 import { SessionService } from "../services/session.service";
@@ -32,9 +33,11 @@ export async function authenticateToken(
   }
 
   // 2. Fallback to HttpOnly cookie (e.g. browser navigation / cross-site requests)
-  if (!token && req.cookies && req.cookies[SessionService.COOKIE_NAME]) {
-    token = req.cookies[SessionService.COOKIE_NAME];
-    tokenFromCookie = true;
+  if (!token && req.cookies) {
+    token = req.cookies[SessionService.ACCESS_COOKIE_NAME] || req.cookies[SessionService.COOKIE_NAME] || null;
+    if (token) {
+      tokenFromCookie = true;
+    }
   }
 
   if (!token) {
@@ -66,64 +69,21 @@ export async function authenticateToken(
   }
 
   try {
-    // 3. STEP A (Primary): Verify Application Session Token
+    // 3. Verify Native Application Session Token
     const appUser = await SessionService.verifySessionToken(token);
     if (appUser) {
       req.user = appUser;
       req.token = token;
       req.authType = "app_session";
+      const decoded = jwt.decode(token) as any;
+      if (decoded && typeof decoded === "object" && decoded.sid) {
+        req.sessionId = decoded.sid;
+      }
       return next();
     }
 
-    // 4. STEP B (Legacy Compatibility): Verify Supabase GoTrue Bearer token
-    const adminClient = getAdminClient();
-    const { data: { user }, error } = await adminClient.auth.getUser(token);
-
-    if (!error && user) {
-      // Resolve user's database role and profile status
-      let role: UserRole = "student";
-      let accountStatus = "active";
-      let onboardingCompleted = false;
-
-      const [userRow, roleRow, profileRow] = await Promise.all([
-        adminClient.from("users").select("account_status").eq("id", user.id).maybeSingle(),
-        adminClient.from("user_roles").select("roles(code)").eq("user_id", user.id).maybeSingle(),
-        adminClient.from("user_profiles").select("onboarding_completed").eq("user_id", user.id).maybeSingle(),
-      ]);
-
-      if (userRow.data?.account_status) {
-        accountStatus = userRow.data.account_status;
-      }
-
-      const joinedRole = Array.isArray(roleRow.data?.roles) ? roleRow.data.roles[0] : roleRow.data?.roles;
-      if (joinedRole && typeof joinedRole === "object" && "code" in joinedRole) {
-        role = (joinedRole as { code: UserRole }).code;
-      } else if (user.user_metadata?.role) {
-        role = user.user_metadata.role;
-      }
-
-      if (profileRow.data?.onboarding_completed !== undefined) {
-        onboardingCompleted = profileRow.data.onboarding_completed;
-      } else if (user.user_metadata?.onboarding_completed) {
-        onboardingCompleted = true;
-      }
-
-      req.user = {
-        id: user.id,
-        email: user.email || "",
-        phone: user.phone || null,
-        role,
-        accountStatus,
-        onboardingCompleted,
-      };
-      req.token = token;
-      req.authType = "supabase";
-
-      return next();
-    }
-
-    // 5. If neither credential matches, reject with 401
-    sendError(res, "Invalid or expired authorization token", 401);
+    // 4. Reject with 401 if invalid or expired (Zero GoTrue / Supabase Auth dependency)
+    sendError(res, "Invalid or expired authorization token. Please sign in again.", 401);
   } catch (err: any) {
     logger.error("[authenticateToken] Error:", err.message || err);
     sendError(res, "Authentication service error", 500);
@@ -131,3 +91,40 @@ export async function authenticateToken(
 }
 
 export const requireAuth = authenticateToken;
+
+/**
+ * Optional Authentication Middleware.
+ * Populates req.user and req.sessionId if a valid session exists,
+ * but allows unauthenticated / expired requests to proceed (e.g. for idempotent logout).
+ */
+export async function optionalAuth(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  let token: string | null = null;
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith("Bearer ")) {
+    token = authHeader.substring(7).trim();
+  }
+  if (!token && req.cookies) {
+    token = req.cookies[SessionService.ACCESS_COOKIE_NAME] || req.cookies[SessionService.COOKIE_NAME] || null;
+  }
+
+  if (token) {
+    try {
+      const appUser = await SessionService.verifySessionToken(token);
+      if (appUser) {
+        req.user = appUser;
+        req.token = token;
+        req.authType = "app_session";
+        const decoded = jwt.decode(token) as any;
+        if (decoded && typeof decoded === "object" && decoded.sid) {
+          req.sessionId = decoded.sid;
+        }
+      }
+    } catch (_) {}
+  }
+
+  return next();
+}

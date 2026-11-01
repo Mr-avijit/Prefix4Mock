@@ -46,7 +46,7 @@ export async function GET(request: NextRequest) {
         if (data) {
           // Avoid duplicates
           const existingIds = new Set(schools.map(s => s.id));
-          data.forEach(item => {
+          data.forEach((item: any) => {
             if (!existingIds.has(item.id)) schools.push(item);
           });
         }
@@ -62,7 +62,7 @@ export async function GET(request: NextRequest) {
           .limit(limit - schools.length);
         if (data) {
           const existingIds = new Set(schools.map(s => s.id));
-          data.forEach(item => {
+          data.forEach((item: any) => {
             if (!existingIds.has(item.id)) schools.push(item);
           });
         }
@@ -107,7 +107,7 @@ export async function GET(request: NextRequest) {
     }
 
     // Rank results in memory
-    const ranked = searchData.map((school) => {
+    const ranked = searchData.map((school: any) => {
       let score = 0;
       const schoolNameNorm = school.name.toLowerCase();
       
@@ -135,10 +135,10 @@ export async function GET(request: NextRequest) {
     });
 
     // Sort by score descending
-    ranked.sort((a, b) => b.score - a.score);
+    ranked.sort((a: any, b: any) => b.score - a.score);
 
     // Limit output results
-    const results = ranked.slice(0, limit).map((r) => r.school);
+    const results = ranked.slice(0, limit).map((r: any) => r.school);
 
     return NextResponse.json({ success: true, schools: results });
 

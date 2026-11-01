@@ -1,9 +1,10 @@
 "use server";
 
-import { createClient, createAdminClient } from "@/lib/supabase/server";
+import { createClient, createAdminClient, getAuthenticatedUser } from "@/lib/supabase/server";
 import { headers, cookies } from "next/headers";
 import crypto from "crypto";
 import { EmailService } from "@/lib/services/email.service";
+import { API_ENDPOINTS } from "@/lib/api-config";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -65,276 +66,142 @@ export interface ExpertSignupData {
 
 export type SignupData = CompleteRegistrationData | AspirantSignupData | ExpertSignupData;
 
-// ─── Email OTP ────────────────────────────────────────────────────────────────
+// ─── Native Backend Email OTP (Decoupled from Supabase Auth) ──────────────────
 
 export async function sendEmailOtp(
   email: string,
   isSignUp: boolean = false
 ): Promise<AuthResult & { otpLength?: number }> {
-  const adminClient = createAdminClient();
-
-  // 1. Resolve User existence inside public.users (server-side check for enumeration safety)
-  let userExists = true;
-  if (!isSignUp) {
-    const { data: existingUser, error: searchError } = await adminClient
-      .from("users")
-      .select("id")
-      .eq("email", email)
-      .maybeSingle();
-
-    if (searchError) {
-      console.error("[sendEmailOtp] db search error:", searchError.message);
-      return { success: false, error: "Verification failed due to a database error." };
-    }
-
-    if (!existingUser) {
-      userExists = false;
-    }
-  }
-
-  // 2. Fetch headers to compute IP and User-Agent hashes
-  let ipHash = "";
-  let uaHash = "";
   try {
-    const reqHeaders = await headers();
-    const ip = reqHeaders.get("x-forwarded-for") || reqHeaders.get("x-real-ip") || "127.0.0.1";
-    const userAgent = reqHeaders.get("user-agent") || "";
-    ipHash = crypto.createHash("sha256").update(ip).digest("hex");
-    uaHash = crypto.createHash("sha256").update(userAgent).digest("hex");
-  } catch (headerErr) {
-    console.error("[sendEmailOtp] headers resolution error:", headerErr);
-  }
+    let ip = "127.0.0.1";
+    let userAgent = "";
+    try {
+      const reqHeaders = await headers();
+      ip = reqHeaders.get("x-forwarded-for") || reqHeaders.get("x-real-ip") || "127.0.0.1";
+      userAgent = reqHeaders.get("user-agent") || "";
+    } catch (_) {}
 
-  // 3. Atomically check and log OTP send request using database RPC (race-condition safe)
-  const requestId = crypto.randomUUID();
-  const expiresAt = new Date(Date.now() + 3 * 60 * 1000).toISOString(); // 3 minutes expiration
-
-  const { data: checkData, error: checkError } = await adminClient.rpc(
-    "check_and_log_otp_send",
-    {
-      p_email: email,
-      p_request_id: requestId,
-      p_ip_hash: ipHash || null,
-      p_user_agent_hash: uaHash || null,
-      p_expires_at: expiresAt,
-      p_cooldown_seconds: 30,
-      p_max_sends_15m: 3
-    }
-  );
-
-  if (checkError) {
-    console.error("[sendEmailOtp] rate limit RPC error:", checkError.message);
-    return { success: false, error: "Verification failed due to a server error." };
-  }
-
-  const checkResult = checkData as { success: boolean; error?: string };
-  if (!checkResult.success) {
-    if (checkResult.error === "cooldown") {
-      return {
-        success: false,
-        error: "Please wait 30 seconds before requesting another code.",
-      };
-    }
-    if (checkResult.error === "frequency") {
-      return {
-        success: false,
-        error: "Too many verification codes requested. Please try again in 15 minutes.",
-      };
-    }
-    if (checkResult.error === "ip_limit") {
-      return {
-        success: false,
-        error: "Too many requests from this location. Please try again in 15 minutes.",
-      };
-    }
-    return {
-      success: false,
-      error: "Too many requests. Please try again later.",
-    };
-  }
-
-  let otpCode = "";
-  let otpLength = 6;
-
-  // 4. Trigger GoTrue generateLink only if userExists is true (enumeration-safe execution)
-  if (userExists) {
-    const linkRes = await adminClient.auth.admin.generateLink({
-      type: "magiclink",
-      email,
-      options: {
-        redirectTo: `${process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"}/auth/callback`
-      }
+    const res = await fetch(API_ENDPOINTS.auth.emailSendOtp(), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-forwarded-for": ip,
+        "user-agent": userAgent,
+      },
+      body: JSON.stringify({
+        email: email.trim().toLowerCase(),
+        isSignUp,
+        purpose: isSignUp ? "signup" : "signin",
+      }),
+      cache: "no-store",
     });
 
-    if (linkRes.error) {
-      console.error("[sendEmailOtp] generateLink error:", linkRes.error.message);
-      return { success: false, error: linkRes.error.message };
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      return {
+        success: false,
+        error: json.message || "Failed to send verification code.",
+      };
     }
 
-    const user = linkRes.data.user;
-    if (linkRes.data?.properties) {
-      otpCode = linkRes.data.properties.email_otp;
-      if (otpCode) {
-        otpLength = otpCode.length;
-      }
-    }
-
-    if (user && otpCode) {
-      // Send the email via Nodemailer
-      await EmailService.sendEmailVerificationOtpEmail(user.id, email, otpCode, "3 minutes");
-    }
-  } else {
-    // Log simulated send to console
-    console.log(`[sendEmailOtp] Simulated OTP send to unregistered email (enumeration-safe): ${email}`);
+    return {
+      success: true,
+      requiresOtp: true,
+      otpLength: json.data?.otpLength || 6,
+    };
+  } catch (err: any) {
+    console.error("[sendEmailOtp] Error connecting to backend:", err.message);
+    return {
+      success: false,
+      error: "Unable to reach authentication server. Please try again.",
+    };
   }
-
-  return { success: true, requiresOtp: true, otpLength };
 }
 
 export async function verifyEmailOtp(
   email: string,
-  token: string
+  token: string,
+  purpose: "signin" | "signup" = "signin"
 ): Promise<AuthResult> {
-  // 1. Enforce strict token length validation (supports 6 to 8 digits dynamically)
-  if (!/^\d{6,8}$/.test(token)) {
-    return { success: false, error: "Invalid verification code. Please enter the complete code." };
-  }
-
-  const adminClient = createAdminClient();
-
-  // 2. Fetch headers to compute IP and User-Agent hashes
-  let ipHash = "";
-  let uaHash = "";
   try {
-    const reqHeaders = await headers();
-    const ip = reqHeaders.get("x-forwarded-for") || reqHeaders.get("x-real-ip") || "127.0.0.1";
-    const userAgent = reqHeaders.get("user-agent") || "";
-    ipHash = crypto.createHash("sha256").update(ip).digest("hex");
-    uaHash = crypto.createHash("sha256").update(userAgent).digest("hex");
-  } catch (headerErr) {
-    console.error("[verifyEmailOtp] headers resolution error:", headerErr);
-  }
-
-  // 3. Atomically check and log verification attempt using database RPC (race-condition safe)
-  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
-
-  const { data: checkData, error: checkError } = await adminClient.rpc(
-    "check_and_log_otp_verify",
-    {
-      p_email: email,
-      p_otp_hash: tokenHash,
-      p_ip_hash: ipHash || null,
-      p_user_agent_hash: uaHash || null,
-      p_max_attempts_15m: 10,
-      p_max_failed_per_otp: 5
+    const cleanToken = token.trim();
+    if (!/^\d{6}$/.test(cleanToken)) {
+      return { success: false, error: "Please enter a valid 6-digit verification code." };
     }
-  );
 
-  if (checkError) {
-    console.error("[verifyEmailOtp] verify rate limit RPC error:", checkError.message);
-    return { success: false, error: "Verification failed due to a server error." };
-  }
+    let ip = "127.0.0.1";
+    let userAgent = "";
+    try {
+      const reqHeaders = await headers();
+      ip = reqHeaders.get("x-forwarded-for") || reqHeaders.get("x-real-ip") || "127.0.0.1";
+      userAgent = reqHeaders.get("user-agent") || "";
+    } catch (_) {}
 
-  const checkResult = checkData as {
-    success: boolean;
-    error?: string;
-    active_request_id?: string;
-    active_id?: number;
-    new_attempt_count?: number;
-  };
+    const res = await fetch(API_ENDPOINTS.auth.emailVerifyOtp(), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-forwarded-for": ip,
+        "user-agent": userAgent,
+      },
+      body: JSON.stringify({
+        email: email.trim().toLowerCase(),
+        token: cleanToken,
+        purpose,
+      }),
+      cache: "no-store",
+    });
 
-  if (!checkResult.success) {
-    if (checkResult.error === "global_limit") {
+    const json = await res.json();
+    if (!res.ok || !json.success) {
       return {
         success: false,
-        error: "Too many verification attempts. Please try again later.",
+        error: json.message || "Invalid or expired verification code.",
       };
     }
-    if (checkResult.error === "no_active_request") {
-      return {
-        success: false,
-        error: "No active verification request found. Please request a new verification code.",
-      };
+
+    // Forward the session cookie to the Next.js client
+    const sessionToken = json.data?.session?.token;
+    if (sessionToken) {
+      const cookieStore = await cookies();
+      cookieStore.set("app_session", sessionToken, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+        path: "/",
+        maxAge: 7 * 24 * 60 * 60,
+      });
     }
-    if (checkResult.error === "brute_force") {
-      return {
-        success: false,
-        error: "Too many incorrect attempts. Please request a new verification code.",
-      };
-    }
+
+    return {
+      success: true,
+    };
+  } catch (err: any) {
+    console.error("[verifyEmailOtp] Error connecting to backend:", err.message);
     return {
       success: false,
-      error: "Verification request blocked. Please try again.",
+      error: "Unable to verify code with authentication server.",
     };
   }
-
-  // 4. Invoke GoTrue verification
-  const supabase = await createClient();
-  const { error: verifyError } = await supabase.auth.verifyOtp({
-    email,
-    token,
-    type: "email",
-  });
-
-  if (verifyError) {
-    console.error("[verifyEmailOtp] verifyOtp failed:", verifyError.message);
-    return { success: false, error: verifyError.message };
-  }
-
-  // 5. If verification succeeds, atomically consume the OTP request using database RPC
-  const { error: consumeError } = await adminClient.rpc(
-    "consume_otp_request",
-    {
-      p_email: email,
-      p_request_id: checkResult.active_request_id,
-      p_attempt_count: checkResult.new_attempt_count
-    }
-  );
-
-  if (consumeError) {
-    console.error("[verifyEmailOtp] consume RPC error:", consumeError.message);
-  }
-
-  return { success: true };
 }
 
-// ─── Phone OTP ────────────────────────────────────────────────────────────────
+// ─── Phone OTP (Deprecated in favor of SMTP Email OTP) ───────────────────────
 
-export async function sendPhoneOtp(phone: string): Promise<AuthResult> {
-  const supabase = await createClient();
-  const { error } = await supabase.auth.signInWithOtp({ phone });
-  if (error) {
-    console.error("[sendPhoneOtp]", error.message);
-    const isMisconfig =
-      error.message.includes("provider") ||
-      error.message.includes("not enabled") ||
-      error.message.includes("not supported") ||
-      error.message.includes("SMS");
-    return {
-      success: false,
-      error: isMisconfig
-        ? "Phone verification is temporarily unavailable."
-        : error.message,
-    };
-  }
-  return { success: true, requiresOtp: true };
+export async function sendPhoneOtp(_phone: string): Promise<AuthResult> {
+  return {
+    success: false,
+    error: "Phone verification is currently disabled. Please use Email verification.",
+  };
 }
 
 export async function verifyPhoneOtp(
-  phone: string,
-  token: string
+  _phone: string,
+  _token: string
 ): Promise<AuthResult> {
-  const supabase = await createClient();
-  const { error } = await supabase.auth.verifyOtp({
-    phone,
-    token,
-    type: "sms",
-  });
-  if (error) {
-    console.error("[verifyPhoneOtp]", error.message);
-    return { success: false, error: error.message };
-  }
-  return { success: true };
+  return {
+    success: false,
+    error: "Phone verification is currently disabled. Please use Email verification.",
+  };
 }
 
 // ─── Registration Drafts ──────────────────────────────────────────────────────
@@ -343,17 +210,16 @@ export async function saveRegistrationDraft(
   step: number,
   draftData: any
 ): Promise<AuthResult> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error: userError,
-  } = await supabase.auth.getUser();
+  const user = await getAuthenticatedUser();
 
-  if (userError || !user) {
+  if (!user) {
     return { success: false, error: "No authenticated session found." };
   }
 
-  const { error } = await supabase
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const adminSupabase = createAdminClient() as any;
+
+  const { error } = await adminSupabase
     .from("registration_drafts")
     .upsert(
       {
@@ -377,17 +243,16 @@ export async function getRegistrationDraft(): Promise<{
   error?: string;
   draft?: { current_step: number; draft_data: any } | null;
 }> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error: userError,
-  } = await supabase.auth.getUser();
+  const user = await getAuthenticatedUser();
 
-  if (userError || !user) {
+  if (!user) {
     return { success: false, error: "No authenticated session found." };
   }
 
-  const { data, error } = await supabase
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const adminSupabase = createAdminClient() as any;
+
+  const { data, error } = await adminSupabase
     .from("registration_drafts")
     .select("current_step, draft_data")
     .eq("auth_user_id", user.id)
@@ -401,17 +266,16 @@ export async function getRegistrationDraft(): Promise<{
 }
 
 export async function deleteRegistrationDraft(): Promise<AuthResult> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error: userError,
-  } = await supabase.auth.getUser();
+  const user = await getAuthenticatedUser();
 
-  if (userError || !user) {
+  if (!user) {
     return { success: false, error: "No authenticated session found." };
   }
 
-  const { error } = await supabase
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const adminSupabase = createAdminClient() as any;
+
+  const { error } = await adminSupabase
     .from("registration_drafts")
     .delete()
     .eq("auth_user_id", user.id);
@@ -427,14 +291,9 @@ export async function deleteRegistrationDraft(): Promise<AuthResult> {
 // ─── Role-specific profile upsert (ONLY RUNS ON CREATE ACCOUNT CLICK) ───────────────────
 
 export async function upsertUserProfile(data: SignupData): Promise<AuthResult> {
-  const userClient = await createClient();
+  const user = await getAuthenticatedUser();
 
-  const {
-    data: { user },
-    error: userError,
-  } = await userClient.auth.getUser();
-
-  if (userError || !user) {
+  if (!user) {
     return { success: false, error: "No authenticated session found." };
   }
 
@@ -480,7 +339,7 @@ export async function upsertUserProfile(data: SignupData): Promise<AuthResult> {
   const { error: rpcError } = await adminSupabase.rpc("create_platform_account", {
     p_user_id: userId,
     p_email: user.email || "",
-    p_phone: user.phone || null,
+    p_phone: (user as any).phone || null,
     p_role: roleCode,
     p_first_name: firstName,
     p_last_name: lastName,
@@ -504,20 +363,35 @@ export async function upsertUserProfile(data: SignupData): Promise<AuthResult> {
     return { success: false, error: rpcError.message };
   }
 
-  // Finalize registration application in user metadata (SETS registration_submitted = true)
-  const { error: updateError } = await userClient.auth.updateUser({
-    data: {
-      account_status: "pending",
-      registration_submitted: true,
-      role: roleCode,
-      onboarding_completed: false,
-      onboarding_step: "not_started",
-      full_name: displayName,
-    },
-  });
+  // Update application user status in native DB users table
+  try {
+    await adminSupabase
+      .from("users")
+      .update({
+        role: roleCode,
+        account_status: "pending",
+        onboarding_completed: false,
+      })
+      .eq("id", userId);
+  } catch (dbErr) {
+    console.error("[upsertUserProfile] users update error:", dbErr);
+  }
 
-  if (updateError) {
-    console.error("[upsertUserProfile] updateUser error:", updateError.message);
+  // Finalize registration application in Supabase user metadata if available
+  try {
+    const userClient = await createClient();
+    await userClient.auth.updateUser({
+      data: {
+        account_status: "pending",
+        registration_submitted: true,
+        role: roleCode,
+        onboarding_completed: false,
+        onboarding_step: "not_started",
+        full_name: displayName,
+      },
+    });
+  } catch (_) {
+    // Non-fatal if Supabase auth session is not active
   }
 
   // Trigger signup success notification email asynchronously
@@ -537,8 +411,7 @@ export async function signOut(): Promise<AuthResult> {
   // 1. Revoke application session on backend if present
   if (appSessionToken) {
     try {
-      const backendUrl = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:4000";
-      await fetch(`${backendUrl.replace(/\/$/, "")}/api/auth/logout`, {
+      await fetch(API_ENDPOINTS.auth.logout(), {
         method: "POST",
         headers: {
           Authorization: `Bearer ${appSessionToken}`,
@@ -549,14 +422,12 @@ export async function signOut(): Promise<AuthResult> {
     }
   }
 
-  // 2. Clear application session and OAuth state cookies
+  // 2. Clear native application session, JWT access, refresh, and OAuth state cookies
+  cookieStore.delete("app_access_token");
   cookieStore.delete("app_session");
+  cookieStore.delete("app_refresh_token");
   cookieStore.delete("oauth_state");
 
-  // 3. Clear Supabase Auth session
-  const supabase = await createClient();
-  const { error } = await supabase.auth.signOut();
-  if (error) return { success: false, error: error.message };
   return { success: true };
 }
 

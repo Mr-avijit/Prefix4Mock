@@ -1,5 +1,4 @@
 import { PUBLIC_ENV } from "./constants/env";
-import { createClient as createBrowserClient } from "./supabase/client";
 
 interface RequestOptions extends RequestInit {
   token?: string;
@@ -9,7 +8,7 @@ class ApiClient {
   private baseUrl: string;
 
   constructor() {
-    this.baseUrl = PUBLIC_ENV.API_BASE_URL.replace(/\/$/, "");
+    this.baseUrl = (PUBLIC_ENV.BACKEND_URL || PUBLIC_ENV.API_BASE_URL).replace(/\/+$/, "").replace(/\/api\/?$/, "");
   }
 
   private async getAuthToken(overrideToken?: string): Promise<string | null> {
@@ -19,10 +18,6 @@ class ApiClient {
       try {
         const storedAppToken = sessionStorage.getItem("app_session_token");
         if (storedAppToken) return storedAppToken;
-
-        const supabase = createBrowserClient();
-        const { data: { session } } = await supabase.auth.getSession();
-        return session?.access_token || null;
       } catch {
         return null;
       }
@@ -44,11 +39,40 @@ class ApiClient {
     const cleanEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
     const url = `${this.baseUrl}${cleanEndpoint}`;
 
-    const res = await fetch(url, {
+    let res = await fetch(url, {
       credentials: options.credentials || "include",
       ...options,
       headers,
     });
+
+    // Transparent refresh retry on 401 Unauthorized
+    if (res.status === 401 && !endpoint.includes("/auth/refresh") && !endpoint.includes("/auth/logout")) {
+      try {
+        const refreshRes = await fetch(`${this.baseUrl}/api/auth/refresh`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+        });
+
+        if (refreshRes.ok) {
+          const refreshJson = await refreshRes.json();
+          const newToken = refreshJson.data?.accessToken || refreshJson.data?.token;
+          if (newToken) {
+            try {
+              sessionStorage.setItem("app_session_token", newToken);
+            } catch (_) {}
+            headers["Authorization"] = `Bearer ${newToken}`;
+            res = await fetch(url, {
+              credentials: "include",
+              ...options,
+              headers,
+            });
+          }
+        }
+      } catch (_) {
+        // Refresh retry failed, propagate original response
+      }
+    }
 
     const contentType = res.headers.get("content-type") || "";
     let data: any;

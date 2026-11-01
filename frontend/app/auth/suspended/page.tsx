@@ -1,7 +1,7 @@
 import React from "react";
 import { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { createClient, createAdminClient } from "@/lib/supabase/server";
+import { createAdminClient, getAuthenticatedUser } from "@/lib/supabase/server";
 import { ShieldAlert, Mail } from "lucide-react";
 import { SuspendedActions } from "./SuspendedActions";
 
@@ -11,10 +11,7 @@ export const metadata: Metadata = {
 };
 
 export default async function SuspendedPage() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getAuthenticatedUser();
 
   if (!user) {
     redirect("/");

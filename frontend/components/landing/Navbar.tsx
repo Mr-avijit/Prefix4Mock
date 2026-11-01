@@ -96,8 +96,10 @@ export default function Navbar() {
         const nextUrl = window.location.pathname;
         window.history.replaceState({}, document.title, nextUrl);
       } else if (authParam === "login" || authParam === "signin") {
-        setAuthModalMode("signin");
-        setAuthModalOpen(true);
+        if (!isAuthenticated) {
+          setAuthModalMode("signin");
+          setAuthModalOpen(true);
+        }
         const nextUrl = window.location.pathname;
         window.history.replaceState({}, document.title, nextUrl);
       } else if (authParam === "pending") {
