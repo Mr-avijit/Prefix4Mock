@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/client";
 
 export default function SupabaseTestPage() {
   const [initStatus, setInitStatus] = useState<"checking" | "success" | "error">("checking");
@@ -10,39 +9,24 @@ export default function SupabaseTestPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    // Defer the execution to prevent calling setState synchronously within the effect
-    const timer = setTimeout(() => {
-      try {
-        const supabase = createClient();
-        if (!supabase) {
-          throw new Error("createClient returned undefined");
+    // Check database health via server-side endpoint
+    fetch("/api/health/supabase")
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.status === "healthy" || data.status === "degraded") {
+          setInitStatus("success");
+          setSessionStatus("Database Successfully Connected (Server-Side Architecture)");
+        } else {
+          setInitStatus("error");
+          setSessionStatus("Database Connection Unhealthy");
+          setErrorMsg(data.error || "Database ping failed");
         }
-        setInitStatus("success");
-
-        // Verify connection to database API
-        Promise.resolve(supabase.from("roles").select("id", { count: "exact", head: true }))
-          .then(({ error }: any) => {
-            if (error) {
-              setSessionStatus("Connection Error");
-              setErrorMsg(error.message);
-            } else {
-              setSessionStatus("Database Successfully Connected");
-            }
-          })
-          .catch((err: unknown) => {
-            const msg = err instanceof Error ? err.message : String(err);
-            setSessionStatus("Fetch Error");
-            setErrorMsg(msg);
-          });
-
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
+      })
+      .catch((err) => {
         setInitStatus("error");
-        setErrorMsg(msg);
-      }
-    }, 0);
-
-    return () => clearTimeout(timer);
+        setSessionStatus("Fetch Error");
+        setErrorMsg(err.message || String(err));
+      });
   }, []);
 
   return (

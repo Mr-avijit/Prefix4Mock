@@ -396,40 +396,48 @@ export default function PlatformRankingsPage() {
               </div>
             </div>
           ) : (
-            <div className="flex items-center gap-3 py-1">
-              <img
-                src={
-                  role === "student"
-                    ? summaryData.student.top_student.avatar
-                    : role === "expert"
-                    ? summaryData.expert.top_expert.avatar
-                    : summaryData.aspirant.top_aspirant.avatar
-                }
-                alt="User Avatar"
-                className="w-10 h-10 rounded-full object-cover border-2 border-amber-500/40 shadow-sm"
-              />
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-bold text-white truncate">
-                  {role === "student"
-                    ? summaryData.student.top_student.name
-                    : role === "expert"
-                    ? summaryData.expert.top_expert.name
-                    : summaryData.aspirant.top_aspirant.name}
-                </p>
-                <p className="text-[11px] text-slate-400 truncate">
-                  {role === "student" ? (summaryData.student.top_student.school || "DPS Kolkata") : ""}
-                  {role === "aspirant" ? (summaryData.aspirant.top_aspirant.exam || "IIT JEE Target") : ""}
-                  {role === "expert" ? (summaryData.expert.top_expert.subject || "Physics SME") : ""}
-                </p>
-                <div className="mt-1 flex items-center gap-1.5">
-                  <span className="px-2 py-0.5 text-[10px] font-black bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-md">
-                    {role === "student" ? summaryData.student.top_student.score : ""}
-                    {role === "aspirant" ? summaryData.aspirant.top_aspirant.score : ""}
-                    {role === "expert" ? summaryData.expert.top_expert.rating : ""}
-                  </span>
+            (() => {
+              const currentTop =
+                role === "student"
+                  ? summaryData.student.top_student
+                  : role === "expert"
+                  ? summaryData.expert.top_expert
+                  : summaryData.aspirant.top_aspirant;
+
+              if (!currentTop) {
+                return (
+                  <div className="py-2 text-xs text-slate-400 text-left">
+                    <p className="font-semibold text-slate-300">No attempts recorded yet</p>
+                    <p className="text-[10px] text-slate-500 mt-0.5">Top rank will update as candidates complete mock exams.</p>
+                  </div>
+                );
+              }
+
+              return (
+                <div className="flex items-center gap-3 py-1">
+                  <img
+                    src={currentTop.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(currentTop.name)}&background=1e293b&color=94a3b8`}
+                    alt="User Avatar"
+                    className="w-10 h-10 rounded-full object-cover border-2 border-amber-500/40 shadow-sm"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold text-white truncate">
+                      {currentTop.name}
+                    </p>
+                    <p className="text-[11px] text-slate-400 truncate">
+                      {role === "student" ? ((currentTop as any).school || "Enrolled Institution") : ""}
+                      {role === "aspirant" ? ((currentTop as any).exam || "Competitive Exam") : ""}
+                      {role === "expert" ? ((currentTop as any).subject || "Subject Expert") : ""}
+                    </p>
+                    <div className="mt-1 flex items-center gap-1.5">
+                      <span className="px-2 py-0.5 text-[10px] font-black bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-md">
+                        {role === "expert" ? (currentTop as any).rating : (currentTop as any).score}
+                      </span>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </div>
+              );
+            })()
           )}
           <div className="mt-2 pt-2 border-t border-[#161F30]/60 flex items-center justify-between text-[10px] text-slate-500">
             <span>Verified Candidate</span>

@@ -1,6 +1,7 @@
 import { Response } from "express";
 import { getAdminClient } from "../config/supabase";
 import { AuthenticatedRequest } from "../types";
+import { SchoolsController } from "./schools.controller";
 import { sendSuccess, sendError } from "../utils/response";
 import { logger } from "../utils/logger";
 
@@ -108,38 +109,7 @@ export class ProfileController {
    * GET /api/profile/schools/search
    */
   static async searchSchools(req: AuthenticatedRequest, res: Response): Promise<void> {
-    try {
-      const adminClient = getAdminClient();
-      const q = ((req.query.q as string) || "").trim();
-      const postalCode = (req.query.postalCode as string) || "";
-      const city = (req.query.city as string) || "";
-      const state = (req.query.state as string) || "";
-      const limit = Math.min(Number(req.query.limit || 12), 30);
-
-      let query = adminClient
-        .from("schools")
-        .select("id, name, udise_code, district, block, state, pin_code")
-        .eq("status", "active")
-        .limit(limit);
-
-      if (q) {
-        query = query.ilike("name", `%${q}%`);
-      } else if (postalCode) {
-        query = query.eq("pin_code", postalCode);
-      } else if (city) {
-        query = query.ilike("district", city);
-      } else if (state) {
-        query = query.ilike("state", state);
-      }
-
-      const { data: schools, error } = await query;
-      if (error) throw new Error(error.message);
-
-      sendSuccess(res, { schools: schools || [] });
-    } catch (err: any) {
-      logger.error("[ProfileController.searchSchools] Error:", err.message || err);
-      sendError(res, err.message || "Failed to search schools", 500);
-    }
+    return SchoolsController.searchSchools(req, res);
   }
 
   /**

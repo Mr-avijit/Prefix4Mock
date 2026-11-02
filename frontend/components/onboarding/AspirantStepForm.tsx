@@ -1,9 +1,14 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { Target, Calendar, Check, ArrowRight, Loader2, Sparkles, Compass, MapPin, BookOpen } from "lucide-react";
 import { PremiumInput, PremiumSelect } from "@/components/ui/premium-input";
-import { saveAspirantOnboardingData, AspirantOnboardingData } from "@/lib/auth/onboardingActions";
+import {
+  saveAspirantOnboardingData,
+  getOnboardingTaxonomyAction,
+  AspirantOnboardingData,
+  TaxonomyItem,
+} from "@/lib/auth/onboardingActions";
 import toast from "react-hot-toast";
 
 interface Props {
@@ -11,23 +16,8 @@ interface Props {
   initialData?: Partial<AspirantOnboardingData>;
 }
 
-const POPULAR_EXAMS = [
-  "UPSC Civil Services (CSE)",
-  "SSC CGL / CHSL",
-  "IBPS PO / SBI Clerk",
-  "NEET UG (Medical)",
-  "JEE Main & Advanced",
-  "GATE / ESE",
-  "State PSC (UPPSC, BPSC, MPSC, etc.)",
-  "Railways RRB NTPC",
-  "CAT / MBA Entrance",
-  "CLAT / Law Entrance",
-  "Teaching / UGC NET / CTET",
-  "Defense (NDA / CDS / AFCAT)",
-];
-
 const PREP_LEVELS = [
-  { id: "beginner", label: "Beginner", desc: "Just starting preparation / understanding syllabus" },
+  { id: "beginner", label: "Beginner", desc: "Just starting preparation / syllabus understanding" },
   { id: "intermediate", label: "Intermediate", desc: "Covered 50%+ syllabus / solving mock tests" },
   { id: "advanced", label: "Advanced", desc: "Revision stage / focus on speed & accuracy" },
 ];
@@ -39,8 +29,11 @@ const PREP_MODES = [
 ];
 
 export function AspirantStepForm({ onComplete, initialData }: Props) {
-  const [selectedExams, setSelectedExams] = useState<string[]>(
-    initialData?.targetExams?.length ? initialData.targetExams : ["UPSC Civil Services (CSE)"]
+  const [exams, setExams] = useState<TaxonomyItem[]>([]);
+  const [isLoadingTaxonomy, setIsLoadingTaxonomy] = useState(true);
+
+  const [selectedExamIds, setSelectedExamIds] = useState<string[]>(
+    initialData?.targetExamIds || []
   );
   const [targetYear, setTargetYear] = useState<number>(
     initialData?.targetYear || new Date().getFullYear()
@@ -54,34 +47,81 @@ export function AspirantStepForm({ onComplete, initialData }: Props) {
   const [city, setCity] = useState(initialData?.city || "");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const toggleExam = (exam: string) => {
-    if (selectedExams.includes(exam)) {
-      if (selectedExams.length === 1) {
+  useEffect(() => {
+    let mounted = true;
+    async function loadExams() {
+      setIsLoadingTaxonomy(true);
+      const res = await getOnboardingTaxonomyAction();
+      if (!mounted) return;
+
+      if (res.success && res.data) {
+        const loadedExams = res.data.exams || [];
+        setExams(loadedExams);
+
+        // Pre-select first exam or match initialData if none selected
+        if (selectedExamIds.length === 0 && loadedExams.length > 0) {
+          // Check if initialData had targetExams strings
+          if (initialData?.targetExams && initialData.targetExams.length > 0) {
+            const matchedIds = loadedExams
+              .filter((e) =>
+                initialData.targetExams!.some(
+                  (name) => name.toLowerCase() === e.name.toLowerCase()
+                )
+              )
+              .map((e) => e.id);
+            if (matchedIds.length > 0) {
+              setSelectedExamIds(matchedIds);
+            } else {
+              setSelectedExamIds([loadedExams[0].id]);
+            }
+          } else {
+            setSelectedExamIds([loadedExams[0].id]);
+          }
+        }
+      } else {
+        toast.error("Failed to load available competitive exams.");
+      }
+      setIsLoadingTaxonomy(false);
+    }
+
+    loadExams();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const toggleExam = (examId: string) => {
+    if (selectedExamIds.includes(examId)) {
+      if (selectedExamIds.length === 1) {
         toast.error("Please select at least one target exam.");
         return;
       }
-      setSelectedExams((prev) => prev.filter((item) => item !== exam));
+      setSelectedExamIds((prev) => prev.filter((id) => id !== examId));
     } else {
-      if (selectedExams.length >= 4) {
+      if (selectedExamIds.length >= 4) {
         toast.error("You can select up to 4 target exams.");
         return;
       }
-      setSelectedExams((prev) => [...prev, exam]);
+      setSelectedExamIds((prev) => [...prev, examId]);
     }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (selectedExams.length === 0) {
-      toast.error("Please select at least one target exam.");
+    if (selectedExamIds.length === 0) {
+      toast.error("Please select at least one target competitive exam.");
       return;
     }
 
+    const selectedExamObjects = exams.filter((e) => selectedExamIds.includes(e.id));
+    const selectedExamNames = selectedExamObjects.map((e) => e.name);
+
     setIsSubmitting(true);
-    const toastId = toast.loading("Saving your preparation profile...");
+    const toastId = toast.loading("Saving your competitive preparation goals...");
 
     const res = await saveAspirantOnboardingData({
-      targetExams: selectedExams,
+      targetExamIds: selectedExamIds,
+      targetExams: selectedExamNames,
       targetYear,
       preparationLevel,
       preparationMode,
@@ -98,6 +138,15 @@ export function AspirantStepForm({ onComplete, initialData }: Props) {
     }
   };
 
+  if (isLoadingTaxonomy) {
+    return (
+      <div className="py-12 flex flex-col items-center justify-center space-y-3">
+        <Loader2 className="w-8 h-8 text-indigo-500 animate-spin" />
+        <p className="text-xs text-slate-400">Loading verified competitive exams from database...</p>
+      </div>
+    );
+  }
+
   return (
     <form onSubmit={handleSubmit} className="space-y-6 text-left">
       <div className="space-y-1">
@@ -106,33 +155,38 @@ export function AspirantStepForm({ onComplete, initialData }: Props) {
           Aspirant Competitive Preparation Setup
         </h3>
         <p className="text-sm text-slate-400">
-          Select your target exams and preparation strategy for tailored test series and analytics.
+          Select up to 4 competitive exams to tailor your mocks, analytics, and target ranking benchmarks.
         </p>
       </div>
 
-      {/* Target Exams Multi-select */}
+      {/* Target Exams Multi-select (From database public.exams) */}
       <div className="space-y-2">
         <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center justify-between">
           <span>Target Competitive Exams (Select 1 to 4) <span className="text-red-400">*</span></span>
-          <span className="text-blue-400 lowercase text-xs font-normal">
-            {selectedExams.length} selected
+          <span className="text-indigo-400 lowercase text-xs font-normal">
+            {selectedExamIds.length} of 4 selected
           </span>
         </label>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1 scrollbar-thin scrollbar-thumb-slate-700">
-          {POPULAR_EXAMS.map((exam) => {
-            const isSelected = selectedExams.includes(exam);
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-1 scrollbar-thin scrollbar-thumb-slate-700">
+          {exams.map((exam) => {
+            const isSelected = selectedExamIds.includes(exam.id);
             return (
               <button
                 type="button"
-                key={exam}
-                onClick={() => toggleExam(exam)}
+                key={exam.id}
+                onClick={() => toggleExam(exam.id)}
                 className={`p-3 rounded-xl border text-xs text-left font-medium transition-all flex items-center justify-between gap-2 ${
                   isSelected
                     ? "bg-indigo-600/25 border-indigo-500 text-indigo-200 shadow-md shadow-indigo-500/10"
                     : "bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200"
                 }`}
               >
-                <span>{exam}</span>
+                <div>
+                  <div className="font-semibold text-white">{exam.name}</div>
+                  {exam.code && (
+                    <div className="text-[10px] text-slate-500 uppercase tracking-wider mt-0.5">{exam.code}</div>
+                  )}
+                </div>
                 {isSelected && (
                   <div className="w-4 h-4 rounded-full bg-indigo-500 text-white flex items-center justify-center shrink-0">
                     <Check className="w-3 h-3 stroke-[3]" />
@@ -150,8 +204,8 @@ export function AspirantStepForm({ onComplete, initialData }: Props) {
           <Calendar className="w-3.5 h-3.5 text-indigo-400" />
           Target Exam Attempt Year
         </label>
-        <div className="grid grid-cols-3 gap-2">
-          {[2025, 2026, 2027].map((yr) => (
+        <div className="grid grid-cols-4 gap-2">
+          {[2025, 2026, 2027, 2028].map((yr) => (
             <button
               type="button"
               key={yr}
@@ -204,11 +258,11 @@ export function AspirantStepForm({ onComplete, initialData }: Props) {
         />
 
         <PremiumInput
-          label="City / Location"
+          label="City / Base Location"
           icon={MapPin}
           value={city}
           onChange={(e) => setCity(e.target.value)}
-          placeholder="e.g. New Delhi / Kota / Prayagraj"
+          placeholder="e.g. Kolkata / New Delhi / Patna / Kota"
         />
       </div>
 
@@ -224,7 +278,7 @@ export function AspirantStepForm({ onComplete, initialData }: Props) {
           </>
         ) : (
           <>
-            Continue to Aspirant Dashboard
+            Save & Continue to Step 3
             <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
           </>
         )}
@@ -232,7 +286,7 @@ export function AspirantStepForm({ onComplete, initialData }: Props) {
 
       <div className="flex items-center gap-2 text-xs text-slate-400 bg-slate-900/40 p-3 rounded-lg border border-slate-800/50">
         <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
-        <span>Your targets can be modified anytime in Aspirant Preparation Settings.</span>
+        <span>Target exams are linked to normalized competitive test series in the database.</span>
       </div>
     </form>
   );

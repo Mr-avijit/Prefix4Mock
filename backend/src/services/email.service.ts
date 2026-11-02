@@ -1,5 +1,5 @@
 import nodemailer, { Transporter } from "nodemailer";
-import { getAdminClient } from "../config/supabase";
+import { query } from "../config/db";
 import { getSignupSuccessTemplate } from "../email/templates/signup-success";
 import { getVerificationOtpTemplate } from "../email/templates/verification-otp";
 import { getAccountApprovedTemplate } from "../email/templates/account-approved";
@@ -74,10 +74,12 @@ export class EmailService {
         text,
         html,
       });
-      console.log(`[EmailService] Email sent to ${to}: messageId=${info.messageId}`);
+      const maskedTo = to.includes("@") ? `${to.split("@")[0].slice(0, 2)}***@${to.split("@")[1]}` : "***";
+      console.log(`[EmailService] Email sent to ${maskedTo}: messageId=${info.messageId}`);
       return true;
     } catch (err: any) {
-      console.error(`[EmailService] Failed to send email to ${to}:`, err.message || err);
+      const maskedTo = to.includes("@") ? `${to.split("@")[0].slice(0, 2)}***@${to.split("@")[1]}` : "***";
+      console.error(`[EmailService] Failed to send email to ${maskedTo}:`, err.message || err);
       return false;
     }
   }
@@ -86,18 +88,16 @@ export class EmailService {
    * Deduplication check to prevent duplicate emails.
    */
   private static async isDuplicate(userId: string, eventType: string): Promise<boolean> {
-    const adminClient = getAdminClient();
-    const { data, error } = await adminClient
-      .from("notifications")
-      .select("id")
-      .eq("user_id", userId)
-      .eq("type", eventType)
-      .maybeSingle();
-
-    if (error) {
+    try {
+      const { rows } = await query(
+        `SELECT id FROM public.notifications WHERE user_id = $1 AND type = $2 LIMIT 1`,
+        [userId, eventType]
+      );
+      return rows.length > 0;
+    } catch (error: any) {
       console.error(`[EmailService.isDuplicate] Check failed for user ${userId}:`, error.message);
+      return false;
     }
-    return !!data;
   }
 
   /**
@@ -110,16 +110,13 @@ export class EmailService {
     message: string,
     payload: any
   ): Promise<void> {
-    const adminClient = getAdminClient();
-    const { error } = await adminClient.from("notifications").insert({
-      user_id: userId,
-      type: eventType,
-      title,
-      message,
-      priority: "normal",
-      data: payload,
-    });
-    if (error) {
+    try {
+      await query(
+        `INSERT INTO public.notifications (user_id, type, title, message, priority, data, created_at)
+         VALUES ($1, $2, $3, $4, 'normal', $5, NOW())`,
+        [userId, eventType, title, message, JSON.stringify(payload || {})]
+      );
+    } catch (error: any) {
       console.error(`[EmailService.recordNotification] Insert failed for user ${userId}:`, error.message);
     }
   }

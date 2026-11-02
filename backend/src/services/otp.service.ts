@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { getAdminClient } from "../config/supabase";
+import { query } from "../config/db";
 import { config } from "../config/env";
 import { logger } from "../utils/logger";
 
@@ -84,35 +84,28 @@ export class OtpService {
       const expiresAt = new Date(Date.now() + this.OTP_TTL_MINUTES * 60 * 1000).toISOString();
       const { ipHash, uaHash } = this.hashClientContext(ip, userAgent);
 
-      const adminClient = getAdminClient();
-      const { data, error } = await adminClient.rpc("create_backend_otp_challenge", {
-        p_email: normalizedEmail,
-        p_purpose: purpose,
-        p_otp_hash: otpHashed,
-        p_salt: salt,
-        p_expires_at: expiresAt,
-        p_cooldown_seconds: this.RESEND_COOLDOWN_SECONDS,
-        p_ip_hash: ipHash,
-        p_user_agent_hash: uaHash,
-        p_max_sends_15m: this.MAX_SENDS_PER_15M,
-        p_metadata: { ...metadata, salt },
-      });
+      const { rows } = await query<{ result: any }>(
+        `SELECT public.create_backend_otp_challenge($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) AS result`,
+        [
+          normalizedEmail,
+          purpose,
+          otpHashed,
+          salt,
+          expiresAt,
+          this.RESEND_COOLDOWN_SECONDS,
+          ipHash,
+          uaHash,
+          this.MAX_SENDS_PER_15M,
+          JSON.stringify({ ...metadata, salt }),
+        ]
+      );
 
-      if (error) {
-        logger.error("[OtpService.issueOtpChallenge] RPC error:", error.message);
+      const res = rows[0]?.result;
+      if (!res || !res.success) {
         return {
           success: false,
-          error: "server_error",
-          message: "Unable to process verification code request. Please try again.",
-        };
-      }
-
-      const res = data as any;
-      if (!res.success) {
-        return {
-          success: false,
-          error: res.error,
-          message: res.message || "Request rate limit exceeded. Please try again later.",
+          error: res?.error || "server_error",
+          message: res?.message || "Request rate limit exceeded. Please try again later.",
         };
       }
 
@@ -156,21 +149,20 @@ export class OtpService {
         };
       }
 
-      const adminClient = getAdminClient();
+      // 1. Fetch the active challenge's salt directly via pg.Pool
+      const { rows: challengeRows } = await query(
+        `SELECT id, salt, attempt_count, max_attempts, expires_at
+         FROM public.auth_otps
+         WHERE LOWER(email) = $1
+           AND purpose = $2
+           AND consumed_at IS NULL
+           AND invalidated_at IS NULL
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [normalizedEmail, purpose]
+      );
 
-      // Fetch the active challenge's salt
-      const { data: activeChallenge, error: fetchError } = await adminClient
-        .from("auth_otps")
-        .select("id, salt, attempt_count, max_attempts, expires_at")
-        .eq("email", normalizedEmail)
-        .eq("purpose", purpose)
-        .is("consumed_at", null)
-        .is("invalidated_at", null)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (fetchError || !activeChallenge) {
+      if (challengeRows.length === 0) {
         return {
           success: false,
           error: "invalid_or_expired",
@@ -178,18 +170,19 @@ export class OtpService {
         };
       }
 
+      const activeChallenge = challengeRows[0];
+
       // Compute hash with retrieved challenge salt
       const calculatedHash = this.hashOtp(cleanToken, activeChallenge.salt);
 
-      // Consume OTP via atomic RPC
-      const { data, error } = await adminClient.rpc("verify_and_consume_backend_otp", {
-        p_email: normalizedEmail,
-        p_purpose: purpose,
-        p_otp_hash: calculatedHash,
-      });
+      // 2. Consume OTP via atomic RPC in PostgreSQL
+      const { rows: verifyRows } = await query<{ result: any }>(
+        `SELECT public.verify_and_consume_backend_otp($1, $2, $3) AS result`,
+        [normalizedEmail, purpose, calculatedHash]
+      );
 
-      if (error) {
-        logger.error("[OtpService.verifyOtpChallenge] RPC error:", error.message);
+      const res = verifyRows[0]?.result;
+      if (!res) {
         return {
           success: false,
           error: "server_error",
@@ -197,7 +190,6 @@ export class OtpService {
         };
       }
 
-      const res = data as any;
       return {
         success: Boolean(res.success),
         error: res.error,
@@ -234,15 +226,19 @@ export class OtpService {
     details?: Record<string, any>;
   }): Promise<void> {
     try {
-      const adminClient = getAdminClient();
-      await adminClient.from("auth_security_events").insert({
-        user_id: userId || null,
-        email: email.toLowerCase(),
-        event_type: eventType,
-        ip_address: ip || null,
-        user_agent: userAgent || null,
-        details,
-      });
+      await query(
+        `INSERT INTO public.auth_security_events (
+           user_id, email, event_type, ip_address, user_agent, details, created_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
+        [
+          userId || null,
+          email.toLowerCase(),
+          eventType,
+          ip || null,
+          userAgent || null,
+          JSON.stringify(details),
+        ]
+      );
     } catch (err: any) {
       logger.error("[OtpService.logSecurityEvent] Audit log failure:", err.message);
     }

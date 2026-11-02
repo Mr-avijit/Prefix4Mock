@@ -104,6 +104,9 @@ export const API_ENDPOINTS = {
     logoutAll: () => buildApiUrl("/auth/logout-all"),
     onboardingState: () => buildApiUrl("/auth/onboarding/state"),
     onboardingComplete: () => buildApiUrl("/auth/onboarding/complete"),
+    registrationDraft: () => buildApiUrl("/auth/registration-draft"),
+    registrationStatus: () => buildApiUrl("/auth/registration-status"),
+    registerComplete: () => buildApiUrl("/auth/register/complete"),
   },
   subscription: {
     details: () => buildApiUrl("/subscription/details"),

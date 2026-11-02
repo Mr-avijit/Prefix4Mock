@@ -1,7 +1,9 @@
 import dotenv from "dotenv";
 import path from "path";
 
-// Load backend .env file
+// Load backend .env file robustly whether executed from repo root or backend folder
+dotenv.config({ path: path.resolve(__dirname, "../../.env") });
+dotenv.config({ path: path.resolve(process.cwd(), "backend/.env") });
 dotenv.config({ path: path.resolve(process.cwd(), ".env") });
 
 export interface BackendConfig {

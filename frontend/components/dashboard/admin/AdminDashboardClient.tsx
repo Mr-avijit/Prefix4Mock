@@ -14,7 +14,6 @@ import {
   Calendar,
   Radio
 } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
 import {
   getAdminDashboardSummary,
   generateAdminReport
@@ -146,37 +145,23 @@ export default function AdminDashboardClient({
     }
   }, []);
 
-  // Set up Realtime Sync Subscription
+  // Periodic Auto-Sync & Visibility Refresh (Server-side architecture)
   useEffect(() => {
-    const supabase = createClient();
-    if (!supabase) {
-      setIsSyncActive("offline");
-      return;
-    }
+    setIsSyncActive("active");
 
-    setIsSyncActive("connecting");
+    // Periodic poll every 30 seconds
+    const interval = setInterval(() => {
+      handleRefresh();
+    }, 30000);
 
-    const channel = supabase
-      .channel("admin-dashboard-realtime-channel")
-      .on("postgres_changes", { event: "*", schema: "public", table: "users" }, () => {
-        handleRefresh();
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "questions" }, () => {
-        handleRefresh();
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "mocks" }, () => {
-        handleRefresh();
-      })
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") {
-          setIsSyncActive("active");
-        } else {
-          setIsSyncActive("connecting");
-        }
-      });
+    const onFocus = () => {
+      handleRefresh();
+    };
+    window.addEventListener("focus", onFocus);
 
     return () => {
-      supabase.removeChannel(channel);
+      clearInterval(interval);
+      window.removeEventListener("focus", onFocus);
     };
   }, [handleRefresh]);
 

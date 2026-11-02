@@ -1,7 +1,7 @@
 import React from "react";
 import { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { createAdminClient, getAuthenticatedUser } from "@/lib/supabase/server";
+import { getAuthenticatedUser } from "@/lib/supabase/server";
 import { ShieldAlert, Mail } from "lucide-react";
 import { SuspendedActions } from "./SuspendedActions";
 
@@ -17,15 +17,7 @@ export default async function SuspendedPage() {
     redirect("/");
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const adminSupabase = createAdminClient() as any;
-  const { data: userRow } = await adminSupabase
-    .from("users")
-    .select("account_status, email, phone")
-    .eq("id", user.id)
-    .maybeSingle();
-
-  const accountStatus = userRow?.account_status || user.user_metadata?.account_status || "suspended";
+  const accountStatus = user.accountStatus || "suspended";
 
   if (accountStatus === "approved" || accountStatus === "active") {
     redirect("/onboarding");
@@ -74,7 +66,7 @@ export default async function SuspendedPage() {
               </span>
               <span className="text-sm font-medium text-white flex items-center gap-1.5">
                 <Mail className="w-3.5 h-3.5 text-blue-400" />
-                {user.email || userRow?.email || "User"}
+                {user.email || "User"}
               </span>
             </div>
             <div className="flex items-center justify-between pt-2 border-t border-slate-800/60">

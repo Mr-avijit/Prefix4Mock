@@ -19,10 +19,12 @@ import { StudentStepForm } from "./StudentStepForm";
 import { AspirantStepForm } from "./AspirantStepForm";
 import { ExpertStepForm } from "./ExpertStepForm";
 import { signOut } from "@/lib/auth/actions";
+import { useAuth } from "@/hooks/useAuth";
 import toast from "react-hot-toast";
 
 export function OnboardingWizard() {
   const router = useRouter();
+  const { refreshSession } = useAuth();
 
   const [loading, setLoading] = useState(true);
   const [state, setState] = useState<OnboardingState | null>(null);
@@ -36,7 +38,7 @@ export function OnboardingWizard() {
 
       if (!res.success || !res.state) {
         toast.error("Authentication session missing. Please sign in.");
-        router.push("/");
+        router.push("/?auth=signin");
         return;
       }
 
@@ -44,23 +46,24 @@ export function OnboardingWizard() {
 
       // Redirect non-approved account statuses
       if (accountStatus === "pending") {
-        router.push("/auth/pending");
+        router.push("/?auth=pending");
         return;
       }
       if (accountStatus === "rejected") {
-        router.push("/auth/rejected");
+        router.push("/?auth=rejected");
         return;
       }
       if (accountStatus === "suspended" || accountStatus === "blocked") {
-        router.push("/auth/suspended");
+        router.push("/?auth=suspended");
         return;
       }
 
       setState(res.state);
 
-      // If onboarding already completed, redirect directly to landing page
+      // If onboarding already completed, redirect directly to role dashboard
       if (res.state.onboardingCompleted) {
-        router.push("/");
+        const destRole = res.state.role || "student";
+        router.push(`/${destRole}/dashboard`);
         return;
       }
 
@@ -79,12 +82,27 @@ export function OnboardingWizard() {
     const res = await completeOnboarding();
 
     if (res.success) {
+      if (res.token) {
+        try {
+          sessionStorage.setItem("app_session_token", res.token);
+        } catch (_) {}
+      }
+
+      // Synchronize client AuthProvider context immediately
+      try {
+        await refreshSession();
+      } catch (e) {
+        console.warn("[OnboardingWizard] Session refresh notice:", e);
+      }
+
       toast.success("Welcome! Onboarding completed.", { id: toastId });
       setStep(3);
 
       const targetRole = state?.role || "student";
+      const targetDashboard = res.dashboardUrl || `/${targetRole}/dashboard`;
+
       setTimeout(() => {
-        router.push(`/${targetRole}/dashboard`);
+        router.push(targetDashboard);
       }, 1200);
     } else {
       toast.error(res.error || "Failed to complete onboarding.", { id: toastId });

@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { X, Upload, Loader2, User, Phone, Target, ShieldCheck, MapPin, Calendar, Compass, Check } from "lucide-react";
 import toast from "react-hot-toast";
-import { createClient } from "@/lib/supabase/client";
+import { getProfileTaxonomies } from "@/lib/actions/taxonomy";
 
 interface EditAspirantProfileModalProps {
   profile: any;
@@ -42,16 +42,14 @@ export default function EditAspirantProfileModal({
   useEffect(() => {
     if (!isOpen) return;
 
-    const supabase = createClient();
     async function loadExams() {
       try {
-        const { data: examsData } = await supabase
-          .from("exams")
-          .select("id, name, code")
-          .eq("status", "active")
-          .order("name", { ascending: true });
-
-        if (examsData) setExams(examsData);
+        const res = await getProfileTaxonomies();
+        if (res.success && res.exams) {
+          setExams(res.exams);
+        } else if (res.error) {
+          console.error("Error loading exams:", res.error);
+        }
       } catch (e) {
         console.error("Error loading exams:", e);
       }

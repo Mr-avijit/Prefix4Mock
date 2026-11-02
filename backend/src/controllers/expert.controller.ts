@@ -1,10 +1,28 @@
 import { Response } from "express";
 import { MockService } from "../services/mock.service";
 import { AuthenticatedRequest } from "../types";
+import { query } from "../config/db";
 import { sendSuccess, sendError } from "../utils/response";
 import { logger } from "../utils/logger";
 
 export class ExpertController {
+  /**
+   * Helper to verify whether expert credentials have been approved by administrator.
+   * Admins are exempt.
+   */
+  private static async isExpertApproved(userId: string, role: string): Promise<boolean> {
+    if (role === "admin") return true;
+    try {
+      const res = await query<{ verification_status: string }>(
+        `SELECT verification_status FROM public.expert_profiles WHERE user_id = $1`,
+        [userId]
+      );
+      return res.rows[0]?.verification_status === "approved";
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * GET /api/expert/mocks
    */
@@ -37,6 +55,7 @@ export class ExpertController {
 
   /**
    * POST /api/expert/mocks
+   * Restricts mock creation if expert credentials are still pending administrative review.
    */
   static async createMock(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
@@ -44,6 +63,17 @@ export class ExpertController {
         sendError(res, "Unauthorized", 401);
         return;
       }
+
+      const isApproved = await ExpertController.isExpertApproved(req.user.id, req.user.role);
+      if (!isApproved) {
+        sendError(
+          res,
+          "Your expert credentials are currently under administrative review. Question authoring and mock test creation are restricted until your profile is approved by the platform administrator.",
+          403
+        );
+        return;
+      }
+
       const body = req.body;
       if (!body.title) {
         sendError(res, "Title is required", 400);
@@ -100,6 +130,17 @@ export class ExpertController {
         sendError(res, "Unauthorized", 401);
         return;
       }
+
+      const isApproved = await ExpertController.isExpertApproved(req.user.id, req.user.role);
+      if (!isApproved) {
+        sendError(
+          res,
+          "Your expert credentials are currently under administrative review. Updating mock content is locked until approval.",
+          403
+        );
+        return;
+      }
+
       const { id } = req.params;
       const mock = await MockService.getMockById(id);
       if (!mock) {
@@ -134,6 +175,17 @@ export class ExpertController {
         sendError(res, "Unauthorized", 401);
         return;
       }
+
+      const isApproved = await ExpertController.isExpertApproved(req.user.id, req.user.role);
+      if (!isApproved) {
+        sendError(
+          res,
+          "Your expert credentials are currently under administrative review. Submitting mock tests for publishing is locked until approval.",
+          403
+        );
+        return;
+      }
+
       const { id } = req.params;
       const result = await MockService.submitMockForReview(id, req.user.id);
       sendSuccess(res, result, "Mock test submitted for Admin review successfully");

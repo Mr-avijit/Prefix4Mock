@@ -1,9 +1,25 @@
 "use client";
 
-import React, { useState } from "react";
-import { Award, BookOpen, ShieldAlert, ArrowRight, Loader2, FileText, CheckCircle2, UserCheck, GraduationCap, Clock, Link as LinkIcon } from "lucide-react";
+import React, { useState, useEffect } from "react";
+import {
+  Award,
+  BookOpen,
+  ShieldAlert,
+  ArrowRight,
+  Loader2,
+  CheckCircle2,
+  UserCheck,
+  GraduationCap,
+  Clock,
+  Link as LinkIcon,
+} from "lucide-react";
 import { PremiumInput, PremiumSelect } from "@/components/ui/premium-input";
-import { saveExpertOnboardingData, ExpertOnboardingData } from "@/lib/auth/onboardingActions";
+import {
+  saveExpertOnboardingData,
+  getOnboardingTaxonomyAction,
+  ExpertOnboardingData,
+  TaxonomyItem,
+} from "@/lib/auth/onboardingActions";
 import toast from "react-hot-toast";
 
 interface Props {
@@ -11,40 +27,70 @@ interface Props {
   initialData?: Partial<ExpertOnboardingData>;
 }
 
-const SPECIALIZATIONS = [
-  "Physics (NEET / JEE / K12)",
-  "Chemistry (Organic / Inorganic / Physical)",
-  "Mathematics & Calculus",
-  "Biology & Life Sciences",
-  "General Studies / Indian Polity & UPSC",
-  "Quantitative Aptitude & Data Interpretation",
-  "Logical Reasoning & Verbal Ability",
-  "English Language & Pedagogy",
-  "Computer Science & IT",
-  "Current Affairs & General Awareness",
-];
-
-const LANGUAGES = ["English", "Hindi", "Bilingual (English + Hindi)", "Regional Languages"];
+const LANGUAGES = ["English", "Hindi", "Bengali", "Bilingual (English + Hindi)", "Regional Languages"];
 
 export function ExpertStepForm({ onComplete, initialData }: Props) {
-  const [designation, setDesignation] = useState(initialData?.designation || "Senior Content Author");
-  const [qualification, setQualification] = useState(initialData?.qualification || "M.Sc Physics / B.Tech");
-  const [specialization, setSpecialization] = useState(
-    initialData?.specialization || SPECIALIZATIONS[0]
+  const [subjects, setSubjects] = useState<TaxonomyItem[]>([]);
+  const [isLoadingTaxonomy, setIsLoadingTaxonomy] = useState(true);
+
+  const [designation, setDesignation] = useState(initialData?.designation || "");
+  const [qualification, setQualification] = useState(initialData?.qualification || "");
+  const [specializationSubjectId, setSpecializationSubjectId] = useState<string | null>(
+    initialData?.specializationSubjectId || null
   );
+  const [specialization, setSpecialization] = useState(initialData?.specialization || "");
   const [experienceYears, setExperienceYears] = useState<number>(
-    initialData?.experienceYears || 5
+    initialData?.experienceYears ?? 0
   );
   const [selectedLanguages, setSelectedLanguages] = useState<string[]>(
-    initialData?.teachingLanguages?.length ? initialData.teachingLanguages : ["English", "Hindi"]
+    initialData?.teachingLanguages?.length ? initialData.teachingLanguages : ["English"]
   );
   const [bio, setBio] = useState(initialData?.bio || "");
   const [docUrl, setDocUrl] = useState(initialData?.verificationDocumentUrl || "");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  useEffect(() => {
+    let mounted = true;
+    async function loadSubjects() {
+      setIsLoadingTaxonomy(true);
+      const res = await getOnboardingTaxonomyAction();
+      if (!mounted) return;
+
+      if (res.success && res.data) {
+        const loadedSubjects = res.data.subjects || [];
+        setSubjects(loadedSubjects);
+
+        if (!specialization && loadedSubjects.length > 0) {
+          const firstSubj = loadedSubjects[0];
+          setSpecializationSubjectId(firstSubj.id);
+          setSpecialization(firstSubj.name);
+        }
+      } else {
+        toast.error("Failed to load subject specializations.");
+      }
+      setIsLoadingTaxonomy(false);
+    }
+
+    loadSubjects();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const handleSubjectChange = (subjectId: string) => {
+    setSpecializationSubjectId(subjectId);
+    const found = subjects.find((s) => s.id === subjectId);
+    if (found) {
+      setSpecialization(found.name);
+    }
+  };
+
   const toggleLanguage = (lang: string) => {
     if (selectedLanguages.includes(lang)) {
-      if (selectedLanguages.length === 1) return;
+      if (selectedLanguages.length === 1) {
+        toast.error("Please select at least one authoring language.");
+        return;
+      }
       setSelectedLanguages((prev) => prev.filter((l) => l !== lang));
     } else {
       setSelectedLanguages((prev) => [...prev, lang]);
@@ -53,8 +99,23 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!designation.trim() || !qualification.trim() || !specialization.trim()) {
-      toast.error("Please fill in all required qualification fields.");
+    if (!designation.trim()) {
+      toast.error("Please provide your current designation or academic title.");
+      return;
+    }
+
+    if (!qualification.trim()) {
+      toast.error("Please provide your highest academic qualification.");
+      return;
+    }
+
+    if (!specialization.trim()) {
+      toast.error("Please select your primary subject specialization.");
+      return;
+    }
+
+    if (selectedLanguages.length === 0) {
+      toast.error("Please select at least one authoring language.");
       return;
     }
 
@@ -64,9 +125,10 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
     const res = await saveExpertOnboardingData({
       designation: designation.trim(),
       qualification: qualification.trim(),
-      specialization,
+      specialization: specialization.trim(),
+      specializationSubjectId: specializationSubjectId || null,
       teachingLanguages: selectedLanguages,
-      experienceYears: Number(experienceYears),
+      experienceYears: Number(experienceYears) || 0,
       bio: bio.trim(),
       verificationDocumentUrl: docUrl.trim(),
     });
@@ -81,6 +143,15 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
     }
   };
 
+  if (isLoadingTaxonomy) {
+    return (
+      <div className="py-12 flex flex-col items-center justify-center space-y-3">
+        <Loader2 className="w-8 h-8 text-amber-500 animate-spin" />
+        <p className="text-xs text-slate-400">Loading verified subject specializations...</p>
+      </div>
+    );
+  }
+
   return (
     <form onSubmit={handleSubmit} className="space-y-6 text-left">
       <div className="space-y-1">
@@ -89,7 +160,7 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
           Expert Qualification & Specialization Setup
         </h3>
         <p className="text-sm text-slate-400">
-          Provide your subject qualifications and authoring experience for review by platform admins.
+          Provide your subject qualifications and authoring background for verification by platform admins.
         </p>
       </div>
 
@@ -101,11 +172,11 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
           icon={UserCheck}
           value={designation}
           onChange={(e) => setDesignation(e.target.value)}
-          placeholder="e.g. Senior Faculty / Subject Expert"
+          placeholder="e.g. Senior Faculty / Assistant Professor / Subject Expert"
         />
 
         <PremiumInput
-          label="Highest Qualification"
+          label="Highest Academic Qualification"
           required
           icon={GraduationCap}
           value={qualification}
@@ -114,23 +185,26 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
         />
       </div>
 
-      {/* Specialization Domain */}
+      {/* Specialization Domain (from database public.subjects) */}
       <PremiumSelect
         label="Primary Subject Specialization"
         required
         icon={BookOpen}
-        value={specialization}
-        onChange={(e) => setSpecialization(e.target.value)}
-        options={SPECIALIZATIONS.map((s) => ({ value: s, label: s }))}
+        value={specializationSubjectId || ""}
+        onChange={(e) => handleSubjectChange(e.target.value)}
+        options={subjects.map((s) => ({
+          value: s.id,
+          label: s.code ? `${s.name} (${s.code})` : s.name,
+        }))}
       />
 
       {/* Experience & Languages */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <PremiumInput
-          label="Authoring Experience (Years)"
+          label="Teaching / Authoring Experience (Years)"
           type="number"
           min="0"
-          max="40"
+          max="50"
           icon={Clock}
           value={experienceYears}
           onChange={(e) => setExperienceYears(Number(e.target.value))}
@@ -138,7 +212,7 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
 
         <div className="space-y-1.5">
           <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider">
-            Authoring Languages
+            Authoring Languages <span className="text-red-400">*</span>
           </label>
           <div className="flex flex-wrap gap-2 pt-1">
             {LANGUAGES.map((lang) => {
@@ -165,32 +239,32 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
       {/* Bio / Profile summary */}
       <div className="space-y-1.5">
         <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider">
-          Professional Summary / Bio
+          Professional Bio / Academic Background
         </label>
         <textarea
           rows={3}
           value={bio}
           onChange={(e) => setBio(e.target.value)}
-          placeholder="Briefly describe your subject expertise, publications, or teaching track record..."
+          placeholder="Briefly describe your subject expertise, publications, or competitive exam mentoring experience..."
           className="w-full p-3.5 bg-slate-950/70 border border-slate-800/90 hover:border-slate-700/90 focus:border-amber-500/80 focus:ring-2 focus:ring-amber-500/20 rounded-xl text-xs sm:text-sm font-medium text-slate-100 placeholder:text-slate-500 focus:outline-none transition-all duration-200 resize-none shadow-inner"
         />
       </div>
 
       {/* Verification Document URL */}
       <PremiumInput
-        label="LinkedIn / Portfolio / CV Link (Optional)"
+        label="LinkedIn / Portfolio / CV Link (Optional for Fast-track Verification)"
         type="url"
         icon={LinkIcon}
         value={docUrl}
         onChange={(e) => setDocUrl(e.target.value)}
-        placeholder="https://linkedin.com/in/... or Google Drive link to CV"
+        placeholder="https://linkedin.com/in/... or Google Drive link to credentials"
       />
 
       {/* Verification Notice */}
       <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-start gap-3">
         <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
         <div className="text-xs text-amber-200/90 leading-relaxed">
-          <span className="font-semibold text-amber-300">Admin Review Policy:</span> Expert accounts require identity & credential review by the Platform Administrator before question publishing features are unlocked.
+          <span className="font-semibold text-amber-300">Admin Verification Policy:</span> Expert accounts require verification by the Platform Administrator before publishing live mock exams and questions. You can draft content immediately upon entering the dashboard.
         </div>
       </div>
 
@@ -206,7 +280,7 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
           </>
         ) : (
           <>
-            Submit Credentials & Continue
+            Save & Continue to Step 3
             <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
           </>
         )}
@@ -214,7 +288,7 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
 
       <div className="flex items-center gap-2 text-xs text-slate-400 bg-slate-900/40 p-3 rounded-lg border border-slate-800/50">
         <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-        <span>Your profile will be updated immediately. Verification status updates in your dashboard.</span>
+        <span>Linked to database subject taxonomy and expert verification registry.</span>
       </div>
     </form>
   );

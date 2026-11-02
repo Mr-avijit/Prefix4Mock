@@ -1,7 +1,7 @@
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
 import { Response, Request } from "express";
-import { getAdminClient } from "../config/supabase";
+import { query } from "../config/db";
 import { config } from "../config/env";
 import { AuthenticatedUser, UserRole } from "../types";
 import { logger } from "../utils/logger";
@@ -99,8 +99,6 @@ export class SessionService {
     user: AuthenticatedUser,
     req?: Request
   ): Promise<SessionCreationResult> {
-    const adminClient = getAdminClient();
-
     // 1. Generate high-entropy opaque refresh token (256 bits / 32 bytes)
     const rawRefreshToken = crypto.randomBytes(32).toString("hex");
     const refreshHash = this.hashRefreshToken(rawRefreshToken);
@@ -120,33 +118,33 @@ export class SessionService {
       userAgent = req.headers["user-agent"] || null;
     }
 
-    // 2. Insert into public.user_sessions
-    const { data: sessionRow, error: sessionError } = await adminClient
-      .from("user_sessions")
-      .insert({
-        user_id: user.id,
-        session_token_hash: refreshHash, // Backward compatible column
-        refresh_token_hash: refreshHash,
-        family_id: familyId,
-        ip_address: ipAddress,
-        user_agent: userAgent,
-        expires_at: refreshExpiresAt.toISOString(),
-        refresh_expires_at: refreshExpiresAt.toISOString(),
-        absolute_expires_at: absoluteExpiresAt.toISOString(),
-        last_rotated_at: new Date().toISOString(),
-        created_at: new Date().toISOString(),
-        last_seen_at: new Date().toISOString(),
-        is_revoked: false,
-      })
-      .select("id")
-      .single();
+    // 2. Insert into public.user_sessions directly via pg.Pool
+    const { rows: sessionRows } = await query<{ id: string }>(
+      `INSERT INTO public.user_sessions (
+         user_id, session_token_hash, refresh_token_hash, family_id,
+         ip_address, user_agent, expires_at, refresh_expires_at, absolute_expires_at,
+         last_rotated_at, created_at, last_seen_at, is_revoked
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW(), NOW(), false)
+       RETURNING id`,
+      [
+        user.id,
+        refreshHash,
+        refreshHash,
+        familyId,
+        ipAddress,
+        userAgent,
+        refreshExpiresAt.toISOString(),
+        refreshExpiresAt.toISOString(),
+        absoluteExpiresAt.toISOString(),
+      ]
+    );
 
-    if (sessionError || !sessionRow) {
-      logger.error("[SessionService] Failed to persist session in DB:", sessionError?.message);
+    if (!sessionRows || sessionRows.length === 0) {
+      logger.error("[SessionService] Failed to persist session in DB via pg.Pool");
       throw new Error("Failed to create application session.");
     }
 
-    const sessionId = sessionRow.id;
+    const sessionId = sessionRows[0].id;
 
     // 3. Issue signed JWT Access Token
     const { token: accessToken } = this.createAccessToken(user, sessionId);
@@ -190,19 +188,14 @@ export class SessionService {
       userAgent = req.headers["user-agent"] || null;
     }
 
-    const adminClient = getAdminClient();
+    // Call atomic PostgreSQL function directly via pg.Pool
+    const { rows } = await query(
+      `SELECT * FROM public.rotate_refresh_token($1, $2, $3, $4, $5)`,
+      [oldHash, newHash, newRefreshExpiresAt.toISOString(), ipAddress, userAgent]
+    );
 
-    // Call atomic PostgreSQL function
-    const { data: rows, error: rpcError } = await adminClient.rpc("rotate_refresh_token", {
-      p_old_token_hash: oldHash,
-      p_new_token_hash: newHash,
-      p_new_refresh_expires_at: newRefreshExpiresAt.toISOString(),
-      p_ip_address: ipAddress,
-      p_user_agent: userAgent,
-    });
-
-    if (rpcError || !rows || rows.length === 0) {
-      logger.error("[SessionService] rotate_refresh_token RPC error:", rpcError?.message);
+    if (!rows || rows.length === 0) {
+      logger.error("[SessionService] rotate_refresh_token failed: no rows returned");
       return { success: false, error: "invalid_token" };
     }
 
@@ -283,20 +276,20 @@ export class SessionService {
         return null;
       }
 
-      const adminClient = getAdminClient();
+      // 2. Validate session in public.user_sessions directly via pg.Pool
+      const { rows: sessionRows } = await query(
+        `SELECT id, revoked_at, is_revoked, expires_at
+         FROM public.user_sessions
+         WHERE id = $1 AND user_id = $2
+         LIMIT 1`,
+        [decoded.sid, decoded.sub]
+      );
 
-      // 2. Validate session in public.user_sessions (check revocation & expiration)
-      const { data: sessionRow, error: sessionError } = await adminClient
-        .from("user_sessions")
-        .select("id, revoked_at, is_revoked, expires_at")
-        .eq("id", decoded.sid)
-        .eq("user_id", decoded.sub)
-        .maybeSingle();
-
-      if (sessionError || !sessionRow) {
+      if (!sessionRows || sessionRows.length === 0) {
         return null;
       }
 
+      const sessionRow = sessionRows[0];
       if (
         sessionRow.revoked_at ||
         sessionRow.is_revoked === true ||
@@ -305,33 +298,26 @@ export class SessionService {
         return null;
       }
 
-      // 3. Resolve fresh role, account status, and profile from DB
+      // 3. Resolve fresh role, account status, and profile directly from DB via pg.Pool
       const [userRes, roleRes, profileRes] = await Promise.all([
-        adminClient.from("users").select("account_status").eq("id", decoded.sub).maybeSingle(),
-        adminClient.from("user_roles").select("roles(code)").eq("user_id", decoded.sub).maybeSingle(),
-        adminClient.from("user_profiles").select("onboarding_completed").eq("user_id", decoded.sub).maybeSingle(),
+        query(`SELECT account_status FROM public.users WHERE id = $1 LIMIT 1`, [decoded.sub]),
+        query(
+          `SELECT r.code FROM public.user_roles ur JOIN public.roles r ON ur.role_id = r.id WHERE ur.user_id = $1 LIMIT 1`,
+          [decoded.sub]
+        ),
+        query(`SELECT onboarding_completed FROM public.user_profiles WHERE user_id = $1 LIMIT 1`, [decoded.sub]),
       ]);
 
-      const accountStatus = userRes.data?.account_status || decoded.accountStatus || "active";
+      const accountStatus = userRes.rows[0]?.account_status || decoded.accountStatus || "active";
       if (accountStatus === "suspended" || accountStatus === "blocked" || accountStatus === "rejected") {
         return null;
       }
 
-      let role: UserRole = decoded.role || "student";
-      const joinedRole = Array.isArray(roleRes.data?.roles) ? roleRes.data.roles[0] : roleRes.data?.roles;
-      if (joinedRole && typeof joinedRole === "object" && "code" in joinedRole) {
-        role = (joinedRole as { code: UserRole }).code;
-      }
-
-      const onboardingCompleted = profileRes.data?.onboarding_completed ?? decoded.onboardingCompleted ?? false;
+      const role: UserRole = (roleRes.rows[0]?.code as UserRole) || decoded.role || "student";
+      const onboardingCompleted = profileRes.rows[0]?.onboarding_completed ?? decoded.onboardingCompleted ?? false;
 
       // Touch last_seen_at asynchronously
-      Promise.resolve(
-        adminClient
-          .from("user_sessions")
-          .update({ last_seen_at: new Date().toISOString() })
-          .eq("id", decoded.sid)
-      ).catch(() => {});
+      query(`UPDATE public.user_sessions SET last_seen_at = NOW() WHERE id = $1`, [decoded.sid]).catch(() => {});
 
       return {
         id: decoded.sub,
@@ -430,11 +416,12 @@ export class SessionService {
    */
   static async revokeSession(sessionId: string): Promise<void> {
     try {
-      const adminClient = getAdminClient();
-      await adminClient
-        .from("user_sessions")
-        .update({ revoked_at: new Date().toISOString(), is_revoked: true })
-        .eq("id", sessionId);
+      await query(
+        `UPDATE public.user_sessions
+         SET revoked_at = NOW(), is_revoked = true
+         WHERE id = $1`,
+        [sessionId]
+      );
     } catch (err: any) {
       logger.error("[SessionService] revokeSession error:", err.message);
     }
@@ -445,18 +432,21 @@ export class SessionService {
    */
   static async revokeAllUserSessions(userId: string, exceptSessionId?: string): Promise<void> {
     try {
-      const adminClient = getAdminClient();
-      let query = adminClient
-        .from("user_sessions")
-        .update({ revoked_at: new Date().toISOString(), is_revoked: true })
-        .eq("user_id", userId)
-        .is("revoked_at", null);
-
       if (exceptSessionId) {
-        query = query.neq("id", exceptSessionId);
+        await query(
+          `UPDATE public.user_sessions
+           SET revoked_at = NOW(), is_revoked = true
+           WHERE user_id = $1 AND revoked_at IS NULL AND id != $2`,
+          [userId, exceptSessionId]
+        );
+      } else {
+        await query(
+          `UPDATE public.user_sessions
+           SET revoked_at = NOW(), is_revoked = true
+           WHERE user_id = $1 AND revoked_at IS NULL`,
+          [userId]
+        );
       }
-
-      await query;
     } catch (err: any) {
       logger.error("[SessionService] revokeAllUserSessions error:", err.message);
     }
@@ -480,19 +470,18 @@ export class SessionService {
     }>
   > {
     try {
-      const adminClient = getAdminClient();
-      const { data, error } = await adminClient
-        .from("user_sessions")
-        .select("id, ip_address, user_agent, created_at, last_seen_at, expires_at")
-        .eq("user_id", userId)
-        .is("revoked_at", null)
-        .eq("is_revoked", false)
-        .gt("expires_at", new Date().toISOString())
-        .order("last_seen_at", { ascending: false });
+      const { rows } = await query(
+        `SELECT id, ip_address, user_agent, created_at, last_seen_at, expires_at
+         FROM public.user_sessions
+         WHERE user_id = $1
+           AND revoked_at IS NULL
+           AND is_revoked = false
+           AND expires_at > NOW()
+         ORDER BY last_seen_at DESC`,
+        [userId]
+      );
 
-      if (error || !data) return [];
-
-      return data.map((row: any) => ({
+      return (rows || []).map((row: any) => ({
         id: row.id,
         ipAddress: row.ip_address,
         userAgent: row.user_agent,

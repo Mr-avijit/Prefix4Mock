@@ -1,10 +1,15 @@
 "use client";
 
-import React, { useState } from "react";
-import { GraduationCap, School, MapPin, Sparkles, ArrowRight, Loader2, Building2, Calendar } from "lucide-react";
+import React, { useState, useEffect } from "react";
+import { GraduationCap, MapPin, Sparkles, ArrowRight, Loader2, Building2, Calendar, BookOpen } from "lucide-react";
 import { PremiumInput, PremiumSelect } from "@/components/ui/premium-input";
 import { SchoolSearchInput } from "@/components/ui/school-search-input";
-import { saveStudentOnboardingData, StudentOnboardingData } from "@/lib/auth/onboardingActions";
+import {
+  saveStudentOnboardingData,
+  getOnboardingTaxonomyAction,
+  StudentOnboardingData,
+  TaxonomyItem,
+} from "@/lib/auth/onboardingActions";
 import toast from "react-hot-toast";
 
 interface Props {
@@ -12,24 +17,13 @@ interface Props {
   initialData?: Partial<StudentOnboardingData>;
 }
 
-const CLASS_OPTIONS = [
-  "Class 5",
-  "Class 6",
-  "Class 7",
-  "Class 8",
-  "Class 9",
-  "Class 10",
-  "Class 11",
-  "Class 12",
-];
-
 const STREAM_OPTIONS = [
+  "General / Foundation (Classes 5-10)",
   "Science (PCM - Physics, Chemistry, Math)",
   "Science (PCB - Physics, Chemistry, Biology)",
   "Science (PCMB - Math & Biology)",
   "Commerce",
   "Arts / Humanities",
-  "General / Foundation (Classes 5-10)",
 ];
 
 const INDIAN_STATES = [
@@ -56,27 +50,91 @@ const INDIAN_STATES = [
 ];
 
 export function StudentStepForm({ onComplete, initialData }: Props) {
-  const [className, setClassName] = useState(initialData?.className || "Class 10");
+  const [classes, setClasses] = useState<TaxonomyItem[]>([]);
+  const [boards, setBoards] = useState<TaxonomyItem[]>([]);
+  const [isLoadingTaxonomy, setIsLoadingTaxonomy] = useState(true);
+
+  const [selectedClassId, setSelectedClassId] = useState<string>(initialData?.classId || "");
+  const [className, setClassName] = useState<string>(initialData?.className || "");
+  const [selectedBoardId, setSelectedBoardId] = useState<string>(initialData?.boardId || "");
   const [stream, setStream] = useState(initialData?.stream || STREAM_OPTIONS[0]);
   const [schoolName, setSchoolName] = useState(initialData?.schoolName || "");
   const [schoolId, setSchoolId] = useState<string | null>(initialData?.schoolId || null);
-  const [state, setState] = useState(initialData?.state || "Delhi NCR");
+  const [state, setState] = useState(initialData?.state || "West Bengal");
   const [district, setDistrict] = useState(initialData?.district || "");
   const [targetYear, setTargetYear] = useState(
     initialData?.targetAcademicYear || new Date().getFullYear().toString()
   );
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  useEffect(() => {
+    let mounted = true;
+    async function loadTaxonomy() {
+      setIsLoadingTaxonomy(true);
+      const res = await getOnboardingTaxonomyAction();
+      if (!mounted) return;
+
+      if (res.success && res.data) {
+        const loadedClasses = res.data.classes || [];
+        const loadedBoards = res.data.boards || [];
+        setClasses(loadedClasses);
+        setBoards(loadedBoards);
+
+        // Select initial class or default to Class 10
+        if (!selectedClassId && loadedClasses.length > 0) {
+          const defaultClass =
+            loadedClasses.find((c) => c.name.toLowerCase() === (initialData?.className?.toLowerCase() || "class 10")) ||
+            loadedClasses[0];
+          setSelectedClassId(defaultClass.id);
+          setClassName(defaultClass.name);
+        }
+
+        // Select initial board or default to CBSE / first board
+        if (!selectedBoardId && loadedBoards.length > 0) {
+          const defaultBoard =
+            loadedBoards.find((b) => b.code?.toUpperCase() === "CBSE") || loadedBoards[0];
+          setSelectedBoardId(defaultBoard.id);
+        }
+      } else {
+        toast.error("Failed to load academic options. Please refresh.");
+      }
+      setIsLoadingTaxonomy(false);
+    }
+
+    loadTaxonomy();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const handleClassSelect = (cls: TaxonomyItem) => {
+    setSelectedClassId(cls.id);
+    setClassName(cls.name);
+
+    // Auto-adjust stream suggestion based on class
+    const classNum = parseInt(cls.name.replace(/\D/g, ""), 10);
+    if (!isNaN(classNum) && classNum < 11) {
+      setStream("General / Foundation (Classes 5-10)");
+    } else if (stream === "General / Foundation (Classes 5-10)") {
+      setStream(STREAM_OPTIONS[1]); // Science PCM
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!CLASS_OPTIONS.includes(className)) {
-      toast.error("Invalid class selection. Class must be between Class 5 and Class 12.");
+    if (!selectedClassId) {
+      toast.error("Please select your class / grade.");
+      return;
+    }
+
+    if (!selectedBoardId) {
+      toast.error("Please select your education board.");
       return;
     }
 
     if (!schoolName.trim()) {
-      toast.error("Please enter your school or institution name.");
+      toast.error("Please enter or select your school / college name.");
       return;
     }
 
@@ -85,6 +143,8 @@ export function StudentStepForm({ onComplete, initialData }: Props) {
 
     const res = await saveStudentOnboardingData({
       className,
+      classId: selectedClassId,
+      boardId: selectedBoardId,
       stream,
       schoolName: schoolName.trim(),
       schoolId: schoolId,
@@ -103,6 +163,15 @@ export function StudentStepForm({ onComplete, initialData }: Props) {
     }
   };
 
+  if (isLoadingTaxonomy) {
+    return (
+      <div className="py-12 flex flex-col items-center justify-center space-y-3">
+        <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
+        <p className="text-xs text-slate-400">Loading verified academic classes & boards...</p>
+      </div>
+    );
+  }
+
   return (
     <form onSubmit={handleSubmit} className="space-y-6 text-left">
       <div className="space-y-1">
@@ -111,59 +180,56 @@ export function StudentStepForm({ onComplete, initialData }: Props) {
           Student Academic Information
         </h3>
         <p className="text-sm text-slate-400">
-          Select your class (Classes 5–12) and school details to customize your practice mocks.
+          Select your class, board, and school details from our verified national database.
         </p>
       </div>
 
-      {/* Class Selection (Strictly 5 to 12) */}
+      {/* Class Selection (Dynamic from database) */}
       <div className="space-y-2">
         <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
-          Current Class / Grade (Classes 5–12) <span className="text-red-400">*</span>
+          Current Class / Grade <span className="text-red-400">*</span>
         </label>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          {CLASS_OPTIONS.map((c) => (
+          {classes.map((c) => (
             <button
               type="button"
-              key={c}
-              onClick={() => setClassName(c)}
+              key={c.id}
+              onClick={() => handleClassSelect(c)}
               className={`px-3 py-2.5 rounded-lg text-xs font-medium border transition-all text-center ${
-                className === c
+                selectedClassId === c.id
                   ? "bg-blue-600/30 border-blue-500 text-blue-300 shadow-md shadow-blue-500/10 font-bold"
                   : "bg-slate-800/40 border-slate-700/60 text-slate-400 hover:border-slate-600 hover:text-slate-200"
               }`}
             >
-              {c}
+              {c.name}
             </button>
           ))}
         </div>
       </div>
 
-      {/* Stream / Field */}
+      {/* Education Board Selection */}
+      <PremiumSelect
+        label="Education Board"
+        required
+        icon={Building2}
+        value={selectedBoardId}
+        onChange={(e) => setSelectedBoardId(e.target.value)}
+        options={boards.map((b) => ({
+          value: b.id,
+          label: `${b.name} (${b.code})`,
+        }))}
+      />
+
+      {/* Academic Stream / Field */}
       <PremiumSelect
         label="Academic Stream / Track"
-        icon={GraduationCap}
+        icon={BookOpen}
         value={stream}
         onChange={(e) => setStream(e.target.value)}
         options={STREAM_OPTIONS.map((opt) => ({ value: opt, label: opt }))}
       />
 
-      {/* School Name with UDISE Search Suggestions */}
-      <SchoolSearchInput
-        label="School / College Name"
-        required
-        value={schoolName}
-        onChange={(val) => {
-          setSchoolName(val);
-          setSchoolId(null);
-        }}
-        onSelectSchool={(school) => {
-          setSchoolName(school.name);
-          setSchoolId(school.id);
-        }}
-        placeholder="e.g. Kendriya Vidyalaya / Delhi Public School"
-      />
-
-      {/* Location (State & District) */}
+      {/* Location (State & District) - Placed before school search for location-aware ranking */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <PremiumSelect
           label="State"
@@ -178,17 +244,38 @@ export function StudentStepForm({ onComplete, initialData }: Props) {
           icon={Building2}
           value={district}
           onChange={(e) => setDistrict(e.target.value)}
-          placeholder="e.g. New Delhi / Patna"
+          placeholder="e.g. Kolkata / Patna / North 24 Parganas"
         />
       </div>
 
-      {/* Target Year */}
+      {/* School Name with Recognized Schools Search (73,377 Records, Priority Scored) */}
+      <SchoolSearchInput
+        label="School / Institution Name"
+        required
+        value={schoolName}
+        state={state}
+        district={district}
+        onChange={(val) => {
+          setSchoolName(val);
+          setSchoolId(null);
+        }}
+        onSelectSchool={(school) => {
+          setSchoolName(school.name);
+          setSchoolId(school.id);
+          if (school.state && !state) setState(school.state);
+          if (school.district && !district) setDistrict(school.district);
+        }}
+        placeholder="Type school name or UDISE code (e.g. Kendriya Vidyalaya / DAV / DPS)"
+      />
+
+      {/* Target Academic Year */}
       <PremiumSelect
         label="Target Academic Year"
         icon={Calendar}
         value={targetYear}
         onChange={(e) => setTargetYear(e.target.value)}
         options={[
+          { value: "2025", label: "Academic Session 2024 - 2025" },
           { value: "2026", label: "Academic Session 2025 - 2026" },
           { value: "2027", label: "Academic Session 2026 - 2027" },
           { value: "2028", label: "Academic Session 2027 - 2028" },
@@ -207,7 +294,7 @@ export function StudentStepForm({ onComplete, initialData }: Props) {
           </>
         ) : (
           <>
-            Continue to Student Dashboard
+            Save & Continue to Step 3
             <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
           </>
         )}
@@ -215,7 +302,7 @@ export function StudentStepForm({ onComplete, initialData }: Props) {
 
       <div className="flex items-center gap-2 text-xs text-slate-400 bg-slate-900/40 p-3 rounded-lg border border-slate-800/50">
         <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
-        <span>Class options strictly allow Classes 5 through 12. Update details anytime in settings.</span>
+        <span>Connected to database taxonomy with verified school directory records.</span>
       </div>
     </form>
   );

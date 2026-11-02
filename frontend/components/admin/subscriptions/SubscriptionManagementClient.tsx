@@ -141,7 +141,7 @@ interface Payment {
   created_date: string;
 }
 
-interface UserMock {
+interface CandidateUser {
   id: string | number;
   full_name: string;
   email: string;
@@ -258,7 +258,7 @@ export default function SubscriptionManagementClient() {
   const [plansViewMode, setPlansViewMode] = useState<"grid" | "table">("grid");
 
   const [loading, setLoading] = useState(true);
-  const [systemUsers, setSystemUsers] = useState<UserMock[]>([]);
+  const [systemUsers, setSystemUsers] = useState<CandidateUser[]>([]);
 
   // ==========================================
   //      OVERVIEW STATE — real DB data only
@@ -385,7 +385,7 @@ export default function SubscriptionManagementClient() {
     razorpay_webhook_secret: ""
   });
 
-  const mockUsers: UserMock[] = systemUsers;
+  const candidateUsers: CandidateUser[] = systemUsers;
 
   // ==========================================
   //          MANAGE PLANS TAB STATES
@@ -928,7 +928,7 @@ export default function SubscriptionManagementClient() {
   }, [wizDurations, selectedPreviewDur]);
 
   // Allowed coupons dynamic loader (from DB)
-  const mockCouponsList = dbCoupons;
+  const availableCouponsList = dbCoupons;
 
   // Drag features prioritization logic
   const handleDragStart = (id: string) => {
@@ -989,7 +989,7 @@ export default function SubscriptionManagementClient() {
   const [showAssignModal, setShowAssignModal] = useState(false);
   const [assignRole, setAssignRole] = useState<"student" | "aspirant" | null>(null);
   const [assignSearchVal, setAssignSearchVal] = useState("");
-  const [assignSelectedUsers, setAssignSelectedUsers] = useState<UserMock[]>([]);
+  const [assignSelectedUsers, setAssignSelectedUsers] = useState<CandidateUser[]>([]);
   const [assignSelectedPlanId, setAssignSelectedPlanId] = useState<string | number | null>(null);
   const [assignSelectedDur, setAssignSelectedDur] = useState<"1m" | "3m" | "6m" | "12m" | "lifetime" | null>(null);
 
@@ -1000,9 +1000,9 @@ export default function SubscriptionManagementClient() {
   const [assignInvoice, setAssignInvoice] = useState(true);
 
   // Users lookup based on selected role
-  const filteredMockUsers = useMemo(() => {
+  const filteredCandidateUsers = useMemo(() => {
     if (!assignRole) return [];
-    let list = mockUsers.filter(u => u.role === assignRole);
+    let list = candidateUsers.filter(u => u.role === assignRole);
     if (assignSearchVal) {
       const q = assignSearchVal.toLowerCase();
       list = list.filter(u =>
@@ -1013,7 +1013,7 @@ export default function SubscriptionManagementClient() {
       );
     }
     return list;
-  }, [assignRole, assignSearchVal]);
+  }, [assignRole, assignSearchVal, candidateUsers]);
 
   const activePlansForAssignRole = useMemo(() => {
     if (!assignRole) return [];
@@ -1077,7 +1077,7 @@ export default function SubscriptionManagementClient() {
     setAssignSelectedDur(null);
   };
 
-  const handleToggleAssignUser = (user: UserMock) => {
+  const handleToggleAssignUser = (user: CandidateUser) => {
     const exists = assignSelectedUsers.some(u => u.id === user.id);
     if (exists) {
       setAssignSelectedUsers(assignSelectedUsers.filter(u => u.id !== user.id));
@@ -3876,8 +3876,10 @@ export default function SubscriptionManagementClient() {
                           }}
                           className="bg-slate-50 dark:bg-[#16202c] border border-slate-200 dark:border-slate-850 px-3 py-2 rounded-lg text-xs text-slate-900 dark:text-white focus:outline-none w-full min-h-[90px] cursor-pointer no-scrollbar"
                         >
-                          {mockCouponsList.map(c => (
-                            <option key={c} value={c} className="p-1 rounded-sm">{c}</option>
+                          {availableCouponsList.map((c: any) => (
+                            <option key={typeof c === "string" ? c : c.id || c.code} value={typeof c === "string" ? c : c.code || c.id} className="p-1 rounded-sm">
+                              {typeof c === "string" ? c : `${c.code || c.name} (${c.discount_value}${c.discount_type === "percentage" ? "%" : " flat"} off)`}
+                            </option>
                           ))}
                         </select>
                       </div>
@@ -4465,10 +4467,10 @@ export default function SubscriptionManagementClient() {
 
                     {/* Search Results list */}
                     <div className="max-h-[180px] overflow-y-auto border border-slate-150 dark:border-slate-800/80 rounded-xl bg-slate-50/50 dark:bg-[#0a1118]/40 p-2 space-y-1.5 no-scrollbar">
-                      {filteredMockUsers.length === 0 ? (
+                      {filteredCandidateUsers.length === 0 ? (
                         <div className="p-3 text-center text-xs text-slate-400">No matching users found.</div>
                       ) : (
-                        filteredMockUsers.map(u => {
+                        filteredCandidateUsers.map(u => {
                           const isSelected = assignSelectedUsers.some(x => x.id === u.id);
                           return (
                             <div

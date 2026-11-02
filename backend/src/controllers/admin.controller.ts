@@ -1,5 +1,6 @@
 import { Response } from "express";
 import { getAdminClient } from "../config/supabase";
+import { query } from "../config/db";
 import { MockService } from "../services/mock.service";
 import { ControlRoomService } from "../services/control-room.service";
 import { MockAnalyticsService } from "../services/mock-analytics.service";
@@ -635,6 +636,42 @@ export class AdminController {
     } catch (err: any) {
       logger.error("[AdminController.uploadMedia] Error:", err.message || err);
       sendError(res, err.message || "Failed to upload media", 500);
+    }
+  }
+
+  static async getDrivers(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const result = await query("SELECT * FROM public.system_settings;");
+      sendSuccess(res, { data: result.rows });
+    } catch (err: any) {
+      logger.error("[AdminController.getDrivers] Error:", err.message || err);
+      sendError(res, err.message || "Failed to load driver settings", 500);
+    }
+  }
+
+  static async updateDriver(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { key, active, future } = req.body;
+      if (!key || !active) {
+        sendError(res, "key and active parameters are required", 400);
+        return;
+      }
+
+      const payload = { active, future: future || [] };
+      const sql = `
+        INSERT INTO public.system_settings (key, value, is_public, updated_by, updated_at)
+        VALUES ($1, $2, false, $3, NOW())
+        ON CONFLICT (key) DO UPDATE
+        SET value = EXCLUDED.value,
+            updated_by = EXCLUDED.updated_by,
+            updated_at = NOW()
+        RETURNING *;
+      `;
+      const result = await query(sql, [key, JSON.stringify(payload), req.user?.id || null]);
+      sendSuccess(res, { setting: result.rows[0] }, "Driver configuration updated successfully");
+    } catch (err: any) {
+      logger.error("[AdminController.updateDriver] Error:", err.message || err);
+      sendError(res, err.message || "Failed to update driver configuration", 500);
     }
   }
 }

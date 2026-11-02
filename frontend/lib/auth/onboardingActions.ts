@@ -1,14 +1,17 @@
 "use server";
 
-import { createClient, createAdminClient, getAuthenticatedUser } from "@/lib/supabase/server";
-import { EmailService } from "@/lib/services/email.service";
+import { cookies } from "next/headers";
+import { getCanonicalBackendOrigin } from "../api-config";
+import { getAuthenticatedUser } from "@/lib/supabase/server";
 
-// ─── Types ────────────────────────────────────────────────────────────────────
+// ─── Interfaces & DTOs ────────────────────────────────────────────────────────
 
 export interface StudentOnboardingData {
   schoolName: string;
   schoolId?: string | null;
-  className: string;
+  boardId?: string;
+  classId?: string;
+  className?: string;
   stream?: string;
   state?: string;
   district?: string;
@@ -16,9 +19,9 @@ export interface StudentOnboardingData {
   targetAcademicYear?: string;
 }
 
-
 export interface AspirantOnboardingData {
-  targetExams: string[];
+  targetExamIds?: string[];
+  targetExams?: string[];
   targetYear: number;
   preparationLevel?: string;
   preparationMode?: string;
@@ -30,6 +33,7 @@ export interface ExpertOnboardingData {
   designation: string;
   qualification: string;
   specialization: string;
+  specializationSubjectId?: string | null;
   teachingLanguages: string[];
   experienceYears: number;
   bio?: string;
@@ -53,55 +57,116 @@ export interface OnboardingState {
 export interface ActionResponse {
   success: boolean;
   error?: string;
+  token?: string;
+  dashboardUrl?: string;
 }
 
-// Allowed Student Classes: Strictly 5 through 12
-const VALID_STUDENT_CLASSES = new Set([
-  "Class 5",
-  "Class 6",
-  "Class 7",
-  "Class 8",
-  "Class 9",
-  "Class 10",
-  "Class 11",
-  "Class 12",
-  "5",
-  "6",
-  "7",
-  "8",
-  "9",
-  "10",
-  "11",
-  "12",
-]);
+export interface TaxonomyItem {
+  id: string;
+  name: string;
+  code: string;
+  sort_order?: number;
+  description?: string;
+  exam_type?: string;
+}
 
-// ─── Helper: Verify Account Status ────────────────────────────────────────────
+export interface OnboardingTaxonomyData {
+  classes: TaxonomyItem[];
+  boards: TaxonomyItem[];
+  subjects: TaxonomyItem[];
+  exams: TaxonomyItem[];
+}
 
-async function verifyApprovedAccount(userId: string): Promise<{
-  approved: boolean;
-  status: string;
+// ─── Helper: Auth Headers for Backend Fetch ───────────────────────────────────
+
+async function getBackendAuthHeaders(): Promise<HeadersInit> {
+  const cookieStore = await cookies();
+  const token = cookieStore.get("app_access_token")?.value || cookieStore.get("app_session")?.value;
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+    headers["Cookie"] = `app_access_token=${token}; app_session=${token}`;
+  }
+  return headers;
+}
+
+// ─── Dynamic Academic Taxonomy Action ─────────────────────────────────────────
+
+export async function getOnboardingTaxonomyAction(): Promise<{
+  success: boolean;
+  data?: OnboardingTaxonomyData;
   error?: string;
 }> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const adminSupabase = createAdminClient() as any;
-  const { data: userRow } = await adminSupabase
-    .from("users")
-    .select("account_status")
-    .eq("id", userId)
-    .maybeSingle();
+  try {
+    const backendOrigin = getCanonicalBackendOrigin();
+    const headers = await getBackendAuthHeaders();
 
-  const status = userRow?.account_status || "pending";
-  if (status !== "approved" && status !== "active") {
-    return {
-      approved: false,
-      status,
-      error: "Account approval required before completing onboarding.",
-    };
+    const res = await fetch(`${backendOrigin}/api/taxonomy/onboarding-options`, {
+      method: "GET",
+      headers,
+      cache: "no-store",
+    });
+
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      return { success: false, error: json.error || "Failed to load academic options." };
+    }
+
+    return { success: true, data: json.data };
+  } catch (err: any) {
+    console.error("[getOnboardingTaxonomyAction] Error:", err.message || err);
+    return { success: false, error: err.message || "Failed to load academic taxonomy." };
   }
-  return { approved: true, status };
 }
 
-// ─── Get Current Onboarding State ──────────────────────────────────────────────
+// ─── Location-Aware School Search Action ───────────────────────────────────────
+
+export async function searchSchoolsAction(
+  searchTerm: string,
+  filters?: {
+    district?: string;
+    state?: string;
+    block?: string;
+    pinCode?: string;
+  }
+): Promise<{
+  success: boolean;
+  schools?: any[];
+  error?: string;
+}> {
+  try {
+    const backendOrigin = getCanonicalBackendOrigin();
+    const headers = await getBackendAuthHeaders();
+
+    const params = new URLSearchParams();
+    if (searchTerm) params.set("q", searchTerm.trim());
+    if (filters?.district) params.set("district", filters.district.trim());
+    if (filters?.state) params.set("state", filters.state.trim());
+    if (filters?.block) params.set("block", filters.block.trim());
+    if (filters?.pinCode) params.set("pinCode", filters.pinCode.trim());
+    params.set("limit", "20");
+
+    const res = await fetch(`${backendOrigin}/api/schools/search?${params.toString()}`, {
+      method: "GET",
+      headers,
+      cache: "no-store",
+    });
+
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      return { success: false, error: json.error || "Failed to search recognized schools." };
+    }
+
+    return { success: true, schools: json.data?.schools || [] };
+  } catch (err: any) {
+    console.error("[searchSchoolsAction] Error:", err.message || err);
+    return { success: false, error: err.message || "Failed to search schools." };
+  }
+}
+
+// ─── Get Authoritative Onboarding State ────────────────────────────────────────
 
 export async function getOnboardingState(): Promise<{
   success: boolean;
@@ -110,480 +175,253 @@ export async function getOnboardingState(): Promise<{
 }> {
   try {
     const user = await getAuthenticatedUser();
-
     if (!user) {
-      return { success: false, error: "Authentication required." };
+      return { success: false, error: "Authentication session expired." };
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const adminSupabase = createAdminClient() as any;
+    const backendOrigin = getCanonicalBackendOrigin();
+    const headers = await getBackendAuthHeaders();
 
-    // Fetch user account_status
-    const { data: userRow } = await adminSupabase
-      .from("users")
-      .select("account_status")
-      .eq("id", user.id)
-      .maybeSingle();
+    const res = await fetch(`${backendOrigin}/api/auth/onboarding/state`, {
+      method: "GET",
+      headers,
+      cache: "no-store",
+    });
 
-    const accountStatus = userRow?.account_status || "pending";
-
-    // Fetch user profile
-    const { data: profile } = await adminSupabase
-      .from("user_profiles")
-      .select("*")
-      .eq("user_id", user.id)
-      .maybeSingle();
-
-    // Fetch user primary role
-    const { data: userRoleRow } = await adminSupabase
-      .from("user_roles")
-      .select("roles(code, name)")
-      .eq("user_id", user.id)
-      .maybeSingle();
-
-    const roleCode = userRoleRow?.roles?.code || "student";
-
-    // Fetch role-specific profile
-    let roleProfile: Record<string, unknown> | null = null;
-    if (roleCode === "student") {
-      const { data } = await adminSupabase
-        .from("student_profiles")
-        .select("*")
-        .eq("user_id", user.id)
-        .maybeSingle();
-      roleProfile = data;
-    } else if (roleCode === "aspirant") {
-      const { data } = await adminSupabase
-        .from("aspirant_profiles")
-        .select("*")
-        .eq("user_id", user.id)
-        .maybeSingle();
-      roleProfile = data;
-    } else if (roleCode === "expert") {
-      const { data } = await adminSupabase
-        .from("expert_profiles")
-        .select("*")
-        .eq("user_id", user.id)
-        .maybeSingle();
-      roleProfile = data;
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      return { success: false, error: json.error || "Failed to load onboarding state." };
     }
 
-    const onboardingCompleted =
-      user.onboardingCompleted ||
-      user.user_metadata?.onboarding_completed === true ||
-      profile?.onboarding_completed === true;
-
-    const onboardingStep =
-      user.user_metadata?.onboarding_step ||
-      profile?.onboarding_step ||
-      "academic_info";
-
-    return {
-      success: true,
-      state: {
-        userId: user.id,
-        email: user.email || null,
-        role: roleCode as OnboardingState["role"],
-        accountStatus,
-        displayName: profile?.display_name || user.user_metadata?.full_name || "User",
-        avatarUrl: profile?.avatar_url || user.user_metadata?.avatar_url || null,
-        gender: profile?.gender || null,
-        onboardingCompleted,
-        onboardingStep,
-        profile: profile || null,
-        roleProfile: roleProfile || null,
-      },
-    };
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Unknown error";
-    return { success: false, error: message };
+    return { success: true, state: json.data };
+  } catch (err: any) {
+    console.error("[getOnboardingState] Error:", err.message || err);
+    return { success: false, error: err.message || "Failed to load onboarding state." };
   }
 }
 
-// ─── Save Student Onboarding ──────────────────────────────────────────────────
+// ─── Save Student Onboarding Data ──────────────────────────────────────────────
 
 export async function saveStudentOnboardingData(
   data: StudentOnboardingData
 ): Promise<ActionResponse> {
   try {
     const user = await getAuthenticatedUser();
-
     if (!user) {
-      return { success: false, error: "Session expired. Please sign in again." };
+      return { success: false, error: "Session expired. Please sign in." };
     }
 
-    // 1. Mandatory Account Status Check
-    const authCheck = await verifyApprovedAccount(user.id);
-    if (!authCheck.approved) {
-      return { success: false, error: authCheck.error };
+    const backendOrigin = getCanonicalBackendOrigin();
+    const headers = await getBackendAuthHeaders();
+
+    // Resolve board and class IDs if client passed class name or board code
+    let resolvedBoardId = data.boardId;
+    let resolvedClassId = data.classId;
+
+    if (!resolvedBoardId || !resolvedClassId) {
+      const taxRes = await getOnboardingTaxonomyAction();
+      if (taxRes.success && taxRes.data) {
+        if (!resolvedBoardId && taxRes.data.boards.length > 0) {
+          resolvedBoardId = taxRes.data.boards[0].id;
+        }
+        if (!resolvedClassId && data.className) {
+          const match = taxRes.data.classes.find(
+            (c) => c.name.toLowerCase() === data.className?.toLowerCase()
+          );
+          if (match) resolvedClassId = match.id;
+        }
+        if (!resolvedClassId && taxRes.data.classes.length > 0) {
+          resolvedClassId = taxRes.data.classes[0].id;
+        }
+      }
     }
 
-    // 2. Mandatory Server-Side Class Validation (Classes 5 to 12 only)
-    const normalizedClass = data.className ? data.className.trim() : "";
-    if (!VALID_STUDENT_CLASSES.has(normalizedClass)) {
-      return {
-        success: false,
-        error: "Invalid class selection. Student class must be between Class 5 and Class 12.",
-      };
-    }
+    const payload = {
+      schoolName: data.schoolName.trim(),
+      schoolId: data.schoolId || null,
+      boardId: resolvedBoardId,
+      classId: resolvedClassId,
+      stream: data.stream || null,
+      state: data.state || null,
+      district: data.district || null,
+      rollNumber: data.rollNumber || null,
+      targetAcademicYear: data.targetAcademicYear || "2026-2027",
+    };
 
-    if (!data.schoolName || !data.schoolName.trim()) {
-      return { success: false, error: "School or institution name is required." };
-    }
+    const res = await fetch(`${backendOrigin}/api/auth/onboarding/student`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify(payload),
+    });
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const adminSupabase = createAdminClient() as any;
-
-    // 3. Update user_profiles with location/city/state
-    await adminSupabase
-      .from("user_profiles")
-      .upsert(
-        {
-          user_id: user.id,
-          state: data.state || null,
-          city: data.district || null,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "user_id" }
-      );
-
-    // 4. Upsert student_profiles
-    const { error: studentErr } = await adminSupabase
-      .from("student_profiles")
-      .upsert(
-        {
-          user_id: user.id,
-          school_name: data.schoolName.trim(),
-          school_id: data.schoolId || null,
-          roll_number: data.rollNumber || null,
-          target_academic_year: data.targetAcademicYear || new Date().getFullYear().toString(),
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "user_id" }
-      );
-
-    if (studentErr) {
-      console.error("[saveStudentOnboardingData]", studentErr.message);
-      return { success: false, error: studentErr.message };
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      return { success: false, error: json.error || "Failed to save student academic details." };
     }
 
     return { success: true };
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Failed to save student profile";
-    return { success: false, error: message };
+  } catch (err: any) {
+    console.error("[saveStudentOnboardingData] Error:", err.message || err);
+    return { success: false, error: err.message || "Failed to save student profile." };
   }
 }
 
-// ─── Save Aspirant Onboarding ─────────────────────────────────────────────────
+// ─── Save Aspirant Onboarding Data ─────────────────────────────────────────────
 
 export async function saveAspirantOnboardingData(
   data: AspirantOnboardingData
 ): Promise<ActionResponse> {
   try {
     const user = await getAuthenticatedUser();
-
     if (!user) {
-      return { success: false, error: "Session expired. Please sign in again." };
+      return { success: false, error: "Session expired. Please sign in." };
     }
 
-    // 1. Mandatory Account Status Check
-    const authCheck = await verifyApprovedAccount(user.id);
-    if (!authCheck.approved) {
-      return { success: false, error: authCheck.error };
+    const backendOrigin = getCanonicalBackendOrigin();
+    const headers = await getBackendAuthHeaders();
+
+    // Map exam names to UUIDs if client passed exam names
+    let resolvedExamIds: string[] = data.targetExamIds || [];
+
+    if (resolvedExamIds.length === 0 && data.targetExams && data.targetExams.length > 0) {
+      const taxRes = await getOnboardingTaxonomyAction();
+      if (taxRes.success && taxRes.data) {
+        for (const examName of data.targetExams) {
+          const match = taxRes.data.exams.find(
+            (e) => e.name.toLowerCase() === examName.toLowerCase() || e.code.toLowerCase() === examName.toLowerCase()
+          );
+          if (match && !resolvedExamIds.includes(match.id)) {
+            resolvedExamIds.push(match.id);
+          }
+        }
+        if (resolvedExamIds.length === 0 && taxRes.data.exams.length > 0) {
+          resolvedExamIds.push(taxRes.data.exams[0].id);
+        }
+      }
     }
 
-    if (!data.targetExams || data.targetExams.length === 0) {
-      return { success: false, error: "Please select at least one target exam." };
-    }
+    const payload = {
+      targetExamIds: resolvedExamIds,
+      targetYear: Number(data.targetYear) || new Date().getFullYear(),
+      preparationLevel: data.preparationLevel || "intermediate",
+      preparationMode: data.preparationMode || "self_study",
+      state: data.state || null,
+      city: data.city || null,
+    };
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const adminSupabase = createAdminClient() as any;
+    const res = await fetch(`${backendOrigin}/api/auth/onboarding/aspirant`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify(payload),
+    });
 
-    // 2. Update user_profiles
-    await adminSupabase
-      .from("user_profiles")
-      .upsert(
-        {
-          user_id: user.id,
-          state: data.state || null,
-          city: data.city || null,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "user_id" }
-      );
-
-    // 3. Upsert aspirant_profiles
-    const { error: aspirantErr } = await adminSupabase
-      .from("aspirant_profiles")
-      .upsert(
-        {
-          user_id: user.id,
-          target_year: data.targetYear,
-          preparation_level: data.preparationLevel || "intermediate",
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "user_id" }
-      );
-
-    if (aspirantErr) {
-      console.error("[saveAspirantOnboardingData]", aspirantErr.message);
-      return { success: false, error: aspirantErr.message };
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      return { success: false, error: json.error || "Failed to save aspirant preparation goals." };
     }
 
     return { success: true };
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Failed to save aspirant profile";
-    return { success: false, error: message };
+  } catch (err: any) {
+    console.error("[saveAspirantOnboardingData] Error:", err.message || err);
+    return { success: false, error: err.message || "Failed to save aspirant profile." };
   }
 }
 
-// ─── Save Expert Onboarding ───────────────────────────────────────────────────
+// ─── Save Expert Onboarding Data ───────────────────────────────────────────────
 
 export async function saveExpertOnboardingData(
   data: ExpertOnboardingData
 ): Promise<ActionResponse> {
   try {
     const user = await getAuthenticatedUser();
-
     if (!user) {
-      return { success: false, error: "Session expired. Please sign in again." };
+      return { success: false, error: "Session expired. Please sign in." };
     }
 
-    // 1. Mandatory Account Status Check
-    const authCheck = await verifyApprovedAccount(user.id);
-    if (!authCheck.approved) {
-      return { success: false, error: authCheck.error };
-    }
+    const backendOrigin = getCanonicalBackendOrigin();
+    const headers = await getBackendAuthHeaders();
 
-    if (!data.designation || !data.qualification || !data.specialization) {
-      return { success: false, error: "Designation, qualification, and specialization are required." };
-    }
+    const payload = {
+      designation: data.designation.trim(),
+      qualification: data.qualification.trim(),
+      specialization: data.specialization.trim(),
+      specializationSubjectId: data.specializationSubjectId || null,
+      teachingLanguages: data.teachingLanguages,
+      experienceYears: Number(data.experienceYears) || 0,
+      bio: data.bio || null,
+      verificationDocumentUrl: data.verificationDocumentUrl || null,
+    };
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const adminSupabase = createAdminClient() as any;
+    const res = await fetch(`${backendOrigin}/api/auth/onboarding/expert`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify(payload),
+    });
 
-    // 2. Update user_profiles bio
-    if (data.bio) {
-      await adminSupabase
-        .from("user_profiles")
-        .upsert(
-          {
-            user_id: user.id,
-            bio: data.bio,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: "user_id" }
-        );
-    }
-
-    // 3. Upsert expert_profiles
-    const { error: expertErr } = await adminSupabase
-      .from("expert_profiles")
-      .upsert(
-        {
-          user_id: user.id,
-          designation: data.designation.trim(),
-          qualification: data.qualification.trim(),
-          specialization: data.specialization.trim(),
-          teaching_languages: data.teachingLanguages,
-          experience_years: data.experienceYears,
-          bio: data.bio || null,
-          verification_document_url: data.verificationDocumentUrl || null,
-          verification_status: "pending",
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "user_id" }
-      );
-
-    if (expertErr) {
-      console.error("[saveExpertOnboardingData]", expertErr.message);
-      return { success: false, error: expertErr.message };
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      return { success: false, error: json.error || "Failed to save expert credentials." };
     }
 
     return { success: true };
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Failed to save expert profile";
-    return { success: false, error: message };
+  } catch (err: any) {
+    console.error("[saveExpertOnboardingData] Error:", err.message || err);
+    return { success: false, error: err.message || "Failed to save expert profile." };
   }
 }
 
-// ─── Mark Onboarding Complete ──────────────────────────────────────────────────
+// ─── Complete Onboarding Action ────────────────────────────────────────────────
 
 export async function completeOnboarding(): Promise<ActionResponse> {
   try {
     const user = await getAuthenticatedUser();
-
     if (!user) {
-      return { success: false, error: "Session expired." };
+      return { success: false, error: "Session expired. Please sign in." };
     }
 
-    // 1. Mandatory Account Status Check
-    const authCheck = await verifyApprovedAccount(user.id);
-    if (!authCheck.approved) {
-      return { success: false, error: authCheck.error };
-    }
+    const backendOrigin = getCanonicalBackendOrigin();
+    const headers = await getBackendAuthHeaders();
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const adminSupabase = createAdminClient() as any;
-
-    try {
-      await adminSupabase
-        .from("user_profiles")
-        .update({
-          onboarding_completed: true,
-          onboarding_step: "completed",
-          updated_at: new Date().toISOString(),
-        })
-        .eq("user_id", user.id);
-    } catch {
-      // Graceful update fallback if DB column migration is pending
-    }
-
-    try {
-      await adminSupabase
-        .from("users")
-        .update({
-          onboarding_completed: true,
-        })
-        .eq("id", user.id);
-    } catch (_) {}
-
-    // Trigger onboarding completion email for students with verification details
-    try {
-      const { data: roleRow } = await adminSupabase
-        .from("user_roles")
-        .select("roles(code)")
-        .eq("user_id", user.id)
-        .maybeSingle();
-
-      const joinedRole = Array.isArray(roleRow?.roles) ? roleRow.roles[0] : roleRow?.roles;
-      const roleCode = joinedRole && typeof joinedRole === "object" && "code" in joinedRole
-        ? (joinedRole as { code: string }).code
-        : null;
-
-      if (roleCode === "student") {
-        const { data: studentProfile } = await adminSupabase
-          .from("student_profiles")
-          .select("school_name")
-          .eq("user_id", user.id)
-          .maybeSingle();
-
-        const schoolName = studentProfile?.school_name || "your school";
-        EmailService.sendOnboardingCompleteEmail(user.id, user.email || "", "student", schoolName).catch((err) => {
-          console.error("[completeOnboarding] Background onboarding completion email failed:", err);
-        });
-      } else if (roleCode === "aspirant" || roleCode === "expert") {
-        EmailService.sendOnboardingCompleteEmail(user.id, user.email || "", roleCode, null).catch((err) => {
-          console.error("[completeOnboarding] Background onboarding completion email failed:", err);
-        });
-      }
-    } catch (err: any) {
-      console.error("[completeOnboarding] Onboarding completion email trigger failed:", err.message || err);
-    }
-
-    return { success: true };
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Failed to complete onboarding";
-    return { success: false, error: message };
-  }
-}
-
-// ─── Search Schools Action (Authenticated, ordered by location proximity) ───────────────────
-
-export async function searchSchoolsAction(searchTerm: string): Promise<{
-  success: boolean;
-  schools?: any[];
-  error?: string;
-}> {
-  try {
-    const user = await getAuthenticatedUser();
-
-    if (!user) {
-      return { success: false, error: "Authentication required." };
-    }
-
-    const adminSupabase = createAdminClient();
-
-    // 1. Fetch user's profile address details
-    const { data: profile } = await adminSupabase
-      .from("user_profiles")
-      .select("address, city, state, postal_code")
-      .eq("user_id", user.id)
-      .maybeSingle();
-
-    const userPincode = profile?.postal_code || profile?.address?.pincode || null;
-    const userDistrict = profile?.city || profile?.address?.district || null;
-    const userLocality = profile?.address?.locality || null;
-    const userState = profile?.state || profile?.address?.state || null;
-
-    // 2. Query schools
-    let query = adminSupabase
-      .from("schools")
-      .select("*")
-      .eq("status", "active");
-
-    const cleanSearch = searchTerm.trim();
-    if (cleanSearch.length >= 2) {
-      const term = `%${cleanSearch}%`;
-      query = query.or(`name.ilike.${term},udise_code.ilike.${term},block.ilike.${term},pin_code.ilike.${term}`);
-    } else {
-      // Suggest based on user's location
-      if (userPincode) {
-        query = query.or(`pin_code.eq.${userPincode},district.ilike.%${userDistrict || ''}%,state.ilike.%${userState || ''}%`);
-      } else if (userDistrict) {
-        query = query.or(`district.ilike.%${userDistrict}%,state.ilike.%${userState || ''}%`);
-      } else if (userState) {
-        query = query.eq("state", userState);
-      }
-    }
-
-    const { data: schools, error: queryError } = await query.limit(100);
-
-    if (queryError) {
-      throw queryError;
-    }
-
-    // 3. Score and prioritize schools
-    const scored = (schools || []).map((school: any) => {
-      let score = 0;
-      if (userPincode && school.pin_code && school.pin_code.trim() === userPincode.trim()) {
-        score += 10000;
-      }
-      if (userDistrict && school.district && school.district.trim().toLowerCase() === userDistrict.trim().toLowerCase()) {
-        score += 1000;
-      }
-      if (userLocality && (
-        (school.block && school.block.trim().toLowerCase().includes(userLocality.trim().toLowerCase())) ||
-        (school.address && JSON.stringify(school.address).toLowerCase().includes(userLocality.trim().toLowerCase()))
-      )) {
-        score += 100;
-      }
-      if (userState && school.state && school.state.trim().toLowerCase() === userState.trim().toLowerCase()) {
-        score += 10;
-      }
-      return {
-        id: school.id,
-        name: school.name,
-        district: school.district || undefined,
-        block: school.block || undefined,
-        pincode: school.pin_code || undefined,
-        state: school.state || undefined,
-        score
-      };
+    const res = await fetch(`${backendOrigin}/api/auth/onboarding/complete`, {
+      method: "POST",
+      headers,
     });
 
-    // Sort by score DESC, then name ASC
-    scored.sort((a, b) => {
-      if (b.score !== a.score) {
-        return b.score - a.score;
-      }
-      return a.name.localeCompare(b.name);
-    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      return { success: false, error: json.error || "Failed to finalize onboarding." };
+    }
 
-    return { success: true, schools: scored };
+    // Synchronize Next.js Server cookieStore immediately with fresh JWT access token
+    if (json.data?.token) {
+      const cookieStore = await cookies();
+      const isProd = process.env.NODE_ENV === "production";
+      const tokenVal = json.data.token;
+
+      cookieStore.set("app_access_token", tokenVal, {
+        httpOnly: true,
+        secure: isProd,
+        sameSite: "lax",
+        path: "/",
+        maxAge: 15 * 60,
+      });
+
+      cookieStore.set("app_session", tokenVal, {
+        httpOnly: true,
+        secure: isProd,
+        sameSite: "lax",
+        path: "/",
+        maxAge: 15 * 60,
+      });
+    }
+
+    return {
+      success: true,
+      token: json.data?.token,
+      dashboardUrl: json.data?.dashboardUrl,
+    };
   } catch (err: any) {
-    console.error("[searchSchoolsAction] Error:", err.message || err);
-    return { success: false, error: err.message || "Failed to search schools." };
+    console.error("[completeOnboarding] Error:", err.message || err);
+    return { success: false, error: err.message || "Failed to complete onboarding." };
   }
 }
-

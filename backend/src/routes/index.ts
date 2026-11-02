@@ -9,6 +9,8 @@ import { subscriptionRouter } from "./subscription.routes";
 import { webhookRouter } from "./webhook.routes";
 import { profileRouter } from "./profile.routes";
 import { cronRouter } from "./cron.routes";
+import { taxonomyRouter } from "./taxonomy.routes";
+import { schoolsRouter } from "./schools.routes";
 
 export const apiRouter = Router();
 
@@ -22,3 +24,5 @@ apiRouter.use("/subscription", subscriptionRouter);
 apiRouter.use("/webhooks", webhookRouter);
 apiRouter.use("/profile", profileRouter);
 apiRouter.use("/cron", cronRouter);
+apiRouter.use("/taxonomy", taxonomyRouter);
+apiRouter.use("/schools", schoolsRouter);

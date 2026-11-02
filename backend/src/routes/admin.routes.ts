@@ -47,6 +47,8 @@ adminRouter.get("/subscription/plans", AdminController.getSubscriptionPlans);
 adminRouter.get("/subscription/subscribers", AdminController.getSubscribers);
 adminRouter.post("/subscription/subscribers/suspend", AdminController.suspendSubscriber);
 
-// Taxonomy & Uploads
+// Taxonomy & Uploads & Drivers
 adminRouter.get("/taxonomy/options", AdminController.getTaxonomyOptions);
+adminRouter.get("/drivers", AdminController.getDrivers);
+adminRouter.put("/drivers", AdminController.updateDriver);
 adminRouter.post("/upload", AdminController.uploadMedia);

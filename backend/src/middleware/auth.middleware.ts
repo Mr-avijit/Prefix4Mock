@@ -1,6 +1,5 @@
 import { Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
-import { getAdminClient } from "../config/supabase";
 import { AuthenticatedRequest, UserRole } from "../types";
 import { SessionService } from "../services/session.service";
 import { sendError } from "../utils/response";

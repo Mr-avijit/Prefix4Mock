@@ -1814,11 +1814,11 @@ export default function BillingClient({ role }: BillingClientProps) {
                 <div className="grid grid-cols-2 gap-3 text-[10px] text-slate-300 font-bold bg-[#111a24]/30 p-3 rounded-xl border border-slate-800/40">
                   <div>
                     <span className="block text-[8px] text-slate-500 uppercase tracking-wider">Customer Name</span>
-                    <span className="text-white font-bold">{userInfo.fullName || "Jane Doe"}</span>
+                    <span className="text-white font-bold">{userInfo.fullName || "Candidate"}</span>
                   </div>
                   <div>
                     <span className="block text-[8px] text-slate-500 uppercase tracking-wider">Email Address</span>
-                    <span className="text-white font-bold truncate block">{userInfo.email || "jane@example.com"}</span>
+                    <span className="text-white font-bold truncate block">{userInfo.email || "—"}</span>
                   </div>
                   <div className="mt-2">
                     <span className="block text-[8px] text-slate-500 uppercase tracking-wider">Phone</span>

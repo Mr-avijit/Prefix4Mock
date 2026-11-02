@@ -8,7 +8,6 @@ import React, {
   useCallback,
 } from "react";
 import type { User, Session } from "@supabase/supabase-js";
-import { createClient } from "@/lib/supabase/client";
 import { PUBLIC_ENV } from "@/lib/constants/env";
 import { API_ENDPOINTS } from "@/lib/api-config";
 
@@ -120,8 +119,6 @@ function getAccountAccessState({
 // ─── Provider ─────────────────────────────────────────────────────────────────
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const supabase = createClient();
-
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -160,89 +157,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     return null;
   }, []);
-
-  // ── Fetch profile, status & roles from DB ─────────────────────────────────────────
-
-  const fetchProfileAndRoles = useCallback(
-    async (userId: string) => {
-      setAuthResolutionStatus("resolving");
-      try {
-        // 1. Fetch user record from public.users to check platform registration & status
-        const { data: userData } = await supabase
-          .from("users")
-          .select("account_status")
-          .eq("id", userId)
-          .maybeSingle();
-
-        if (userData) {
-          setIsRegistered(true);
-          setAccountStatus(userData.account_status);
-        } else {
-          setIsRegistered(false);
-          setAccountStatus(null);
-        }
-
-        // 2. Fetch base profile
-        const { data: profileData } = await supabase
-          .from("user_profiles")
-          .select("user_id, display_name, gender, avatar_url, bio, onboarding_completed")
-          .eq("user_id", userId)
-          .maybeSingle();
-
-        if (profileData) {
-          setProfile({
-            user_id: profileData.user_id,
-            full_name: profileData.display_name,
-            gender: profileData.gender,
-            avatar_url: profileData.avatar_url,
-            bio: profileData.bio,
-            onboarding_completed: !!profileData.onboarding_completed,
-          });
-        } else {
-          setProfile(null);
-        }
-
-        // 3. Fetch roles via join
-        const { data: rolesData } = await supabase
-          .from("user_roles")
-          .select("roles(code, name)")
-          .eq("user_id", userId);
-
-        if (rolesData) {
-          const parsed: UserRole[] = rolesData
-            .map((r) => {
-              const joined = r.roles;
-              if (!joined) return null;
-              const role = Array.isArray(joined) ? joined[0] : (joined as { code: string; name: string });
-              if (!role) return null;
-              return { role_code: role.code, role_name: role.name };
-            })
-            .filter((r): r is UserRole => r !== null);
-          setRoles(parsed);
-        } else {
-          setRoles([]);
-        }
-
-        // 4. Fetch registration draft info
-        const { data: draftData } = await supabase
-          .from("registration_drafts")
-          .select("current_step")
-          .eq("auth_user_id", userId)
-          .maybeSingle();
-
-        if (draftData) {
-          setRegistrationDraftExists(true);
-          setRegistrationDraftStep(draftData.current_step);
-        } else {
-          setRegistrationDraftExists(false);
-          setRegistrationDraftStep(null);
-        }
-      } finally {
-        setAuthResolutionStatus("resolved");
-      }
-    },
-    [supabase]
-  );
 
   // ── Application Backend Session Check (Direct Google OAuth) ──────────────────
 

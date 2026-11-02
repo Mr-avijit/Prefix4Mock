@@ -1,7 +1,7 @@
 import React from "react";
 import { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { createClient, createAdminClient, getAuthenticatedUser } from "@/lib/supabase/server";
+import { getAuthenticatedUser } from "@/lib/supabase/server";
 import { Clock, Mail, CheckCircle2 } from "lucide-react";
 import { PendingActions } from "./PendingActions";
 
@@ -17,33 +17,14 @@ export default async function PendingPage() {
     redirect("/");
   }
 
-  // Fetch current account status from authoritative source (public.users)
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const adminSupabase = createAdminClient() as any;
-  const { data: userRow } = await adminSupabase
-    .from("users")
-    .select("account_status, email, phone")
-    .eq("id", user.id)
-    .maybeSingle();
-
-  const accountStatus = userRow?.account_status || user.user_metadata?.account_status || "pending";
+  const accountStatus = user.accountStatus || "pending";
 
   // If account is approved or active, redirect away from pending page
   if (accountStatus === "approved" || accountStatus === "active") {
-    const { data: profile } = await adminSupabase
-      .from("user_profiles")
-      .select("onboarding_completed")
-      .eq("user_id", user.id)
-      .maybeSingle();
-
-    const onboardingCompleted =
-      user.user_metadata?.onboarding_completed === true ||
-      profile?.onboarding_completed === true;
-
-    if (!onboardingCompleted) {
+    if (!user.onboardingCompleted) {
       redirect("/onboarding");
     } else {
-      const role = user.user_metadata?.role || "student";
+      const role = user.role || "student";
       redirect(`/${role}/dashboard`);
     }
   }
@@ -95,7 +76,7 @@ export default async function PendingPage() {
               </span>
               <span className="text-sm font-medium text-white flex items-center gap-1.5">
                 <Mail className="w-3.5 h-3.5 text-blue-400" />
-                {user.email || userRow?.email || userRow?.phone || "Verified User"}
+                {user.email || user.phone || "Verified User"}
               </span>
             </div>
             <div className="flex items-center justify-between pt-2 border-t border-slate-800/60">

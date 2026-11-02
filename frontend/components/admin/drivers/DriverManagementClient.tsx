@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { createClient } from "@/lib/supabase/client";
+import { getDriverSettings, updateDriverSetting } from "@/lib/actions/taxonomy";
 import { useAuth } from "@/components/shared/AuthProvider";
 import { Cpu, HardDrive, Zap, RotateCw, Mail, CreditCard, ShieldAlert, CheckCircle2, Sparkles } from "lucide-react";
 
@@ -80,7 +80,6 @@ const DEFAULT_DRIVERS: DriverConfig[] = [
 ];
 
 export default function DriverManagementClient() {
-  const supabase = createClient();
   const { user: currentAuthUser } = useAuth();
   const [drivers, setDrivers] = useState<DriverConfig[]>(DEFAULT_DRIVERS);
   const [loading, setLoading] = useState(true);
@@ -91,12 +90,10 @@ export default function DriverManagementClient() {
     setLoading(true);
     setError(null);
     try {
-      const { data, error: dbError } = await supabase
-        .from("system_settings")
-        .select("*");
+      const res = await getDriverSettings();
+      if (!res.success) throw new Error(res.error || "Failed to load settings");
 
-      if (dbError) throw dbError;
-
+      const data = res.data;
       // Map DB configurations to local state
       if (data && data.length > 0) {
         const updated = DEFAULT_DRIVERS.map((def) => {
@@ -131,19 +128,8 @@ export default function DriverManagementClient() {
       const matched = drivers.find((d) => d.key === key);
       if (!matched) return;
 
-      const payload = {
-        key: key,
-        value: { active: newActive, future: matched.future },
-        is_public: false,
-        updated_by: currentAuthUser?.id || null,
-        updated_at: new Date().toISOString(),
-      };
-
-      const { error: upsertError } = await supabase
-        .from("system_settings")
-        .upsert([payload], { onConflict: "key" });
-
-      if (upsertError) throw upsertError;
+      const res = await updateDriverSetting(key, newActive, matched.future);
+      if (!res.success) throw new Error(res.error || "Failed to update driver");
 
       // Update state locally
       setDrivers((prev) =>

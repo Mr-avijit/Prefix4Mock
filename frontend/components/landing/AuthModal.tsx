@@ -28,6 +28,7 @@ import {
   FileText,
   HelpCircle,
   AlertTriangle,
+  AlertCircle,
   LogOut,
   Sparkles,
   ChevronLeft as ChevronLeftIcon,
@@ -47,7 +48,6 @@ import {
   MapPin as MapPinLucide,
 } from "lucide-react";
 import { PremiumInput, VerifiedInput, PremiumSelect } from "@/components/ui/premium-input";
-import { createClient } from "@/lib/supabase/client";
 import { PUBLIC_ENV } from "@/lib/constants/env";
 import { API_ENDPOINTS } from "@/lib/api-config";
 import {
@@ -59,6 +59,7 @@ import {
   saveRegistrationDraft,
   getRegistrationDraft,
   deleteRegistrationDraft,
+  getRegistrationStatusAction,
 } from "@/lib/auth/actions";
 import { useAuth } from "@/hooks/useAuth";
 import {
@@ -450,7 +451,6 @@ function GenderDropdownPortal({
 
 export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: AuthModalProps) {
   const { user, isRegistered, registrationDraftExists, refreshSession, logout, accountStatus, profile, roles, authResolutionStatus, accountAccessState, onboardingCompleted } = useAuth();
-  const supabase = createClient();
   const router = useRouter();
 
   const [mode, setMode] = useState<AuthMode>(initialMode);
@@ -494,6 +494,10 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
 
   // Signup Wizard Step (1: Verify, 2: Personal, 3: Address, 4: Legal)
   const [signupStep, setSignupStep] = useState<1 | 2 | 3 | 4>(1);
+  const [draftSaveStatus, setDraftSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const isSubmittingRef = useRef(false);
+  const autosaveTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const isDraftLoadedRef = useRef(false);
 
   // Verification State
   const [otpState, setOtpState] = useState<OtpState>("contact-entry");
@@ -608,22 +612,88 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
       const res = await getRegistrationDraft();
       if (res.success && res.draft) {
         const { current_step, draft_data } = res.draft;
-        if (draft_data.role) setSelectedRole(draft_data.role);
-        if (draft_data.fullName) setFullName(draft_data.fullName);
-        if (draft_data.gender) setGender(draft_data.gender);
-        if (draft_data.dob) setDob(draft_data.dob);
-        if (draft_data.addressLine) setAddressLine(draft_data.addressLine);
-        if (draft_data.locality) setLocality(draft_data.locality);
-        if (draft_data.stateName) setStateName(draft_data.stateName);
-        if (draft_data.district) setDistrict(draft_data.district);
-        if (draft_data.pincode) setPincode(draft_data.pincode);
-        if (draft_data.legalState) setLegalState(draft_data.legalState);
-        setSignupStep(current_step as any);
+        if (draft_data) {
+          if (draft_data.role) setSelectedRole(draft_data.role);
+          if (draft_data.fullName) setFullName(draft_data.fullName);
+          if (draft_data.gender) setGender(draft_data.gender);
+          if (draft_data.dob) setDob(draft_data.dob);
+          if (draft_data.addressLine) setAddressLine(draft_data.addressLine);
+          if (draft_data.locality) setLocality(draft_data.locality);
+          if (draft_data.stateName) setStateName(draft_data.stateName);
+          if (draft_data.district) setDistrict(draft_data.district);
+          if (draft_data.pincode) setPincode(draft_data.pincode);
+          if (draft_data.legalState) setLegalState(draft_data.legalState);
+        }
+        const targetStep = Math.max(1, Math.min(4, Number(current_step) || 1)) as 1 | 2 | 3 | 4;
+        setSignupStep(targetStep);
+        isDraftLoadedRef.current = true;
+        setDraftSaveStatus("saved");
+        return { success: true, step: targetStep };
       }
+      return { success: false };
     } catch (err) {
       console.error("Failed to load registration draft:", err);
+      return { success: false };
     }
   }, []);
+
+  // Debounced Autosave for Registration Drafts (Step 2, 3, 4)
+  useEffect(() => {
+    if (!isOpen || mode !== "signup" || !user || signupStep <= 1) return;
+
+    if (autosaveTimerRef.current) {
+      clearTimeout(autosaveTimerRef.current);
+    }
+
+    setDraftSaveStatus("saving");
+
+    autosaveTimerRef.current = setTimeout(async () => {
+      try {
+        const payload = {
+          role: selectedRole,
+          fullName: fullName.trim(),
+          gender,
+          dob,
+          addressLine: addressLine.trim(),
+          locality: locality.trim(),
+          stateName,
+          district: district.trim(),
+          pincode: pincode.trim(),
+          legalState,
+        };
+        const res = await saveRegistrationDraft(signupStep, payload);
+        if (res.success) {
+          setDraftSaveStatus("saved");
+        } else {
+          setDraftSaveStatus("error");
+        }
+      } catch (err) {
+        console.error("[Autosave] Failed:", err);
+        setDraftSaveStatus("error");
+      }
+    }, 800);
+
+    return () => {
+      if (autosaveTimerRef.current) {
+        clearTimeout(autosaveTimerRef.current);
+      }
+    };
+  }, [
+    isOpen,
+    mode,
+    user,
+    signupStep,
+    selectedRole,
+    fullName,
+    gender,
+    dob,
+    addressLine,
+    locality,
+    stateName,
+    district,
+    pincode,
+    legalState,
+  ]);
 
   const [showResumePrompt, setShowResumePrompt] = useState<boolean>(false);
   const hasInitializedOpen = useRef(false);
@@ -949,82 +1019,65 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
         toast.success("Identity verified successfully!");
 
         if (mode === "signin") {
-          // Post-Verification Decision Matrix: Query fresh application status
-          let freshUserId: string | null = null;
-          let status: string | null = null;
-          let onboarded = false;
-          let isReg = false;
+          // Authoritatively resolve registration state from backend via pg.Pool
+          const statusRes = await getRegistrationStatusAction();
 
-          // Check direct backend session first
-          try {
-            const backendRes = await fetch(API_ENDPOINTS.auth.me(), {
-              credentials: "include",
-            });
-            if (backendRes.ok) {
-              const bJson = await backendRes.json();
-              if (bJson.data?.user) {
-                freshUserId = bJson.data.user.id;
-                status = bJson.data.user.accountStatus;
-                onboarded = Boolean(bJson.data.user.onboardingCompleted);
-                isReg = true;
-              }
-            }
-          } catch (_) {}
+          if (statusRes.success && statusRes.data) {
+            const { isRegistered: backendIsReg, hasDraft, accountStatus: backendStatus, onboardingCompleted: backendOnboarded, draft } = statusRes.data;
 
-          // Re-sync with native AuthProvider session if not resolved by direct call
-          if (!freshUserId) {
-            await refreshSession();
-            if (user) {
-              freshUserId = user.id;
-              status = accountStatus;
-              onboarded = Boolean(onboardingCompleted);
-              isReg = isRegistered;
-            }
-          }
-
-          if (freshUserId) {
-            // Fetch registration draft info
-            const { data: draftData } = await supabase
-              .from("registration_drafts")
-              .select("current_step")
-              .eq("auth_user_id", freshUserId)
-              .maybeSingle();
-
-            const hasDraft = !!draftData;
-
-            if (!isReg) {
-              // State A & B: Unregistered identity with optional draft
+            if (!backendIsReg || hasDraft) {
+              // INCOMPLETE SIGNUP DETECTED: Automatically resume registration flow
               setMode("signup");
-              if (hasDraft) {
-                setShowResumePrompt(true);
-              } else {
-                setSignupStep(1);
+              if (draft) {
+                const targetStep = Math.max(2, Math.min(4, Number(draft.current_step) || 2)) as 1 | 2 | 3 | 4;
+                if (draft.draft_data) {
+                  if (draft.draft_data.role) setSelectedRole(draft.draft_data.role);
+                  if (draft.draft_data.fullName) setFullName(draft.draft_data.fullName);
+                  if (draft.draft_data.gender) setGender(draft.draft_data.gender);
+                  if (draft.draft_data.dob) setDob(draft.draft_data.dob);
+                  if (draft.draft_data.addressLine) setAddressLine(draft.draft_data.addressLine);
+                  if (draft.draft_data.locality) setLocality(draft.draft_data.locality);
+                  if (draft.draft_data.stateName) setStateName(draft.draft_data.stateName);
+                  if (draft.draft_data.district) setDistrict(draft.draft_data.district);
+                  if (draft.draft_data.pincode) setPincode(draft.draft_data.pincode);
+                  if (draft.draft_data.legalState) setLegalState(draft.draft_data.legalState);
+                }
+                setSignupStep(targetStep);
                 setShowResumePrompt(false);
+                toast.success(`Welcome back! Resumed your registration at Step ${targetStep}.`);
+              } else {
+                setSignupStep(2);
+                setShowResumePrompt(false);
+                toast("Please complete your profile to continue registration.", { icon: "ℹ️" });
               }
-            } else if (status === "pending") {
+              return;
+            }
+
+            if (backendStatus === "pending") {
               setMode("pending");
               toast.success("Registration complete. Your account is awaiting admin approval.");
-            } else if (status === "rejected") {
+              return;
+            } else if (backendStatus === "rejected") {
               setMode("rejected");
               toast.error("Your registration application was rejected.");
-            } else if (status === "suspended" || status === "blocked") {
+              return;
+            } else if (backendStatus === "suspended" || backendStatus === "blocked") {
               setMode("suspended");
               toast.error("Your account has been suspended or restricted.");
-            } else if (status === "approved" || status === "active") {
+              return;
+            } else if (backendStatus === "approved" || backendStatus === "active") {
               onClose();
-              if (!onboarded) {
+              if (!backendOnboarded) {
                 router.push("/onboarding");
               } else {
                 router.push("/");
               }
-            } else {
-              onClose();
-              router.push("/");
+              return;
             }
-          } else {
-            onClose();
-            router.push("/");
           }
+
+          onClose();
+          router.push("/");
         } else {
           // Sign Up: Advance to Step 2 (Personal Details)
           setSignupStep(2);
@@ -1576,6 +1629,8 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
   const handleFinalCreateAccount = async (e: React.FormEvent) => {
     e.preventDefault();
 
+    if (isSubmittingRef.current || isLoading) return;
+
     if (!fullName.trim()) {
       toast.error("Please enter your full name.");
       return;
@@ -1597,49 +1652,56 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
       return;
     }
 
+    isSubmittingRef.current = true;
     setIsLoading(true);
     setLoadingText("Submitting your application...");
     const toastId = toast.loading("Submitting registration application...");
 
-    const res = await upsertUserProfile({
-      role: selectedRole,
-      fullName: fullName.trim(),
-      gender,
-      dob,
-      address: {
-        addressLine: addressLine.trim(),
-        locality: locality.trim(),
-        state: stateName,
-        district: district.trim(),
-        pincode: pincode.trim(),
-      },
-      agreedToTerms: true,
-      agreedToPrivacy: true,
-      agreedToRefund: true,
-    });
-
-    setIsLoading(false);
-
-    if (res.success) {
-      await refreshSession();
-      toast.success("Registration submitted! Pending administrator approval.", { id: toastId });
-      setFullName("");
-      setGender("");
-      setDob("");
-      setAddressLine("");
-      setLocality("");
-      setStateName("Delhi NCR");
-      setDistrict("");
-      setPincode("");
-      setLegalState({
-        terms: { opened: false, accepted: false },
-        privacy: { opened: false, accepted: false },
-        refund: { opened: false, accepted: false },
+    try {
+      const res = await upsertUserProfile({
+        role: selectedRole,
+        fullName: fullName.trim(),
+        gender,
+        dob,
+        address: {
+          addressLine: addressLine.trim(),
+          locality: locality.trim(),
+          state: stateName,
+          district: district.trim(),
+          pincode: pincode.trim(),
+        },
+        agreedToTerms: true,
+        agreedToPrivacy: true,
+        agreedToRefund: true,
       });
-      setSignupStep(1);
-      setMode("pending");
-    } else {
-      toast.error(res.error || "Failed to submit application.", { id: toastId });
+
+      if (res.success) {
+        await refreshSession();
+        toast.success("Registration submitted! Pending administrator approval.", { id: toastId });
+        setFullName("");
+        setGender("");
+        setDob("");
+        setAddressLine("");
+        setLocality("");
+        setStateName("Delhi NCR");
+        setDistrict("");
+        setPincode("");
+        setLegalState({
+          terms: { opened: false, accepted: false },
+          privacy: { opened: false, accepted: false },
+          refund: { opened: false, accepted: false },
+        });
+        setSignupStep(1);
+        setMode("pending");
+      } else {
+        toast.error(res.error || "Failed to submit application.", { id: toastId });
+      }
+    } catch (err: any) {
+      console.error("[handleFinalCreateAccount] Submission error:", err);
+      toast.error(err.message || "Failed to submit application. Please try again.", { id: toastId });
+    } finally {
+      setIsLoading(false);
+      isSubmittingRef.current = false;
     }
   };
 
@@ -2129,6 +2191,28 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
                       <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-300 border border-blue-500/20">
                         Step {signupStep} of 4
                       </span>
+                      {signupStep > 1 && (
+                        <div className="flex items-center text-[10px] ml-1">
+                          {draftSaveStatus === "saving" && (
+                            <span className="text-slate-400 flex items-center gap-1 animate-pulse">
+                              <Loader2 className="w-3 h-3 animate-spin text-blue-400" />
+                              <span className="hidden sm:inline">Saving...</span>
+                            </span>
+                          )}
+                          {draftSaveStatus === "saved" && (
+                            <span className="text-emerald-400 flex items-center gap-1">
+                              <CheckCircle2 className="w-3 h-3" />
+                              <span className="hidden sm:inline">Saved</span>
+                            </span>
+                          )}
+                          {draftSaveStatus === "error" && (
+                            <span className="text-rose-400 flex items-center gap-1">
+                              <AlertCircle className="w-3 h-3" />
+                              <span className="hidden sm:inline">Offline</span>
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     {/* Verified Identity Badge Dropdown with Official Google G SVG + Real Avatar */}
@@ -2665,7 +2749,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
                           <div className="space-y-1.5">
                             <button
                               type="submit"
-                              disabled={isLoading || !legalState.terms.accepted || !legalState.privacy.accepted || !legalState.refund.accepted}
+                              disabled={isLoading || isSubmittingRef.current || !legalState.terms.accepted || !legalState.privacy.accepted || !legalState.refund.accepted}
                               aria-busy={isLoading}
                               className="w-full py-3 px-4 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl transition-all shadow-lg shadow-indigo-500/20 flex items-center justify-center gap-2 group cursor-pointer"
                             >

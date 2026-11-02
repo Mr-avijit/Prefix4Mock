@@ -24,6 +24,10 @@ interface SchoolSearchInputProps {
   error?: string;
   helperText?: string;
   containerClassName?: string;
+  district?: string;
+  state?: string;
+  block?: string;
+  pinCode?: string;
 }
 
 export function SchoolSearchInput({
@@ -36,6 +40,10 @@ export function SchoolSearchInput({
   error,
   helperText = "Type to search from recognized institution database",
   containerClassName = "",
+  district,
+  state,
+  block,
+  pinCode,
 }: SchoolSearchInputProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -47,7 +55,7 @@ export function SchoolSearchInput({
   const fetchSchools = async (query: string) => {
     setIsLoading(true);
     try {
-      const res = await searchSchoolsAction(query);
+      const res = await searchSchoolsAction(query, { district, state, block, pinCode });
       if (res.success && res.schools) {
         setSuggestions(res.schools);
         setIsOpen(res.schools.length > 0);
@@ -64,12 +72,11 @@ export function SchoolSearchInput({
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      // Fetch schools (empty value is fine as server falls back to address match)
       fetchSchools(value);
     }, 300);
 
     return () => clearTimeout(timer);
-  }, [value]);
+  }, [value, district, state, block, pinCode]);
 
   // Click outside to close
   useEffect(() => {

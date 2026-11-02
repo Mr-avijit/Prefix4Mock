@@ -7,7 +7,7 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
-    "test": "tsx src/tests/auth.test.ts && tsx src/tests/google-flow.test.ts && tsx src/tests/jwt-refresh-lifecycle.test.ts"
+    "test": "tsx src/tests/auth.test.ts && tsx src/tests/google-flow.test.ts && tsx src/tests/jwt-refresh-lifecycle.test.ts && tsx src/tests/onboarding.test.ts && tsx src/tests/auth-otp-draft.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.1",
@@ -21,6 +21,7 @@
     "morgan": "^1.10.0",
     "nodemailer": "^10.3.1",
     "pdf-lib": "^1.17.1",
+    "pg": "^8.23.1",
     "razorpay": "^2.9.5",
     "zod": "^4.6.7"
   },
@@ -32,7 +33,6 @@
     "@types/morgan": "^1.9.9",
     "@types/node": "^20.17.19",
     "@types/pg": "^8.23.1",
-    "pg": "^8.23.1",
     "tsx": "^4.23.15",
     "typescript": "^5.7.3"
   }

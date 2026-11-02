@@ -27,7 +27,17 @@ authRouter.delete("/sessions/:id", requireAuth, AuthController.revokeSpecificSes
 authRouter.post("/logout", optionalAuth, AuthController.logout);
 authRouter.post("/logout-all", requireAuth, AuthController.logoutAll);
 
-// 4. Registration & Onboarding endpoints
+// 4. Registration & Draft Lifecycle endpoints
 authRouter.post("/register/complete", requireAuth, AuthController.completeRegistration);
+authRouter.get("/registration-draft", requireAuth, AuthController.getRegistrationDraft);
+authRouter.put("/registration-draft", requireAuth, AuthController.saveRegistrationDraft);
+authRouter.post("/registration-draft", requireAuth, AuthController.saveRegistrationDraft);
+authRouter.delete("/registration-draft", requireAuth, AuthController.deleteRegistrationDraft);
+authRouter.get("/registration-status", requireAuth, AuthController.getRegistrationStatus);
+
+// 5. Onboarding endpoints
 authRouter.get("/onboarding/state", requireAuth, AuthController.getOnboardingState);
+authRouter.put("/onboarding/student", requireAuth, AuthController.saveStudentOnboarding);
+authRouter.put("/onboarding/aspirant", requireAuth, AuthController.saveAspirantOnboarding);
+authRouter.put("/onboarding/expert", requireAuth, AuthController.saveExpertOnboarding);
 authRouter.post("/onboarding/complete", requireAuth, AuthController.completeOnboarding);

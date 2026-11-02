@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { X, Upload, Loader2, User, Phone, School, MapPin, Calendar, BookOpen, Search, AlertCircle, Sparkles, Check, HelpCircle } from "lucide-react";
 import toast from "react-hot-toast";
-import { createClient } from "@/lib/supabase/client";
+import { getProfileTaxonomies } from "@/lib/actions/taxonomy";
 
 interface EditStudentProfileModalProps {
   profile: any;
@@ -60,26 +60,18 @@ export default function EditStudentProfileModal({
   const abortControllerRef = useRef<AbortController | null>(null);
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Load classes and boards taxonomies
+  // Load classes and boards taxonomies via secure server action
   useEffect(() => {
     if (!isOpen) return;
-    const supabase = createClient();
     async function loadTaxonomies() {
       try {
-        const { data: classesData } = await supabase
-          .from("classes")
-          .select("id, name, code")
-          .eq("status", "active")
-          .order("sort_order", { ascending: true });
-
-        const { data: boardsData } = await supabase
-          .from("boards")
-          .select("id, name, code")
-          .eq("status", "active")
-          .order("name", { ascending: true });
-
-        if (classesData) setClasses(classesData);
-        if (boardsData) setBoards(boardsData);
+        const res = await getProfileTaxonomies();
+        if (res.success) {
+          if (res.classes) setClasses(res.classes);
+          if (res.boards) setBoards(res.boards);
+        } else if (res.error) {
+          console.error("Error loading taxonomies:", res.error);
+        }
       } catch (e) {
         console.error("Error loading taxonomies:", e);
       }

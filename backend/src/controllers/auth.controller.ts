@@ -1,5 +1,7 @@
 import { Request, Response } from "express";
-import { getAdminClient } from "../config/supabase";
+import crypto from "crypto";
+import { z } from "zod";
+import { query, getDbPool } from "../config/db";
 import { EmailService } from "../services/email.service";
 import { GoogleAuthService } from "../services/google-auth.service";
 import { SessionService } from "../services/session.service";
@@ -8,6 +10,13 @@ import { sendSuccess, sendError } from "../utils/response";
 import { logger } from "../utils/logger";
 import { AuthenticatedRequest, AuthenticatedUser, UserRole } from "../types";
 import { config } from "../config/env";
+
+function maskEmail(email: string): string {
+  if (!email || !email.includes("@")) return "***";
+  const [local, domain] = email.split("@");
+  const visible = local.length <= 2 ? local[0] || "*" : `${local.slice(0, 2)}***`;
+  return `${visible}@${domain}`;
+}
 
 export class AuthController {
   /**
@@ -34,27 +43,18 @@ export class AuthController {
       const ip = (req.headers["x-forwarded-for"] as string) || req.socket.remoteAddress || "127.0.0.1";
       const userAgent = (req.headers["user-agent"] as string) || "";
 
-      const adminClient = getAdminClient();
-
-      // Check user existence (Enumeration-safe: we don't disclose whether account exists)
-      let userExists = true;
-      let existingUser: any = null;
-      const { data: dbUser } = await adminClient
-        .from("users")
-        .select("id, account_status, email_verified_at")
-        .eq("email", normalizedEmail)
-        .maybeSingle();
-
-      if (dbUser) {
-        existingUser = dbUser;
-      } else {
-        userExists = false;
-      }
+      // Check user existence directly via pg.Pool (Enumeration-safe)
+      const { rows: userRows } = await query(
+        `SELECT id, account_status, email_verified_at FROM public.users WHERE LOWER(email) = $1 LIMIT 1`,
+        [normalizedEmail]
+      );
+      const existingUser = userRows[0] || null;
+      const userExists = !!existingUser;
 
       // If user attempts sign-in for a non-existent email, prevent enumeration by returning a generic success,
       // but do not dispatch an OTP email to the non-existent user.
       if (!userExists && purpose === "signin") {
-        logger.info(`[sendEmailOtp] Simulated OTP send to unregistered email (enumeration safety): ${normalizedEmail}`);
+        logger.info(`[sendEmailOtp] Simulated OTP send to unregistered email (enumeration safety): ${maskEmail(normalizedEmail)}`);
         // Return standard success structure
         sendSuccess(
           res,
@@ -177,16 +177,14 @@ export class AuthController {
         return;
       }
 
-      const adminClient = getAdminClient();
+      // 2. Provision or link user in database via atomic RPC directly via pg.Pool
+      const { rows: rpcRows } = await query(
+        `SELECT * FROM public.link_or_create_email_user($1, $2)`,
+        [normalizedEmail, purpose]
+      );
 
-      // 2. Provision or link user in database via atomic RPC
-      const { data: rpcRows, error: rpcError } = await adminClient.rpc("link_or_create_email_user", {
-        p_email: normalizedEmail,
-        p_purpose: purpose,
-      });
-
-      if (rpcError || !rpcRows || rpcRows.length === 0) {
-        logger.error("[verifyEmailOtp] link_or_create_email_user failed:", rpcError?.message);
+      if (!rpcRows || rpcRows.length === 0) {
+        logger.error("[verifyEmailOtp] link_or_create_email_user failed: no rows returned");
         sendError(res, "Failed to finalize user account. Please try again.", 500);
         return;
       }
@@ -347,24 +345,22 @@ export class AuthController {
         cookieData.codeVerifier
       );
 
-      const adminClient = getAdminClient();
-
-      // Atomic RPC call in PostgreSQL
-      const { data: rpcRows, error: rpcError } = await adminClient.rpc(
-        "link_or_create_google_user",
-        {
-          p_google_sub: googleProfile.sub,
-          p_email: googleProfile.email,
-          p_email_verified: googleProfile.emailVerified,
-          p_name: googleProfile.name,
-          p_given_name: googleProfile.givenName,
-          p_family_name: googleProfile.familyName,
-          p_picture: googleProfile.picture,
-        }
+      // Atomic RPC call in PostgreSQL directly via pg.Pool
+      const { rows: rpcRows } = await query(
+        `SELECT * FROM public.link_or_create_google_user($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          googleProfile.sub,
+          googleProfile.email,
+          googleProfile.emailVerified,
+          googleProfile.name,
+          googleProfile.givenName,
+          googleProfile.familyName,
+          googleProfile.picture,
+        ]
       );
 
-      if (rpcError || !rpcRows || rpcRows.length === 0) {
-        logger.error("[handleGoogleCallback] link_or_create_google_user failed:", rpcError?.message);
+      if (!rpcRows || rpcRows.length === 0) {
+        logger.error("[handleGoogleCallback] link_or_create_google_user failed: no rows returned");
         res.redirect(`${config.FRONTEND_URL}/?auth=error&message=Account+processing+failed`);
         return;
       }
@@ -451,33 +447,33 @@ export class AuthController {
         return;
       }
 
-      const adminClient = getAdminClient();
       const [profileRes, rolesRes] = await Promise.all([
-        adminClient
-          .from("user_profiles")
-          .select("user_id, first_name, last_name, display_name, gender, avatar_url, bio, onboarding_completed, onboarding_step")
-          .eq("user_id", req.user.id)
-          .maybeSingle(),
-        adminClient
-          .from("user_roles")
-          .select("roles(code, name)")
-          .eq("user_id", req.user.id),
+        query(
+          `SELECT user_id, first_name, last_name, display_name, gender, avatar_url, bio, onboarding_completed, onboarding_step
+           FROM public.user_profiles
+           WHERE user_id = $1
+           LIMIT 1`,
+          [req.user.id]
+        ),
+        query(
+          `SELECT r.code AS role_code, r.name AS role_name
+           FROM public.user_roles ur
+           JOIN public.roles r ON ur.role_id = r.id
+           WHERE ur.user_id = $1`,
+          [req.user.id]
+        ),
       ]);
 
-      const parsedRoles = (rolesRes.data || [])
-        .map((r: any) => {
-          const joined = r.roles;
-          if (!joined) return null;
-          const role = Array.isArray(joined) ? joined[0] : joined;
-          return role ? { role_code: role.code, role_name: role.name } : null;
-        })
-        .filter(Boolean);
+      const parsedRoles = (rolesRes.rows || []).map((r: any) => ({
+        role_code: r.role_code,
+        role_name: r.role_name,
+      }));
 
       sendSuccess(
         res,
         {
           user: req.user,
-          profile: profileRes.data || null,
+          profile: profileRes.rows[0] || null,
           roles: parsedRoles,
           authType: req.authType,
           sessionId: req.sessionId,
@@ -633,16 +629,13 @@ export class AuthController {
         return;
       }
 
-      const adminClient = getAdminClient();
-      // Ensure the session belongs to the current user
-      const { data: sessionRow } = await adminClient
-        .from("user_sessions")
-        .select("id, user_id")
-        .eq("id", targetSessionId)
-        .eq("user_id", req.user.id)
-        .maybeSingle();
+      // Ensure the session belongs to the current user directly via pg.Pool
+      const { rows: sessionRows } = await query(
+        `SELECT id, user_id FROM public.user_sessions WHERE id = $1 AND user_id = $2 LIMIT 1`,
+        [targetSessionId, req.user.id]
+      );
 
-      if (!sessionRow) {
+      if (!sessionRows || sessionRows.length === 0) {
         sendError(res, "Session not found or access denied.", 404);
         return;
       }
@@ -722,11 +715,10 @@ export class AuthController {
         return;
       }
 
-      const adminClient = getAdminClient();
       const nameParts = (fullName || "User").trim().split(/\s+/);
       const firstName = nameParts[0] || "User";
       const lastName = nameParts.slice(1).join(" ") || "";
-      const displayName = fullName || "User";
+      const displayName = (fullName || "User").trim();
 
       const addressData = address || {
         addressLine: "",
@@ -738,48 +730,232 @@ export class AuthController {
 
       const roleCode = role === "expert" ? "expert" : role === "aspirant" ? "aspirant" : "student";
 
-      const { error: rpcError } = await adminClient.rpc("create_platform_account", {
-        p_user_id: req.user.id,
-        p_email: req.user.email,
-        p_phone: req.user.phone || null,
-        p_role: roleCode,
-        p_first_name: firstName,
-        p_last_name: lastName,
-        p_display_name: displayName,
-        p_gender: gender || null,
-        p_dob: dob || null,
-        p_address: {
-          address_line: addressData.addressLine || "",
-          locality: addressData.locality || "",
-          state: addressData.state || "",
-          district: addressData.district || "",
-          pincode: addressData.pincode || "",
-        },
-        p_city: addressData.district || null,
-        p_state: addressData.state || null,
-        p_postal_code: addressData.pincode || null,
+      // Execute public.create_platform_account atomically via pg.Pool
+      await query(
+        `SELECT public.create_platform_account($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+        [
+          req.user.id,
+          req.user.email,
+          req.user.phone || null,
+          roleCode,
+          firstName,
+          lastName,
+          displayName,
+          gender || null,
+          dob || null,
+          JSON.stringify(addressData),
+          addressData.district || null,
+          addressData.state || null,
+          addressData.pincode || null,
+        ]
+      );
+
+      // Re-issue updated session and fresh JWT token with updated role and account status
+      const updatedUser: AuthenticatedUser = {
+        id: req.user.id,
+        email: req.user.email,
+        role: roleCode as UserRole,
+        accountStatus: "pending",
+        onboardingCompleted: false,
+      };
+
+      const sessionResult = await SessionService.createSession(updatedUser, req);
+      SessionService.setAuthCookies(
+        res,
+        sessionResult.accessToken,
+        sessionResult.refreshToken,
+        sessionResult.expiresAt,
+        sessionResult.refreshExpiresAt
+      );
+
+      // Send signup success email asynchronously (non-blocking)
+      EmailService.sendSignupSuccessEmail(req.user.id, req.user.email, displayName).catch((err) => {
+        logger.error("[completeRegistration] Signup success email error:", err.message || err);
       });
 
-      if (rpcError) {
-        logger.error("[completeRegistration] create_platform_account error:", rpcError.message);
-        sendError(res, rpcError.message, 400);
+      sendSuccess(
+        res,
+        {
+          user: updatedUser,
+          token: sessionResult.accessToken,
+          session: {
+            token: sessionResult.accessToken,
+            expiresAt: sessionResult.expiresAt,
+          },
+        },
+        "Registration submitted successfully. Pending administrative review."
+      );
+    } catch (err: any) {
+      logger.error("[completeRegistration] Error:", err.message || err);
+      sendError(res, "Registration processing failed. Please try again.", 500);
+    }
+  }
+
+  /**
+   * GET /api/auth/registration-draft
+   * Retrieves the current user's registration draft from public.registration_drafts.
+   */
+  static async getRegistrationDraft(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized.", 401);
         return;
       }
 
-      // Send signup success email asynchronously
-      EmailService.sendSignupSuccessEmail(req.user.id, req.user.email, displayName).catch((err) => {
-        logger.error("[completeRegistration] Signup success email error:", err);
-      });
+      const { rows } = await query(
+        `SELECT current_step, draft_data, updated_at
+         FROM public.registration_drafts
+         WHERE auth_user_id = $1
+         LIMIT 1`,
+        [req.user.id]
+      );
 
-      sendSuccess(res, null, "Registration submitted successfully. Pending administrative review.");
+      if (rows.length === 0) {
+        sendSuccess(res, { hasDraft: false, draft: null });
+        return;
+      }
+
+      sendSuccess(res, {
+        hasDraft: true,
+        draft: {
+          current_step: rows[0].current_step,
+          draft_data: rows[0].draft_data,
+          updated_at: rows[0].updated_at,
+        },
+      });
     } catch (err: any) {
-      logger.error("[completeRegistration] Error:", err.message || err);
-      sendError(res, "Registration processing failed.", 500);
+      logger.error("[getRegistrationDraft] Error:", err.message || err);
+      sendError(res, "Failed to retrieve registration draft.", 500);
+    }
+  }
+
+  /**
+   * PUT /api/auth/registration-draft (and alias POST)
+   * Idempotently saves or updates the user's registration draft.
+   */
+  static async saveRegistrationDraft(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized.", 401);
+        return;
+      }
+
+      const step = Number(req.body.step || req.body.currentStep || req.body.current_step || 1);
+      const draftData = req.body.draftData !== undefined ? req.body.draftData : (req.body.draft_data !== undefined ? req.body.draft_data : req.body);
+
+      const { rows } = await query(
+        `INSERT INTO public.registration_drafts (id, auth_user_id, current_step, draft_data, created_at, updated_at)
+         VALUES (gen_random_uuid(), $1, $2, $3, NOW(), NOW())
+         ON CONFLICT (auth_user_id) DO UPDATE SET
+           current_step = EXCLUDED.current_step,
+           draft_data = EXCLUDED.draft_data,
+           updated_at = NOW()
+         RETURNING current_step, draft_data, updated_at`,
+        [req.user.id, step, JSON.stringify(draftData || {})]
+      );
+
+      sendSuccess(
+        res,
+        {
+          draft: {
+            current_step: rows[0].current_step,
+            draft_data: rows[0].draft_data,
+            updated_at: rows[0].updated_at,
+          },
+        },
+        "Draft saved successfully."
+      );
+    } catch (err: any) {
+      logger.error("[saveRegistrationDraft] Error:", err.message || err);
+      sendError(res, "Failed to save registration draft.", 500);
+    }
+  }
+
+  /**
+   * DELETE /api/auth/registration-draft
+   * Clears the current user's registration draft.
+   */
+  static async deleteRegistrationDraft(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized.", 401);
+        return;
+      }
+
+      await query(
+        `DELETE FROM public.registration_drafts WHERE auth_user_id = $1`,
+        [req.user.id]
+      );
+
+      sendSuccess(res, null, "Registration draft deleted successfully.");
+    } catch (err: any) {
+      logger.error("[deleteRegistrationDraft] Error:", err.message || err);
+      sendError(res, "Failed to delete registration draft.", 500);
+    }
+  }
+
+  /**
+   * GET /api/auth/registration-status
+   * Authoritative registration state directly resolved from PostgreSQL.
+   */
+  static async getRegistrationStatus(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized.", 401);
+        return;
+      }
+
+      const { rows } = await query(
+        `SELECT 
+           u.id, 
+           u.email, 
+           u.account_status, 
+           u.onboarding_completed,
+           p.first_name, 
+           p.last_name, 
+           p.display_name,
+           d.current_step AS draft_step,
+           d.draft_data
+         FROM public.users u
+         LEFT JOIN public.user_profiles p ON p.user_id = u.id
+         LEFT JOIN public.registration_drafts d ON d.auth_user_id = u.id
+         WHERE u.id = $1
+         LIMIT 1`,
+        [req.user.id]
+      );
+
+      if (rows.length === 0) {
+        sendError(res, "User not found.", 404);
+        return;
+      }
+
+      const row = rows[0];
+      const hasDraft = Boolean(row.draft_step);
+      const isRegistered = Boolean(row.first_name && row.first_name.trim().length > 0 && !row.draft_step);
+
+      sendSuccess(res, {
+        userId: row.id,
+        email: row.email,
+        accountStatus: row.account_status,
+        onboardingCompleted: Boolean(row.onboarding_completed),
+        isRegistered,
+        hasDraft,
+        draft: hasDraft
+          ? {
+              current_step: row.draft_step,
+              draft_data: row.draft_data,
+            }
+          : null,
+      });
+    } catch (err: any) {
+      logger.error("[getRegistrationStatus] Error:", err.message || err);
+      sendError(res, "Failed to retrieve registration status.", 500);
     }
   }
 
   /**
    * GET /api/auth/onboarding/state
+   * Authoritative onboarding state resolved directly from PostgreSQL via pg.Pool.
    */
   static async getOnboardingState(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
@@ -788,43 +964,110 @@ export class AuthController {
         return;
       }
 
-      const adminClient = getAdminClient();
+      const userId = req.user.id;
 
+      // 1. Resolve user, profile, and role from PostgreSQL
       const [userRes, profileRes, roleRes] = await Promise.all([
-        adminClient.from("users").select("account_status").eq("id", req.user.id).maybeSingle(),
-        adminClient.from("user_profiles").select("*").eq("user_id", req.user.id).maybeSingle(),
-        adminClient.from("user_roles").select("roles(code, name)").eq("user_id", req.user.id).maybeSingle(),
+        query<{ account_status: string; onboarding_completed: boolean; onboarding_step: string }>(
+          `SELECT account_status, onboarding_completed, onboarding_step FROM public.users WHERE id = $1`,
+          [userId]
+        ),
+        query(
+          `SELECT * FROM public.user_profiles WHERE user_id = $1`,
+          [userId]
+        ),
+        query<{ role_code: string; role_name: string }>(
+          `SELECT r.code AS role_code, r.name AS role_name 
+           FROM public.user_roles ur 
+           JOIN public.roles r ON r.id = ur.role_id 
+           WHERE ur.user_id = $1 
+           LIMIT 1`,
+          [userId]
+        ),
       ]);
 
-      const accountStatus = userRes.data?.account_status || req.user.accountStatus;
-      const profile = profileRes.data;
-      const joinedRole = Array.isArray(roleRes.data?.roles) ? roleRes.data.roles[0] : roleRes.data?.roles;
-      const roleCode = joinedRole && typeof joinedRole === "object" && "code" in joinedRole
-        ? (joinedRole as { code: string }).code
-        : req.user.role;
+      const userRow = userRes.rows[0];
+      const profile = profileRes.rows[0] || null;
+      const roleCode = roleRes.rows[0]?.role_code || req.user.role;
+      const accountStatus = userRow?.account_status || req.user.accountStatus;
+      const onboardingCompleted = profile?.onboarding_completed ?? userRow?.onboarding_completed ?? req.user.onboardingCompleted ?? false;
+      const onboardingStep = profile?.onboarding_step || userRow?.onboarding_step || "academic_info";
 
+      // 2. Resolve role-specific profile data with relational joins
       let roleProfile: any = null;
+
       if (roleCode === "student") {
-        const { data } = await adminClient.from("student_profiles").select("*").eq("user_id", req.user.id).maybeSingle();
-        roleProfile = data;
+        const studentRes = await query(
+          `SELECT 
+             sp.*,
+             b.name AS board_name,
+             b.code AS board_code,
+             c.name AS class_name,
+             c.code AS class_code,
+             s.name AS school_db_name,
+             s.district AS school_district,
+             s.state AS school_state
+           FROM public.student_profiles sp
+           LEFT JOIN public.boards b ON b.id = sp.board_id
+           LEFT JOIN public.classes c ON c.id = sp.class_id
+           LEFT JOIN public.schools s ON s.id = sp.school_id
+           WHERE sp.user_id = $1`,
+          [userId]
+        );
+        roleProfile = studentRes.rows[0] || null;
       } else if (roleCode === "aspirant") {
-        const { data } = await adminClient.from("aspirant_profiles").select("*").eq("user_id", req.user.id).maybeSingle();
-        roleProfile = data;
+        const aspirantRes = await query(
+          `SELECT 
+             ap.*,
+             e.name AS primary_exam_name,
+             e.code AS primary_exam_code
+           FROM public.aspirant_profiles ap
+           LEFT JOIN public.exams e ON e.id = ap.target_exam_id
+           WHERE ap.user_id = $1`,
+          [userId]
+        );
+        roleProfile = aspirantRes.rows[0] || null;
+
+        if (roleProfile) {
+          const targetExamsRes = await query(
+            `SELECT 
+               ate.exam_id,
+               e.name AS exam_name,
+               e.code AS exam_code,
+               e.exam_type
+             FROM public.aspirant_target_exams ate
+             JOIN public.exams e ON e.id = ate.exam_id
+             WHERE ate.aspirant_profile_id = $1
+             ORDER BY e.name ASC`,
+            [roleProfile.id]
+          );
+          roleProfile.target_exams = targetExamsRes.rows;
+          roleProfile.target_exam_ids = targetExamsRes.rows.map((r: any) => r.exam_id);
+        }
       } else if (roleCode === "expert") {
-        const { data } = await adminClient.from("expert_profiles").select("*").eq("user_id", req.user.id).maybeSingle();
-        roleProfile = data;
+        const expertRes = await query(
+          `SELECT 
+             ep.*,
+             s.name AS specialization_subject_name,
+             s.code AS specialization_subject_code
+           FROM public.expert_profiles ep
+           LEFT JOIN public.subjects s ON s.id = ep.specialization_subject_id
+           WHERE ep.user_id = $1`,
+          [userId]
+        );
+        roleProfile = expertRes.rows[0] || null;
       }
 
       sendSuccess(res, {
-        userId: req.user.id,
+        userId,
         email: req.user.email,
         role: roleCode,
         accountStatus,
         displayName: profile?.display_name || "User",
         avatarUrl: profile?.avatar_url || null,
         gender: profile?.gender || null,
-        onboardingCompleted: profile?.onboarding_completed || req.user.onboardingCompleted,
-        onboardingStep: profile?.onboarding_step || "academic_info",
+        onboardingCompleted,
+        onboardingStep,
         profile,
         roleProfile,
       });
@@ -835,7 +1078,361 @@ export class AuthController {
   }
 
   /**
+   * PUT /api/auth/onboarding/student
+   * Persists student academic profile directly via PostgreSQL transaction.
+   * Eliminates data loss for class, stream, board, and school.
+   */
+  static async saveStudentOnboarding(req: AuthenticatedRequest, res: Response): Promise<void> {
+    const studentSchema = z.object({
+      schoolName: z.string().min(1, "School name is required").max(255),
+      schoolId: z.string().uuid("Invalid school ID").nullable().optional(),
+      boardId: z.string().uuid("Valid examination board selection is required"),
+      classId: z.string().uuid("Valid grade class selection is required"),
+      stream: z.string().max(100).nullable().optional(),
+      state: z.string().max(100).nullable().optional(),
+      district: z.string().max(100).nullable().optional(),
+      rollNumber: z.string().max(50).nullable().optional(),
+      targetAcademicYear: z.string().max(50).nullable().optional(),
+    });
+
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized.", 401);
+        return;
+      }
+
+      if (req.user.role !== "student" && req.user.role !== "admin") {
+        sendError(res, "Only students can submit student academic onboarding.", 403);
+        return;
+      }
+
+      const parseResult = studentSchema.safeParse(req.body);
+      if (!parseResult.success) {
+        const errorMsg = parseResult.error.issues.map((i) => i.message).join(", ");
+        sendError(res, errorMsg, 400);
+        return;
+      }
+
+      const data = parseResult.data;
+      const pool = getDbPool();
+      const client = await pool.connect();
+
+      try {
+        await client.query("BEGIN;");
+
+        // 1. Verify board exists in public.boards
+        const boardCheck = await client.query(
+          `SELECT id, name FROM public.boards WHERE id = $1 AND status = 'active'`,
+          [data.boardId]
+        );
+        if (boardCheck.rows.length === 0) {
+          await client.query("ROLLBACK;");
+          sendError(res, "Selected examination board is invalid or inactive.", 400);
+          return;
+        }
+
+        // 2. Verify class exists in public.classes
+        const classCheck = await client.query(
+          `SELECT id, name FROM public.classes WHERE id = $1 AND status = 'active'`,
+          [data.classId]
+        );
+        if (classCheck.rows.length === 0) {
+          await client.query("ROLLBACK;");
+          sendError(res, "Selected class grade is invalid or inactive.", 400);
+          return;
+        }
+
+        // 3. Verify school if schoolId provided
+        let resolvedSchoolName = data.schoolName.trim();
+        let validSchoolId: string | null = null;
+        if (data.schoolId) {
+          const schoolCheck = await client.query(
+            `SELECT id, name FROM public.schools WHERE id = $1 AND status = 'active'`,
+            [data.schoolId]
+          );
+          if (schoolCheck.rows.length > 0) {
+            validSchoolId = schoolCheck.rows[0].id;
+            resolvedSchoolName = schoolCheck.rows[0].name;
+          }
+        }
+
+        // 4. Upsert user_profiles location fields
+        await client.query(
+          `INSERT INTO public.user_profiles (user_id, first_name, last_name, display_name, city, state, updated_at)
+           VALUES ($1, 'User', '', 'User', $2, $3, NOW())
+           ON CONFLICT (user_id) DO UPDATE SET
+             city = COALESCE($2, public.user_profiles.city),
+             state = COALESCE($3, public.user_profiles.state),
+             updated_at = NOW();`,
+          [req.user.id, data.district || null, data.state || null]
+        );
+
+        // 5. Upsert student_profiles
+        await client.query(
+          `INSERT INTO public.student_profiles (
+             user_id, school_name, school_id, board_id, class_id, stream, roll_number, target_academic_year, updated_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+           ON CONFLICT (user_id) DO UPDATE SET
+             school_name = EXCLUDED.school_name,
+             school_id = EXCLUDED.school_id,
+             board_id = EXCLUDED.board_id,
+             class_id = EXCLUDED.class_id,
+             stream = EXCLUDED.stream,
+             roll_number = EXCLUDED.roll_number,
+             target_academic_year = EXCLUDED.target_academic_year,
+             updated_at = NOW();`,
+          [
+            req.user.id,
+            resolvedSchoolName,
+            validSchoolId,
+            data.boardId,
+            data.classId,
+            data.stream || null,
+            data.rollNumber || null,
+            data.targetAcademicYear || "2026-2027",
+          ]
+        );
+
+        await client.query("COMMIT;");
+        sendSuccess(res, null, "Student academic profile saved successfully.");
+      } catch (txErr: any) {
+        await client.query("ROLLBACK;");
+        throw txErr;
+      } finally {
+        client.release();
+      }
+    } catch (err: any) {
+      logger.error("[saveStudentOnboarding] Error:", err.message || err);
+      sendError(res, "Failed to save student profile.", 500);
+    }
+  }
+
+  /**
+   * PUT /api/auth/onboarding/aspirant
+   * Persists aspirant competitive examination profile directly via PostgreSQL transaction.
+   * Saves target exams into aspirant_target_exams and preparation mode.
+   */
+  static async saveAspirantOnboarding(req: AuthenticatedRequest, res: Response): Promise<void> {
+    const aspirantSchema = z.object({
+      targetExamIds: z.array(z.string().uuid("Invalid exam UUID")).min(1, "Select at least 1 competitive exam").max(4, "Maximum 4 target exams allowed"),
+      targetYear: z.number().int().min(2024).max(2035),
+      preparationLevel: z.string().max(50).nullable().optional(),
+      preparationMode: z.string().max(50).nullable().optional(),
+      state: z.string().max(100).nullable().optional(),
+      city: z.string().max(100).nullable().optional(),
+    });
+
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized.", 401);
+        return;
+      }
+
+      if (req.user.role !== "aspirant" && req.user.role !== "admin") {
+        sendError(res, "Only aspirants can submit aspirant onboarding.", 403);
+        return;
+      }
+
+      const parseResult = aspirantSchema.safeParse(req.body);
+      if (!parseResult.success) {
+        const errorMsg = parseResult.error.issues.map((i) => i.message).join(", ");
+        sendError(res, errorMsg, 400);
+        return;
+      }
+
+      const data = parseResult.data;
+      const pool = getDbPool();
+      const client = await pool.connect();
+
+      try {
+        await client.query("BEGIN;");
+
+        // 1. Verify all exam IDs exist in public.exams
+        const examCheck = await client.query(
+          `SELECT id, name FROM public.exams WHERE id = ANY($1) AND status = 'active'`,
+          [data.targetExamIds]
+        );
+        if (examCheck.rows.length !== data.targetExamIds.length) {
+          await client.query("ROLLBACK;");
+          sendError(res, "One or more selected competitive examinations are invalid or inactive.", 400);
+          return;
+        }
+
+        // 2. Upsert user_profiles location fields
+        await client.query(
+          `INSERT INTO public.user_profiles (user_id, first_name, last_name, display_name, city, state, updated_at)
+           VALUES ($1, 'User', '', 'User', $2, $3, NOW())
+           ON CONFLICT (user_id) DO UPDATE SET
+             city = COALESCE($2, public.user_profiles.city),
+             state = COALESCE($3, public.user_profiles.state),
+             updated_at = NOW();`,
+          [req.user.id, data.city || null, data.state || null]
+        );
+
+        // 3. Upsert aspirant_profiles
+        const primaryExamId = data.targetExamIds[0];
+        const profileInsert = await client.query<{ id: string }>(
+          `INSERT INTO public.aspirant_profiles (
+             user_id, target_exam_id, target_year, preparation_level, preparation_mode, updated_at
+           ) VALUES ($1, $2, $3, $4, $5, NOW())
+           ON CONFLICT (user_id) DO UPDATE SET
+             target_exam_id = EXCLUDED.target_exam_id,
+             target_year = EXCLUDED.target_year,
+             preparation_level = EXCLUDED.preparation_level,
+             preparation_mode = EXCLUDED.preparation_mode,
+             updated_at = NOW()
+           RETURNING id;`,
+          [
+            req.user.id,
+            primaryExamId,
+            data.targetYear,
+            data.preparationLevel || "intermediate",
+            data.preparationMode || "self_study",
+          ]
+        );
+
+        const aspirantProfileId = profileInsert.rows[0].id;
+
+        // 4. Synchronize aspirant_target_exams join table
+        await client.query(
+          `DELETE FROM public.aspirant_target_exams WHERE aspirant_profile_id = $1`,
+          [aspirantProfileId]
+        );
+
+        for (const examId of data.targetExamIds) {
+          await client.query(
+            `INSERT INTO public.aspirant_target_exams (aspirant_profile_id, exam_id, created_at)
+             VALUES ($1, $2, NOW())
+             ON CONFLICT (aspirant_profile_id, exam_id) DO NOTHING;`,
+            [aspirantProfileId, examId]
+          );
+        }
+
+        await client.query("COMMIT;");
+        sendSuccess(res, null, "Aspirant competitive profile saved successfully.");
+      } catch (txErr: any) {
+        await client.query("ROLLBACK;");
+        throw txErr;
+      } finally {
+        client.release();
+      }
+    } catch (err: any) {
+      logger.error("[saveAspirantOnboarding] Error:", err.message || err);
+      sendError(res, "Failed to save aspirant profile.", 500);
+    }
+  }
+
+  /**
+   * PUT /api/auth/onboarding/expert
+   * Persists expert qualifications and subject domain directly via PostgreSQL transaction.
+   * Keeps verification_status as 'pending' for administrative review.
+   */
+  static async saveExpertOnboarding(req: AuthenticatedRequest, res: Response): Promise<void> {
+    const expertSchema = z.object({
+      designation: z.string().min(2, "Designation is required").max(100),
+      qualification: z.string().min(2, "Qualification is required").max(500),
+      specialization: z.string().min(2, "Specialization domain is required").max(500),
+      specializationSubjectId: z.string().uuid("Invalid subject ID").nullable().optional(),
+      teachingLanguages: z.array(z.string()).min(1, "Select at least 1 authoring language"),
+      experienceYears: z.number().min(0, "Experience cannot be negative").max(60, "Invalid experience years"),
+      bio: z.string().max(2000).nullable().optional(),
+      verificationDocumentUrl: z.string().max(1000).nullable().optional(),
+    });
+
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized.", 401);
+        return;
+      }
+
+      if (req.user.role !== "expert" && req.user.role !== "admin") {
+        sendError(res, "Only subject experts can submit expert onboarding.", 403);
+        return;
+      }
+
+      const parseResult = expertSchema.safeParse(req.body);
+      if (!parseResult.success) {
+        const errorMsg = parseResult.error.issues.map((i) => i.message).join(", ");
+        sendError(res, errorMsg, 400);
+        return;
+      }
+
+      const data = parseResult.data;
+      const pool = getDbPool();
+      const client = await pool.connect();
+
+      try {
+        await client.query("BEGIN;");
+
+        // 1. Verify subject if specializationSubjectId provided
+        let validSubjectId: string | null = null;
+        if (data.specializationSubjectId) {
+          const subjectCheck = await client.query(
+            `SELECT id FROM public.subjects WHERE id = $1 AND status = 'active'`,
+            [data.specializationSubjectId]
+          );
+          if (subjectCheck.rows.length > 0) {
+            validSubjectId = subjectCheck.rows[0].id;
+          }
+        }
+
+        // 2. Upsert user_profiles bio
+        await client.query(
+          `INSERT INTO public.user_profiles (user_id, first_name, last_name, display_name, bio, updated_at)
+           VALUES ($1, 'User', '', 'User', $2, NOW())
+           ON CONFLICT (user_id) DO UPDATE SET
+             bio = COALESCE($2, public.user_profiles.bio),
+             updated_at = NOW();`,
+          [req.user.id, data.bio || null]
+        );
+
+        // 3. Upsert expert_profiles (verification_status is forced to 'pending')
+        await client.query(
+          `INSERT INTO public.expert_profiles (
+             user_id, designation, qualification, specialization, specialization_subject_id, teaching_languages, experience_years, bio, verification_status, verification_document_url, updated_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', $9, NOW())
+           ON CONFLICT (user_id) DO UPDATE SET
+             designation = EXCLUDED.designation,
+             qualification = EXCLUDED.qualification,
+             specialization = EXCLUDED.specialization,
+             specialization_subject_id = EXCLUDED.specialization_subject_id,
+             teaching_languages = EXCLUDED.teaching_languages,
+             experience_years = EXCLUDED.experience_years,
+             bio = EXCLUDED.bio,
+             verification_document_url = EXCLUDED.verification_document_url,
+             updated_at = NOW();`,
+          [
+            req.user.id,
+            data.designation.trim(),
+            data.qualification.trim(),
+            data.specialization.trim(),
+            validSubjectId,
+            JSON.stringify(data.teachingLanguages),
+            data.experienceYears,
+            data.bio || null,
+            data.verificationDocumentUrl?.trim() || null,
+          ]
+        );
+
+        await client.query("COMMIT;");
+        sendSuccess(res, null, "Expert credentials submitted for review successfully.");
+      } catch (txErr: any) {
+        await client.query("ROLLBACK;");
+        throw txErr;
+      } finally {
+        client.release();
+      }
+    } catch (err: any) {
+      logger.error("[saveExpertOnboarding] Error:", err.message || err);
+      sendError(res, "Failed to save expert credentials.", 500);
+    }
+  }
+
+  /**
    * POST /api/auth/onboarding/complete
+   * Authoritative onboarding completion.
+   * Validates profile completeness, commits to PostgreSQL, triggers email via Nodemailer,
+   * and issues a fresh 15-minute JWT access token with onboardingCompleted: true to eliminate stale token loops.
    */
   static async completeOnboarding(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
@@ -844,33 +1441,124 @@ export class AuthController {
         return;
       }
 
-      const adminClient = getAdminClient();
+      const userId = req.user.id;
+      const pool = getDbPool();
+      const client = await pool.connect();
 
-      await adminClient.from("user_profiles").update({
-        onboarding_completed: true,
-        onboarding_step: "completed",
-        updated_at: new Date().toISOString(),
-      }).eq("user_id", req.user.id);
+      try {
+        await client.query("BEGIN;");
 
-      // Trigger completion email asynchronously
-      if (req.user.role === "student") {
-        const { data: studentProfile } = await adminClient
-          .from("student_profiles")
-          .select("school_name")
-          .eq("user_id", req.user.id)
-          .maybeSingle();
+        // 1. Verify user account status
+        const userCheck = await client.query<{ account_status: string }>(
+          `SELECT account_status FROM public.users WHERE id = $1`,
+          [userId]
+        );
+        const accountStatus = userCheck.rows[0]?.account_status;
+        if (accountStatus !== "approved" && accountStatus !== "active") {
+          await client.query("ROLLBACK;");
+          sendError(res, "Account is pending administrative approval.", 403);
+          return;
+        }
 
-        EmailService.sendOnboardingCompleteEmail(
-          req.user.id,
-          req.user.email,
-          "student",
-          studentProfile?.school_name || "your school"
-        ).catch(() => {});
-      } else {
-        EmailService.sendOnboardingCompleteEmail(req.user.id, req.user.email, req.user.role, null).catch(() => {});
+        // 2. Validate role profile completeness
+        const roleRes = await client.query<{ role_code: string }>(
+          `SELECT r.code AS role_code 
+           FROM public.user_roles ur 
+           JOIN public.roles r ON r.id = ur.role_id 
+           WHERE ur.user_id = $1 
+           LIMIT 1`,
+          [userId]
+        );
+        const role = roleRes.rows[0]?.role_code || req.user.role;
+
+        let schoolName: string | null = null;
+
+        if (role === "student") {
+          const studentCheck = await client.query<{ school_name: string; board_id: string; class_id: string }>(
+            `SELECT school_name, board_id, class_id FROM public.student_profiles WHERE user_id = $1`,
+            [userId]
+          );
+          if (studentCheck.rows.length === 0 || !studentCheck.rows[0].board_id || !studentCheck.rows[0].class_id) {
+            await client.query("ROLLBACK;");
+            sendError(res, "Please complete your board and class details before finalizing onboarding.", 400);
+            return;
+          }
+          schoolName = studentCheck.rows[0].school_name;
+        } else if (role === "aspirant") {
+          const aspirantCheck = await client.query<{ target_year: number }>(
+            `SELECT target_year FROM public.aspirant_profiles WHERE user_id = $1`,
+            [userId]
+          );
+          if (aspirantCheck.rows.length === 0 || !aspirantCheck.rows[0].target_year) {
+            await client.query("ROLLBACK;");
+            sendError(res, "Please complete your target examination preferences before finalizing onboarding.", 400);
+            return;
+          }
+        } else if (role === "expert") {
+          const expertCheck = await client.query<{ designation: string; qualification: string; specialization: string }>(
+            `SELECT designation, qualification, specialization FROM public.expert_profiles WHERE user_id = $1`,
+            [userId]
+          );
+          if (expertCheck.rows.length === 0 || !expertCheck.rows[0].designation || !expertCheck.rows[0].specialization) {
+            await client.query("ROLLBACK;");
+            sendError(res, "Please complete your expert qualifications before finalizing onboarding.", 400);
+            return;
+          }
+        }
+
+        // 3. Authoritatively update completion status in both user_profiles and users
+        await client.query(
+          `UPDATE public.user_profiles 
+           SET onboarding_completed = true, onboarding_step = 'completed', updated_at = NOW() 
+           WHERE user_id = $1;`,
+          [userId]
+        );
+
+        await client.query(
+          `UPDATE public.users 
+           SET onboarding_completed = true, onboarding_step = 'completed', updated_at = NOW() 
+           WHERE id = $1;`,
+          [userId]
+        );
+
+        await client.query("COMMIT;");
+
+        // 4. Trigger transactional completion email via Gmail SMTP Nodemailer
+        EmailService.sendOnboardingCompleteEmail(userId, req.user.email, role, schoolName).catch((emailErr) => {
+          logger.error("[completeOnboarding] Email notification error:", emailErr.message || emailErr);
+        });
+
+        // 5. Issue fresh JWT Access Token with onboardingCompleted: true (Eliminates Stale Token Trap)
+        const updatedUser: AuthenticatedUser = {
+          id: userId,
+          email: req.user.email,
+          role: role as UserRole,
+          accountStatus,
+          onboardingCompleted: true,
+        };
+
+        const sessionId = req.sessionId || crypto.randomUUID();
+        const freshToken = SessionService.createAccessToken(updatedUser, sessionId);
+
+        // Update HttpOnly session cookie
+        SessionService.setSessionCookie(res, freshToken.token, freshToken.expiresAt);
+
+        sendSuccess(
+          res,
+          {
+            token: freshToken.token,
+            accessToken: freshToken.token,
+            user: updatedUser,
+            dashboardUrl: `/${role}/dashboard`,
+          },
+          "Onboarding completed successfully. Welcome to Prefix 4 Mock!"
+        );
+      } catch (txErr: any) {
+        await client.query("ROLLBACK;");
+        throw txErr;
+      } finally {
+        client.release();
       }
-
-      sendSuccess(res, null, "Onboarding completed successfully.");
     } catch (err: any) {
       logger.error("[completeOnboarding] Error:", err.message || err);
       sendError(res, "Failed to complete onboarding.", 500);
