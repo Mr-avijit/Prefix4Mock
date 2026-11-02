@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useTheme } from "@/components/shared/ThemeProvider";
 import AuthModal from "./AuthModal";
 import toast from "react-hot-toast";
@@ -424,7 +425,7 @@ export default function Navbar() {
                         Mock Test
                       </a>
                     )}
-                    <a
+                    <Link
                       id="dropdown-dashboard-link"
                       href={getDashboardLink(user.role)}
                       onClick={() => setProfileMenuOpen(false)}
@@ -434,7 +435,7 @@ export default function Navbar() {
                     >
                       <LayoutDashboardIcon ref={dashboardIconRef} size={16} />
                       Dashboard
-                    </a>
+                    </Link>
                     <div className="border-t border-slate-100 dark:border-slate-800 mt-1 pt-1">
                       <button
                         onClick={handleLogoutClick}
@@ -693,7 +694,7 @@ export default function Navbar() {
                     Mock Test
                   </a>
                 )}
-                <a
+                <Link
                   id="mobile-dashboard-link"
                   href={getDashboardLink(user.role)}
                   onClick={() => setMobileMenuOpen(false)}
@@ -703,7 +704,7 @@ export default function Navbar() {
                 >
                   <LayoutDashboardIcon ref={mobileDashboardIconRef} size={16} />
                   Dashboard
-                </a>
+                </Link>
                 <button
                   onClick={handleLogoutClick}
                   onMouseEnter={() => mobileLogoutIconRef.current?.startAnimation()}

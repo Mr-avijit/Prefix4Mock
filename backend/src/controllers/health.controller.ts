@@ -1,5 +1,5 @@
 import { Request, Response } from "express";
-import { getAdminClient } from "../config/supabase";
+import { query } from "../config/db";
 import { sendSuccess, sendError } from "../utils/response";
 
 export class HealthController {
@@ -14,18 +14,13 @@ export class HealthController {
 
   static async checkSupabase(req: Request, res: Response): Promise<void> {
     try {
-      const adminClient = getAdminClient();
       const start = Date.now();
-      const { data, error } = await adminClient.from("system_settings").select("key").limit(1);
+      await query("SELECT 1 AS readiness");
       const latencyMs = Date.now() - start;
-
-      if (error) {
-        sendError(res, `Supabase connection failed: ${error.message}`, 503);
-        return;
-      }
 
       sendSuccess(res, {
         database: "connected",
+        provider: "postgresql",
         latencyMs,
         timestamp: new Date().toISOString(),
       });

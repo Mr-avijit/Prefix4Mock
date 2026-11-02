@@ -41,3 +41,13 @@ export async function query<R extends QueryResultRow = any>(
   return pool.query<R>(text, params);
 }
 
+/**
+ * Safely terminates all database pool clients during graceful shutdown.
+ */
+export async function closeDbPool(): Promise<void> {
+  if (poolInstance) {
+    await poolInstance.end();
+    poolInstance = null;
+  }
+}
+

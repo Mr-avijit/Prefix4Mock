@@ -13,15 +13,6 @@ class ApiClient {
 
   private async getAuthToken(overrideToken?: string): Promise<string | null> {
     if (overrideToken) return overrideToken;
-
-    if (typeof window !== "undefined") {
-      try {
-        const storedAppToken = sessionStorage.getItem("app_session_token");
-        if (storedAppToken) return storedAppToken;
-      } catch {
-        return null;
-      }
-    }
     return null;
   }
 
@@ -45,7 +36,7 @@ class ApiClient {
       headers,
     });
 
-    // Transparent refresh retry on 401 Unauthorized
+    // Transparent refresh retry on 401 Unauthorized via HttpOnly refresh cookie
     if (res.status === 401 && !endpoint.includes("/auth/refresh") && !endpoint.includes("/auth/logout")) {
       try {
         const refreshRes = await fetch(`${this.baseUrl}/api/auth/refresh`, {
@@ -55,19 +46,12 @@ class ApiClient {
         });
 
         if (refreshRes.ok) {
-          const refreshJson = await refreshRes.json();
-          const newToken = refreshJson.data?.accessToken || refreshJson.data?.token;
-          if (newToken) {
-            try {
-              sessionStorage.setItem("app_session_token", newToken);
-            } catch (_) {}
-            headers["Authorization"] = `Bearer ${newToken}`;
-            res = await fetch(url, {
-              credentials: "include",
-              ...options,
-              headers,
-            });
-          }
+          // Cookies are automatically updated by the browser via Set-Cookie headers
+          res = await fetch(url, {
+            credentials: "include",
+            ...options,
+            headers,
+          });
         }
       } catch (_) {
         // Refresh retry failed, propagate original response

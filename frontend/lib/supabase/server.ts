@@ -114,9 +114,19 @@ export async function createClient() {
 
 /**
  * Creates an administrative Supabase client using the service role key.
- * Bypasses RLS. Should only be called inside secure server-only environments.
+ * Bypasses RLS.
+ *
+ * NOTE: Prefix4Mock architectural rule: Supabase is strictly a managed PostgreSQL database.
+ * The Next.js frontend MUST NOT initialize or use a Supabase service role client for application data access.
+ * All database operations must execute via the Express backend through pg.Pool.
  */
 export function createAdminClient() {
+  if (!SERVER_ENV.SUPABASE_SECRET_KEY) {
+    throw new Error(
+      "[createAdminClient] Supabase service role secret is not configured in the frontend runtime. " +
+      "All application database queries must route through the Express backend via pg.Pool."
+    );
+  }
   return createSupabaseClient<Database>(
     PUBLIC_ENV.SUPABASE_URL,
     SERVER_ENV.SUPABASE_SECRET_KEY,

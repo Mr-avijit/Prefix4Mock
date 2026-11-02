@@ -4,21 +4,22 @@ import React, { useState, useEffect } from "react";
 import {
   Award,
   BookOpen,
-  ShieldAlert,
   ArrowRight,
   Loader2,
-  CheckCircle2,
+  Check,
   UserCheck,
   GraduationCap,
   Clock,
-  Link as LinkIcon,
+  Globe,
+  FileText,
+  ShieldCheck,
 } from "lucide-react";
-import { PremiumInput, PremiumSelect } from "@/components/ui/premium-input";
 import {
   saveExpertOnboardingData,
   getOnboardingTaxonomyAction,
   ExpertOnboardingData,
   TaxonomyItem,
+  LanguageItem,
 } from "@/lib/auth/onboardingActions";
 import toast from "react-hot-toast";
 
@@ -27,23 +28,22 @@ interface Props {
   initialData?: Partial<ExpertOnboardingData>;
 }
 
-const LANGUAGES = ["English", "Hindi", "Bengali", "Bilingual (English + Hindi)", "Regional Languages"];
-
 export function ExpertStepForm({ onComplete, initialData }: Props) {
   const [subjects, setSubjects] = useState<TaxonomyItem[]>([]);
+  const [languages, setLanguages] = useState<string[]>([]);
   const [isLoadingTaxonomy, setIsLoadingTaxonomy] = useState(true);
 
-  const [designation, setDesignation] = useState(initialData?.designation || "");
-  const [qualification, setQualification] = useState(initialData?.qualification || "");
+  const [designation, setDesignation] = useState(initialData?.designation || "Senior Faculty");
+  const [qualification, setQualification] = useState(initialData?.qualification || "M.Sc., B.Ed.");
   const [specializationSubjectId, setSpecializationSubjectId] = useState<string | null>(
     initialData?.specializationSubjectId || null
   );
   const [specialization, setSpecialization] = useState(initialData?.specialization || "");
   const [experienceYears, setExperienceYears] = useState<number>(
-    initialData?.experienceYears ?? 0
+    initialData?.experienceYears ?? 5
   );
   const [selectedLanguages, setSelectedLanguages] = useState<string[]>(
-    initialData?.teachingLanguages?.length ? initialData.teachingLanguages : ["English"]
+    initialData?.teachingLanguages?.length ? initialData.teachingLanguages : []
   );
   const [bio, setBio] = useState(initialData?.bio || "");
   const [docUrl, setDocUrl] = useState(initialData?.verificationDocumentUrl || "");
@@ -51,7 +51,7 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
 
   useEffect(() => {
     let mounted = true;
-    async function loadSubjects() {
+    async function loadSubjectsAndLanguages() {
       setIsLoadingTaxonomy(true);
       const res = await getOnboardingTaxonomyAction();
       if (!mounted) return;
@@ -60,22 +60,42 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
         const loadedSubjects = res.data.subjects || [];
         setSubjects(loadedSubjects);
 
+        if (res.data.languages && res.data.languages.length > 0) {
+          const dbLanguages = res.data.languages.map((l: LanguageItem) => l.name);
+          setLanguages(dbLanguages);
+          if (selectedLanguages.length === 0 && dbLanguages.length > 0) {
+            setSelectedLanguages([dbLanguages[0]]);
+          }
+        }
+
         if (!specialization && loadedSubjects.length > 0) {
           const firstSubj = loadedSubjects[0];
           setSpecializationSubjectId(firstSubj.id);
           setSpecialization(firstSubj.name);
         }
       } else {
-        toast.error("Failed to load subject specializations.");
+        toast.error("Failed to load academic subjects and languages.");
       }
       setIsLoadingTaxonomy(false);
     }
 
-    loadSubjects();
+    loadSubjectsAndLanguages();
     return () => {
       mounted = false;
     };
   }, []);
+
+  const toggleLanguage = (lang: string) => {
+    if (selectedLanguages.includes(lang)) {
+      if (selectedLanguages.length === 1) {
+        toast.error("Please select at least one language.");
+        return;
+      }
+      setSelectedLanguages((prev) => prev.filter((l) => l !== lang));
+    } else {
+      setSelectedLanguages((prev) => [...prev, lang]);
+    }
+  };
 
   const handleSubjectChange = (subjectId: string) => {
     setSpecializationSubjectId(subjectId);
@@ -85,210 +105,249 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
     }
   };
 
-  const toggleLanguage = (lang: string) => {
-    if (selectedLanguages.includes(lang)) {
-      if (selectedLanguages.length === 1) {
-        toast.error("Please select at least one authoring language.");
-        return;
-      }
-      setSelectedLanguages((prev) => prev.filter((l) => l !== lang));
-    } else {
-      setSelectedLanguages((prev) => [...prev, lang]);
-    }
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
     if (!designation.trim()) {
-      toast.error("Please provide your current designation or academic title.");
+      toast.error("Please provide your current designation.");
       return;
     }
 
     if (!qualification.trim()) {
-      toast.error("Please provide your highest academic qualification.");
-      return;
-    }
-
-    if (!specialization.trim()) {
-      toast.error("Please select your primary subject specialization.");
+      toast.error("Please provide your academic qualification.");
       return;
     }
 
     if (selectedLanguages.length === 0) {
-      toast.error("Please select at least one authoring language.");
+      toast.error("Please select at least one teaching/authoring language.");
       return;
     }
 
     setIsSubmitting(true);
-    const toastId = toast.loading("Submitting expert credentials...");
+    const toastId = toast.loading("Saving your educator credentials...");
 
     const res = await saveExpertOnboardingData({
       designation: designation.trim(),
       qualification: qualification.trim(),
       specialization: specialization.trim(),
       specializationSubjectId: specializationSubjectId || null,
+      experienceYears,
       teachingLanguages: selectedLanguages,
-      experienceYears: Number(experienceYears) || 0,
       bio: bio.trim(),
-      verificationDocumentUrl: docUrl.trim(),
+      verificationDocumentUrl: docUrl.trim() || undefined,
     });
 
     setIsSubmitting(false);
 
     if (res.success) {
-      toast.success("Expert credentials submitted for review!", { id: toastId });
+      toast.success("Credentials submitted for verification!", { id: toastId });
       onComplete();
     } else {
-      toast.error(res.error || "Failed to submit expert credentials.", { id: toastId });
+      toast.error(res.error || "Failed to save educator profile.", { id: toastId });
     }
   };
 
   if (isLoadingTaxonomy) {
     return (
-      <div className="py-12 flex flex-col items-center justify-center space-y-3">
-        <Loader2 className="w-8 h-8 text-amber-500 animate-spin" />
-        <p className="text-xs text-slate-400">Loading verified subject specializations...</p>
+      <div className="py-16 flex flex-col items-center justify-center space-y-3">
+        <Loader2 className="w-8 h-8 text-[#6547F5] animate-spin" />
+        <p className="text-xs text-[#68718B]">Loading academic subjects from database...</p>
       </div>
     );
   }
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6 text-left">
-      <div className="space-y-1">
-        <h3 className="text-xl font-bold text-white flex items-center gap-2">
-          <Award className="w-6 h-6 text-amber-400" />
-          Expert Qualification & Specialization Setup
-        </h3>
-        <p className="text-sm text-slate-400">
-          Provide your subject qualifications and authoring background for verification by platform admins.
-        </p>
+      {/* Form Section Header */}
+      <div className="flex items-start gap-3">
+        <div className="w-10 h-10 rounded-2xl bg-[#F0EEFF] text-[#6547F5] flex items-center justify-center shrink-0 border border-[#DDD6FE]">
+          <Award className="w-5 h-5" />
+        </div>
+        <div>
+          <h3 className="text-lg sm:text-xl font-bold text-[#151B36] tracking-tight">
+            Subject Matter Expert Profile
+          </h3>
+          <p className="text-xs sm:text-[13px] text-[#68718B] mt-0.5">
+            Submit your teaching credentials and subject specialization for verification.
+          </p>
+        </div>
       </div>
 
       {/* Designation & Qualification */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <PremiumInput
-          label="Current Designation / Title"
-          required
-          icon={UserCheck}
-          value={designation}
-          onChange={(e) => setDesignation(e.target.value)}
-          placeholder="e.g. Senior Faculty / Assistant Professor / Subject Expert"
-        />
-
-        <PremiumInput
-          label="Highest Academic Qualification"
-          required
-          icon={GraduationCap}
-          value={qualification}
-          onChange={(e) => setQualification(e.target.value)}
-          placeholder="e.g. Ph.D / M.Sc / M.Tech / B.Ed"
-        />
-      </div>
-
-      {/* Specialization Domain (from database public.subjects) */}
-      <PremiumSelect
-        label="Primary Subject Specialization"
-        required
-        icon={BookOpen}
-        value={specializationSubjectId || ""}
-        onChange={(e) => handleSubjectChange(e.target.value)}
-        options={subjects.map((s) => ({
-          value: s.id,
-          label: s.code ? `${s.name} (${s.code})` : s.name,
-        }))}
-      />
-
-      {/* Experience & Languages */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <PremiumInput
-          label="Teaching / Authoring Experience (Years)"
-          type="number"
-          min="0"
-          max="50"
-          icon={Clock}
-          value={experienceYears}
-          onChange={(e) => setExperienceYears(Number(e.target.value))}
-        />
+        <div className="space-y-1.5">
+          <label className="block text-xs font-bold text-[#151B36] tracking-tight">
+            Current Designation / Title <span className="text-red-500 font-bold">*</span>
+          </label>
+          <div className="relative flex items-center">
+            <div className="absolute left-3.5 pointer-events-none text-[#8E95A9]">
+              <UserCheck className="w-4 h-4" />
+            </div>
+            <input
+              type="text"
+              required
+              value={designation}
+              onChange={(e) => setDesignation(e.target.value)}
+              placeholder="e.g. Senior Physics Faculty, Head of Dept"
+              className="w-full h-[50px] pl-11 pr-4 bg-white border border-[#E7E9F2] hover:border-[#DDD6FE] focus:border-[#6547F5] focus:ring-2 focus:ring-[#6547F5]/20 rounded-xl text-xs sm:text-sm font-semibold text-[#151B36] focus:outline-none transition-all shadow-xs"
+            />
+          </div>
+        </div>
 
         <div className="space-y-1.5">
-          <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider">
-            Authoring Languages <span className="text-red-400">*</span>
+          <label className="block text-xs font-bold text-[#151B36] tracking-tight">
+            Highest Qualification <span className="text-red-500 font-bold">*</span>
           </label>
-          <div className="flex flex-wrap gap-2 pt-1">
-            {LANGUAGES.map((lang) => {
-              const active = selectedLanguages.includes(lang);
-              return (
-                <button
-                  type="button"
-                  key={lang}
-                  onClick={() => toggleLanguage(lang)}
-                  className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
-                    active
-                      ? "bg-amber-500/20 border-amber-500/60 text-amber-300 shadow-sm"
-                      : "bg-slate-950/60 border-slate-800 text-slate-400 hover:border-slate-700"
-                  }`}
-                >
-                  {lang}
-                </button>
-              );
-            })}
+          <div className="relative flex items-center">
+            <div className="absolute left-3.5 pointer-events-none text-[#8E95A9]">
+              <GraduationCap className="w-4 h-4" />
+            </div>
+            <input
+              type="text"
+              required
+              value={qualification}
+              onChange={(e) => setQualification(e.target.value)}
+              placeholder="e.g. M.Sc. Physics, Ph.D., B.Ed."
+              className="w-full h-[50px] pl-11 pr-4 bg-white border border-[#E7E9F2] hover:border-[#DDD6FE] focus:border-[#6547F5] focus:ring-2 focus:ring-[#6547F5]/20 rounded-xl text-xs sm:text-sm font-semibold text-[#151B36] focus:outline-none transition-all shadow-xs"
+            />
           </div>
         </div>
       </div>
 
-      {/* Bio / Profile summary */}
+      {/* Specialization & Experience */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="space-y-1.5">
+          <label className="block text-xs font-bold text-[#151B36] tracking-tight">
+            Primary Subject Specialization <span className="text-red-500 font-bold">*</span>
+          </label>
+          <div className="relative flex items-center">
+            <div className="absolute left-3.5 pointer-events-none text-[#8E95A9]">
+              <BookOpen className="w-4 h-4" />
+            </div>
+            <select
+              value={specializationSubjectId || ""}
+              onChange={(e) => handleSubjectChange(e.target.value)}
+              className="w-full h-[50px] pl-11 pr-10 bg-white border border-[#E7E9F2] hover:border-[#DDD6FE] focus:border-[#6547F5] focus:ring-2 focus:ring-[#6547F5]/20 rounded-xl text-xs sm:text-sm font-semibold text-[#151B36] focus:outline-none transition-all cursor-pointer appearance-none shadow-xs"
+            >
+              {subjects.map((s) => (
+                <option key={s.id} value={s.id} className="text-[#151B36] py-2">
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <div className="absolute right-3.5 pointer-events-none text-[#8E95A9]">
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
+              </svg>
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="block text-xs font-bold text-[#151B36] tracking-tight">
+            Years of Teaching / Authoring
+          </label>
+          <div className="relative flex items-center">
+            <div className="absolute left-3.5 pointer-events-none text-[#8E95A9]">
+              <Clock className="w-4 h-4" />
+            </div>
+            <input
+              type="number"
+              min={0}
+              max={50}
+              value={experienceYears}
+              onChange={(e) => setExperienceYears(parseInt(e.target.value, 10) || 0)}
+              className="w-full h-[50px] pl-11 pr-4 bg-white border border-[#E7E9F2] hover:border-[#DDD6FE] focus:border-[#6547F5] focus:ring-2 focus:ring-[#6547F5]/20 rounded-xl text-xs sm:text-sm font-semibold text-[#151B36] focus:outline-none transition-all shadow-xs"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Languages Multiselect */}
+      <div className="space-y-2">
+        <label className="block text-xs font-bold text-[#151B36] tracking-tight flex items-center gap-1.5">
+          <Globe className="w-4 h-4 text-[#6547F5]" />
+          Authoring & Review Languages <span className="text-red-500 font-bold">*</span>
+        </label>
+        <div className="flex flex-wrap gap-2">
+          {languages.map((lang) => {
+            const isSelected = selectedLanguages.includes(lang);
+            return (
+              <button
+                type="button"
+                key={lang}
+                onClick={() => toggleLanguage(lang)}
+                className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                  isSelected
+                    ? "bg-[#6547F5] text-white border-transparent shadow-xs"
+                    : "bg-white hover:bg-[#F8F9FE] border-[#E7E9F2] text-[#151B36]"
+                }`}
+              >
+                <span>{lang}</span>
+                {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Brief Professional Bio */}
       <div className="space-y-1.5">
-        <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider">
-          Professional Bio / Academic Background
+        <label className="block text-xs font-bold text-[#151B36] tracking-tight">
+          Professional Summary / Teaching Highlights
         </label>
         <textarea
           rows={3}
           value={bio}
           onChange={(e) => setBio(e.target.value)}
-          placeholder="Briefly describe your subject expertise, publications, or competitive exam mentoring experience..."
-          className="w-full p-3.5 bg-slate-950/70 border border-slate-800/90 hover:border-slate-700/90 focus:border-amber-500/80 focus:ring-2 focus:ring-amber-500/20 rounded-xl text-xs sm:text-sm font-medium text-slate-100 placeholder:text-slate-500 focus:outline-none transition-all duration-200 resize-none shadow-inner"
+          placeholder="Briefly highlight your teaching achievements, publications, or competitive coaching experience..."
+          className="w-full p-3.5 bg-white border border-[#E7E9F2] hover:border-[#DDD6FE] focus:border-[#6547F5] focus:ring-2 focus:ring-[#6547F5]/20 rounded-xl text-xs sm:text-sm font-medium text-[#151B36] placeholder:text-[#8E95A9] focus:outline-none transition-all shadow-xs resize-none"
         />
       </div>
 
       {/* Verification Document URL */}
-      <PremiumInput
-        label="LinkedIn / Portfolio / CV Link (Optional for Fast-track Verification)"
-        type="url"
-        icon={LinkIcon}
-        value={docUrl}
-        onChange={(e) => setDocUrl(e.target.value)}
-        placeholder="https://linkedin.com/in/... or Google Drive link to credentials"
-      />
-
-      {/* Verification Notice */}
-      <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-start gap-3">
-        <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
-        <div className="text-xs text-amber-200/90 leading-relaxed">
-          <span className="font-semibold text-amber-300">Admin Verification Policy:</span> Expert accounts require verification by the Platform Administrator before publishing live mock exams and questions. You can draft content immediately upon entering the dashboard.
+      <div className="space-y-1.5">
+        <label className="block text-xs font-bold text-[#151B36] tracking-tight">
+          Credential / Certificate Link (Optional)
+        </label>
+        <div className="relative flex items-center">
+          <div className="absolute left-3.5 pointer-events-none text-[#8E95A9]">
+            <FileText className="w-4 h-4" />
+          </div>
+          <input
+            type="url"
+            value={docUrl}
+            onChange={(e) => setDocUrl(e.target.value)}
+            placeholder="Google Drive, LinkedIn profile, or institutional ID link"
+            className="w-full h-[50px] pl-11 pr-4 bg-white border border-[#E7E9F2] hover:border-[#DDD6FE] focus:border-[#6547F5] focus:ring-2 focus:ring-[#6547F5]/20 rounded-xl text-xs sm:text-sm font-semibold text-[#151B36] placeholder:text-[#8E95A9] focus:outline-none transition-all shadow-xs"
+          />
         </div>
       </div>
 
-      <button
-        type="submit"
-        disabled={isSubmitting}
-        className="w-full py-3.5 px-4 bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 disabled:opacity-50 text-white font-medium text-sm rounded-xl transition-all shadow-lg shadow-amber-500/20 flex items-center justify-center gap-2 group"
-      >
-        {isSubmitting ? (
-          <>
-            <Loader2 className="w-4 h-4 animate-spin" />
-            Saving Profile...
-          </>
-        ) : (
-          <>
-            Save & Continue to Step 3
-            <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-          </>
-        )}
-      </button>
+      {/* Submit Button */}
+      <div className="pt-2">
+        <button
+          type="submit"
+          disabled={isSubmitting}
+          className="w-full py-4 px-6 bg-gradient-to-r from-[#6547F5] to-[#7C3AED] hover:from-[#5A3EE0] hover:to-[#6D28D9] disabled:opacity-60 text-white font-bold text-sm sm:text-base rounded-xl shadow-lg shadow-[#6547F5]/25 flex items-center justify-center gap-2 transition-all transform active:scale-[0.99] cursor-pointer"
+        >
+          {isSubmitting ? (
+            <>
+              <Loader2 className="w-5 h-5 animate-spin" />
+              <span>Submitting for Review...</span>
+            </>
+          ) : (
+            <>
+              <span>Save & Continue to Step 3</span>
+              <ArrowRight className="w-4 h-4" />
+            </>
+          )}
+        </button>
 
-      <div className="flex items-center gap-2 text-xs text-slate-400 bg-slate-900/40 p-3 rounded-lg border border-slate-800/50">
-        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-        <span>Linked to database subject taxonomy and expert verification registry.</span>
+        <div className="mt-3.5 flex items-center justify-center gap-1.5 text-xs text-[#68718B]">
+          <ShieldCheck className="w-4 h-4 text-[#16A36A]" />
+          <span>Expert author profiles are peer-reviewed before content authoring privileges activate.</span>
+        </div>
       </div>
     </form>
   );

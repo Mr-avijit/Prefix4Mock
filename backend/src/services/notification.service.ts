@@ -1,6 +1,8 @@
 // src/services/notification.service.ts
 import { getAdminClient } from "../config/supabase";
 import { EmailService } from "./email.service";
+import { logger } from "../utils/logger";
+import { maskEmail } from "../utils/redactor";
 
 export class NotificationService {
   /**
@@ -42,7 +44,7 @@ export class NotificationService {
       }
 
       if (existingNotification) {
-        console.log(`[NotificationService.sendApprovalEmail] Approval email already sent previously to ${email}. Skipping.`);
+        logger.info(`[NotificationService.sendApprovalEmail] Approval email already sent previously to ${maskEmail(email)}. Skipping.`);
         return { success: true, alreadySent: true };
       }
 
@@ -122,7 +124,7 @@ export class NotificationService {
       }
 
       if (existingNotification) {
-        console.log(`[NotificationService.sendOnboardingCompletionEmail] Onboarding completion email already sent previously to ${email}. Skipping.`);
+        logger.info(`[NotificationService.sendOnboardingCompletionEmail] Onboarding completion email already sent previously to ${maskEmail(email)}. Skipping.`);
         return { success: true, alreadySent: true };
       }
 
@@ -199,7 +201,7 @@ export class NotificationService {
       }
 
       if (existingNotification) {
-        console.log(`[NotificationService.sendGenericOnboardingCompletionEmail] Onboarding completion email already sent previously to ${email}. Skipping.`);
+        logger.info(`[NotificationService.sendGenericOnboardingCompletionEmail] Onboarding completion email already sent previously to ${maskEmail(email)}. Skipping.`);
         return { success: true, alreadySent: true };
       }
 

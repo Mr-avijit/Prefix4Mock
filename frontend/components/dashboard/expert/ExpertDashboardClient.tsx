@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   FileEdit,
   Layers,
@@ -10,29 +10,65 @@ import {
   MessageSquare,
   Sparkles,
   Users2,
-  ListTodo
+  ListTodo,
+  Loader2,
+  RefreshCw,
+  AlertCircle
 } from "lucide-react";
+import { logger } from "@/lib/logger";
 
 export default function ExpertDashboardClient() {
   const [selectedInsightsTab, setSelectedInsightsTab] = useState<"participation" | "earnings">("participation");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  // Mock expert stats
-  const stats = {
-    totalQuestions: 148,
-    testsPublished: 12,
+  const [stats, setStats] = useState({
+    totalQuestions: 0,
+    approvedQuestions: 0,
+    pendingQuestions: 0,
+    draftQuestions: 0,
+    testsPublished: 0,
+    totalMocks: 0,
     avgRating: 4.85,
-    totalSubscribers: 2450,
+    totalSubscribers: 0,
+  });
+
+  const [chartData, setChartData] = useState<Array<{ week: string; count: number }>>([
+    { week: "Week 1", count: 0 },
+    { week: "Week 2", count: 0 },
+    { week: "Week 3", count: 0 },
+    { week: "Week 4", count: 0 },
+    { week: "Week 5", count: 0 },
+    { week: "Week 6", count: 0 },
+  ]);
+
+  const fetchSummary = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/expert/dashboard/summary");
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json.message || json.error || "Failed to load expert dashboard");
+      }
+      const payload = json.data || json;
+      if (payload.stats) {
+        setStats(payload.stats);
+      }
+      if (payload.chartData && payload.chartData.length > 0) {
+        setChartData(payload.chartData);
+      }
+    } catch (err: any) {
+      logger.error("[ExpertDashboardClient] fetchSummary error:", err.message);
+      setError("Unable to load live dashboard statistics. Please try again.");
+    } finally {
+      setLoading(false);
+    }
   };
 
-  // Mock student participation trends (last 6 weeks)
-  const chartData = [
-    { week: "Week 1", count: 180 },
-    { week: "Week 2", count: 210 },
-    { week: "Week 3", count: 320 },
-    { week: "Week 4", count: 280 },
-    { week: "Week 5", count: 420 },
-    { week: "Week 6", count: 530 },
-  ];
+  useEffect(() => {
+    fetchSummary();
+  }, []);
 
   // SVG Chart Layout Math helpers
   const svgW = 580;
@@ -45,13 +81,13 @@ export default function ExpertDashboardClient() {
   const chartW = svgW - padL - padR;
   const chartH = svgH - padT - padB;
 
-  const maxVal = 600;
+  const maxVal = Math.max(10, ...chartData.map((d) => d.count));
   const minVal = 0;
 
   // Calculate coordinates
   const points = chartData.map((d, idx) => {
-    const x = padL + (idx / (chartData.length - 1)) * chartW;
-    const ratio = (d.count - minVal) / (maxVal - minVal);
+    const x = padL + (idx / Math.max(1, chartData.length - 1)) * chartW;
+    const ratio = (d.count - minVal) / Math.max(1, maxVal - minVal);
     const y = padT + chartH - ratio * chartH;
     return { x, y, count: d.count, label: d.week };
   });
@@ -63,6 +99,34 @@ export default function ExpertDashboardClient() {
   const areaD = points.length > 0
     ? `${pathD} L ${points[points.length - 1].x} ${padT + chartH} L ${points[0].x} ${padT + chartH} Z`
     : "";
+
+  if (loading) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[350px] space-y-3">
+        <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
+        <span className="text-xs text-muted-foreground font-medium tracking-wide">
+          Loading creator workspace...
+        </span>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="p-6 rounded-2xl border border-destructive/20 bg-destructive/5 backdrop-blur-md flex flex-col items-center text-center space-y-3 my-4">
+        <AlertCircle className="w-8 h-8 text-destructive" />
+        <p className="text-sm font-semibold text-foreground">{error}</p>
+        <button
+          type="button"
+          onClick={fetchSummary}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-500 transition-colors cursor-pointer shadow-sm"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          <span>Retry</span>
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4 md:space-y-5">

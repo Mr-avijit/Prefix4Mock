@@ -18,6 +18,9 @@ function maskEmail(email: string): string {
   return `${visible}@${domain}`;
 }
 
+const pgUuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const pgUuid = (msg: string) => z.string().regex(pgUuidRegex, msg);
+
 export class AuthController {
   /**
    * POST /api/auth/email/send-otp (and alias /api/auth/otp/send)
@@ -177,6 +180,68 @@ export class AuthController {
         return;
       }
 
+      // 1.1 Handle Idempotent Session Recovery for unacknowledged retries
+      if (verifyResult.isRecovery && verifyResult.userId && verifyResult.sessionId) {
+        const { rows: userRows } = await query(
+          `SELECT u.id, u.email, u.account_status, u.onboarding_completed,
+                  COALESCE(r.code, 'student') as role
+           FROM public.users u
+           LEFT JOIN public.user_roles ur ON u.id = ur.user_id AND ur.is_primary = true
+           LEFT JOIN public.roles r ON ur.role_id = r.id
+           WHERE u.id = $1`,
+          [verifyResult.userId]
+        );
+
+        if (userRows.length > 0) {
+          const u = userRows[0];
+          const sessionUser: AuthenticatedUser = {
+            id: u.id,
+            email: u.email,
+            role: u.role as UserRole,
+            accountStatus: u.account_status,
+            onboardingCompleted: u.onboarding_completed,
+          };
+
+          if (verifyResult.sessionToken) {
+            const cookieOptions = {
+              httpOnly: true,
+              secure: process.env.NODE_ENV === "production",
+              sameSite: "lax" as const,
+              path: "/",
+              maxAge: 7 * 24 * 60 * 60 * 1000,
+            };
+            res.cookie("app_session", verifyResult.sessionToken, cookieOptions);
+            res.cookie("app_access_token", verifyResult.sessionToken, cookieOptions);
+          }
+
+          await OtpService.logSecurityEvent({
+            userId: sessionUser.id,
+            email: normalizedEmail,
+            eventType: "login_success",
+            ip,
+            userAgent,
+            details: { method: "email_otp", sessionId: verifyResult.sessionId, isRecovery: true },
+          });
+
+          sendSuccess(
+            res,
+            {
+              user: sessionUser,
+              session: {
+                token: verifyResult.sessionToken,
+                accessToken: verifyResult.sessionToken,
+                sessionId: verifyResult.sessionId,
+                expiresAt: verifyResult.expiresAt,
+              },
+              isNewUser: false,
+              isRecovery: true,
+            },
+            "Verification successful."
+          );
+          return;
+        }
+      }
+
       // 2. Provision or link user in database via atomic RPC directly via pg.Pool
       const { rows: rpcRows } = await query(
         `SELECT * FROM public.link_or_create_email_user($1, $2)`,
@@ -201,6 +266,24 @@ export class AuthController {
       };
 
       const sessionResult = await SessionService.createSession(sessionUser, req);
+
+      // Save recovery session metadata in auth_otps
+      if (verifyResult.challengeId) {
+        await query(
+          `UPDATE public.auth_otps
+           SET metadata = metadata || $1::jsonb
+           WHERE id = $2`,
+          [
+            JSON.stringify({
+              session_id: sessionResult.sessionId,
+              user_id: sessionUser.id,
+              session_token: sessionResult.accessToken,
+              expires_at: sessionResult.expiresAt,
+            }),
+            verifyResult.challengeId,
+          ]
+        );
+      }
 
       // 4. Set HttpOnly, Secure, SameSite Access & Refresh cookies
       SessionService.setAuthCookies(
@@ -728,11 +811,24 @@ export class AuthController {
         pincode: "",
       };
 
+      // Verify user incomplete status: prevent overwriting active or approved accounts
+      const existingUserCheck = await query(
+        `SELECT account_status, onboarding_completed FROM public.users WHERE id = $1`,
+        [req.user.id]
+      );
+      if (existingUserCheck.rows.length > 0) {
+        const currentStatus = existingUserCheck.rows[0].account_status;
+        if (currentStatus === "approved" || currentStatus === "active") {
+          sendError(res, "Account is already approved and registered.", 400);
+          return;
+        }
+      }
+
       const roleCode = role === "expert" ? "expert" : role === "aspirant" ? "aspirant" : "student";
 
-      // Execute public.create_platform_account atomically via pg.Pool
-      await query(
-        `SELECT public.create_platform_account($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+      // Execute hardened public.create_platform_account atomically via pg.Pool
+      const { rows } = await query<{ result: any }>(
+        `SELECT public.create_platform_account($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) AS result`,
         [
           req.user.id,
           req.user.email,
@@ -750,12 +846,15 @@ export class AuthController {
         ]
       );
 
+      const rpcResult = rows[0]?.result;
+      const accountStatus = rpcResult?.account_status || "pending";
+
       // Re-issue updated session and fresh JWT token with updated role and account status
       const updatedUser: AuthenticatedUser = {
         id: req.user.id,
         email: req.user.email,
         role: roleCode as UserRole,
-        accountStatus: "pending",
+        accountStatus: accountStatus,
         onboardingCompleted: false,
       };
 
@@ -841,17 +940,32 @@ export class AuthController {
       }
 
       const step = Number(req.body.step || req.body.currentStep || req.body.current_step || 1);
-      const draftData = req.body.draftData !== undefined ? req.body.draftData : (req.body.draft_data !== undefined ? req.body.draft_data : req.body);
+      const rawDraftData = req.body.draftData !== undefined ? req.body.draftData : (req.body.draft_data !== undefined ? req.body.draft_data : req.body);
+      const clientTimestamp = Number(req.body.clientTimestamp || rawDraftData?.clientTimestamp || Date.now());
+      const draftData = { ...(rawDraftData || {}), clientTimestamp };
 
+      // Atomic draft upsert with optimistic concurrency: rejects out-of-order stale overwrites
       const { rows } = await query(
         `INSERT INTO public.registration_drafts (id, auth_user_id, current_step, draft_data, created_at, updated_at)
-         VALUES (gen_random_uuid(), $1, $2, $3, NOW(), NOW())
+         VALUES (gen_random_uuid(), $1, $2, $3::JSONB, NOW(), NOW())
          ON CONFLICT (auth_user_id) DO UPDATE SET
-           current_step = EXCLUDED.current_step,
-           draft_data = EXCLUDED.draft_data,
-           updated_at = NOW()
+           current_step = CASE 
+             WHEN COALESCE(NULLIF(EXCLUDED.draft_data->>'clientTimestamp', '')::BIGINT, 0) >= COALESCE(NULLIF(public.registration_drafts.draft_data->>'clientTimestamp', '')::BIGINT, 0)
+             THEN EXCLUDED.current_step
+             ELSE public.registration_drafts.current_step
+           END,
+           draft_data = CASE 
+             WHEN COALESCE(NULLIF(EXCLUDED.draft_data->>'clientTimestamp', '')::BIGINT, 0) >= COALESCE(NULLIF(public.registration_drafts.draft_data->>'clientTimestamp', '')::BIGINT, 0)
+             THEN EXCLUDED.draft_data
+             ELSE public.registration_drafts.draft_data
+           END,
+           updated_at = CASE 
+             WHEN COALESCE(NULLIF(EXCLUDED.draft_data->>'clientTimestamp', '')::BIGINT, 0) >= COALESCE(NULLIF(public.registration_drafts.draft_data->>'clientTimestamp', '')::BIGINT, 0)
+             THEN NOW()
+             ELSE public.registration_drafts.updated_at
+           END
          RETURNING current_step, draft_data, updated_at`,
-        [req.user.id, step, JSON.stringify(draftData || {})]
+        [req.user.id, step, JSON.stringify(draftData)]
       );
 
       sendSuccess(
@@ -1085,9 +1199,9 @@ export class AuthController {
   static async saveStudentOnboarding(req: AuthenticatedRequest, res: Response): Promise<void> {
     const studentSchema = z.object({
       schoolName: z.string().min(1, "School name is required").max(255),
-      schoolId: z.string().uuid("Invalid school ID").nullable().optional(),
-      boardId: z.string().uuid("Valid examination board selection is required"),
-      classId: z.string().uuid("Valid grade class selection is required"),
+      schoolId: pgUuid("Invalid school ID").nullable().optional(),
+      boardId: pgUuid("Valid examination board selection is required"),
+      classId: pgUuid("Valid grade class selection is required"),
       stream: z.string().max(100).nullable().optional(),
       state: z.string().max(100).nullable().optional(),
       district: z.string().max(100).nullable().optional(),
@@ -1214,7 +1328,7 @@ export class AuthController {
    */
   static async saveAspirantOnboarding(req: AuthenticatedRequest, res: Response): Promise<void> {
     const aspirantSchema = z.object({
-      targetExamIds: z.array(z.string().uuid("Invalid exam UUID")).min(1, "Select at least 1 competitive exam").max(4, "Maximum 4 target exams allowed"),
+      targetExamIds: z.array(pgUuid("Invalid exam UUID")).min(1, "Select at least 1 competitive exam").max(4, "Maximum 4 target exams allowed"),
       targetYear: z.number().int().min(2024).max(2035),
       preparationLevel: z.string().max(50).nullable().optional(),
       preparationMode: z.string().max(50).nullable().optional(),
@@ -1332,7 +1446,7 @@ export class AuthController {
       designation: z.string().min(2, "Designation is required").max(100),
       qualification: z.string().min(2, "Qualification is required").max(500),
       specialization: z.string().min(2, "Specialization domain is required").max(500),
-      specializationSubjectId: z.string().uuid("Invalid subject ID").nullable().optional(),
+      specializationSubjectId: pgUuid("Invalid subject ID").nullable().optional(),
       teachingLanguages: z.array(z.string()).min(1, "Select at least 1 authoring language"),
       experienceYears: z.number().min(0, "Experience cannot be negative").max(60, "Invalid experience years"),
       bio: z.string().max(2000).nullable().optional(),

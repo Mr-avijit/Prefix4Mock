@@ -1,13 +1,23 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Target, Calendar, Check, ArrowRight, Loader2, Sparkles, Compass, MapPin, BookOpen } from "lucide-react";
-import { PremiumInput, PremiumSelect } from "@/components/ui/premium-input";
+import {
+  Target,
+  Calendar,
+  Check,
+  ArrowRight,
+  Loader2,
+  Compass,
+  MapPin,
+  BookOpen,
+  ShieldCheck,
+} from "lucide-react";
 import {
   saveAspirantOnboardingData,
   getOnboardingTaxonomyAction,
   AspirantOnboardingData,
   TaxonomyItem,
+  PrepItem,
 } from "@/lib/auth/onboardingActions";
 import toast from "react-hot-toast";
 
@@ -16,20 +26,10 @@ interface Props {
   initialData?: Partial<AspirantOnboardingData>;
 }
 
-const PREP_LEVELS = [
-  { id: "beginner", label: "Beginner", desc: "Just starting preparation / syllabus understanding" },
-  { id: "intermediate", label: "Intermediate", desc: "Covered 50%+ syllabus / solving mock tests" },
-  { id: "advanced", label: "Advanced", desc: "Revision stage / focus on speed & accuracy" },
-];
-
-const PREP_MODES = [
-  { id: "self_study", label: "Self-Study" },
-  { id: "online_coaching", label: "Online Live / Recorded Classes" },
-  { id: "offline_coaching", label: "Offline Coaching Institute" },
-];
-
 export function AspirantStepForm({ onComplete, initialData }: Props) {
   const [exams, setExams] = useState<TaxonomyItem[]>([]);
+  const [prepLevels, setPrepLevels] = useState<PrepItem[]>([]);
+  const [prepModes, setPrepModes] = useState<PrepItem[]>([]);
   const [isLoadingTaxonomy, setIsLoadingTaxonomy] = useState(true);
 
   const [selectedExamIds, setSelectedExamIds] = useState<string[]>(
@@ -39,12 +39,12 @@ export function AspirantStepForm({ onComplete, initialData }: Props) {
     initialData?.targetYear || new Date().getFullYear()
   );
   const [preparationLevel, setPreparationLevel] = useState<string>(
-    initialData?.preparationLevel || "intermediate"
+    initialData?.preparationLevel || ""
   );
   const [preparationMode, setPreparationMode] = useState<string>(
-    initialData?.preparationMode || "self_study"
+    initialData?.preparationMode || ""
   );
-  const [city, setCity] = useState(initialData?.city || "");
+  const [city, setCity] = useState(initialData?.city || "Kolkata");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
@@ -58,9 +58,22 @@ export function AspirantStepForm({ onComplete, initialData }: Props) {
         const loadedExams = res.data.exams || [];
         setExams(loadedExams);
 
-        // Pre-select first exam or match initialData if none selected
+        if (res.data.preparationLevels && res.data.preparationLevels.length > 0) {
+          setPrepLevels(res.data.preparationLevels);
+          if (!initialData?.preparationLevel) {
+            const intermediate = res.data.preparationLevels.find((l) => l.id === "intermediate") || res.data.preparationLevels[0];
+            setPreparationLevel(intermediate.id);
+          }
+        }
+
+        if (res.data.preparationModes && res.data.preparationModes.length > 0) {
+          setPrepModes(res.data.preparationModes);
+          if (!initialData?.preparationMode) {
+            setPreparationMode(res.data.preparationModes[0].id);
+          }
+        }
+
         if (selectedExamIds.length === 0 && loadedExams.length > 0) {
-          // Check if initialData had targetExams strings
           if (initialData?.targetExams && initialData.targetExams.length > 0) {
             const matchedIds = loadedExams
               .filter((e) =>
@@ -140,34 +153,40 @@ export function AspirantStepForm({ onComplete, initialData }: Props) {
 
   if (isLoadingTaxonomy) {
     return (
-      <div className="py-12 flex flex-col items-center justify-center space-y-3">
-        <Loader2 className="w-8 h-8 text-indigo-500 animate-spin" />
-        <p className="text-xs text-slate-400">Loading verified competitive exams from database...</p>
+      <div className="py-16 flex flex-col items-center justify-center space-y-3">
+        <Loader2 className="w-8 h-8 text-[#6547F5] animate-spin" />
+        <p className="text-xs text-[#68718B]">Loading verified competitive exams from database...</p>
       </div>
     );
   }
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6 text-left">
-      <div className="space-y-1">
-        <h3 className="text-xl font-bold text-white flex items-center gap-2">
-          <Target className="w-6 h-6 text-indigo-400" />
-          Aspirant Competitive Preparation Setup
-        </h3>
-        <p className="text-sm text-slate-400">
-          Select up to 4 competitive exams to tailor your mocks, analytics, and target ranking benchmarks.
-        </p>
+      {/* Form Section Header */}
+      <div className="flex items-start gap-3">
+        <div className="w-10 h-10 rounded-2xl bg-[#F0EEFF] text-[#6547F5] flex items-center justify-center shrink-0 border border-[#DDD6FE]">
+          <Target className="w-5 h-5" />
+        </div>
+        <div>
+          <h3 className="text-lg sm:text-xl font-bold text-[#151B36] tracking-tight">
+            Competitive Exam Aspirant Setup
+          </h3>
+          <p className="text-xs sm:text-[13px] text-[#68718B] mt-0.5">
+            Select your target exams and timeline for tailored mock test series.
+          </p>
+        </div>
       </div>
 
-      {/* Target Exams Multi-select (From database public.exams) */}
-      <div className="space-y-2">
-        <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center justify-between">
-          <span>Target Competitive Exams (Select 1 to 4) <span className="text-red-400">*</span></span>
-          <span className="text-indigo-400 lowercase text-xs font-normal">
-            {selectedExamIds.length} of 4 selected
-          </span>
-        </label>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-1 scrollbar-thin scrollbar-thumb-slate-700">
+      {/* Target Competitive Exams */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <label className="block text-xs font-bold text-[#151B36] tracking-tight">
+            Target Competitive Exams <span className="text-red-500 font-bold">*</span>
+          </label>
+          <span className="text-[11px] text-[#68718B]">Select 1 to 4 exams</span>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
           {exams.map((exam) => {
             const isSelected = selectedExamIds.includes(exam.id);
             return (
@@ -175,45 +194,43 @@ export function AspirantStepForm({ onComplete, initialData }: Props) {
                 type="button"
                 key={exam.id}
                 onClick={() => toggleExam(exam.id)}
-                className={`p-3 rounded-xl border text-xs text-left font-medium transition-all flex items-center justify-between gap-2 ${
+                className={`p-3 rounded-xl border text-left transition-all flex items-start justify-between gap-2 cursor-pointer ${
                   isSelected
-                    ? "bg-indigo-600/25 border-indigo-500 text-indigo-200 shadow-md shadow-indigo-500/10"
-                    : "bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                    ? "bg-[#6547F5] text-white border-transparent shadow-md shadow-[#6547F5]/25"
+                    : "bg-white hover:bg-[#F8F9FE] border-[#E7E9F2] text-[#151B36]"
                 }`}
               >
-                <div>
-                  <div className="font-semibold text-white">{exam.name}</div>
-                  {exam.code && (
-                    <div className="text-[10px] text-slate-500 uppercase tracking-wider mt-0.5">{exam.code}</div>
-                  )}
-                </div>
-                {isSelected && (
-                  <div className="w-4 h-4 rounded-full bg-indigo-500 text-white flex items-center justify-center shrink-0">
-                    <Check className="w-3 h-3 stroke-[3]" />
+                <div className="min-w-0">
+                  <div className={`text-xs sm:text-sm font-bold truncate ${isSelected ? "text-white" : "text-[#151B36]"}`}>
+                    {exam.name}
                   </div>
-                )}
+                  <div className={`text-[11px] truncate uppercase font-semibold mt-0.5 ${isSelected ? "text-white/80" : "text-[#8E95A9]"}`}>
+                    {exam.code} {exam.exam_type ? `• ${exam.exam_type}` : ""}
+                  </div>
+                </div>
+                {isSelected && <Check className="w-4 h-4 stroke-[3] shrink-0 text-white mt-0.5" />}
               </button>
             );
           })}
         </div>
       </div>
 
-      {/* Target Year */}
+      {/* Target Year Selection */}
       <div className="space-y-2">
-        <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-          <Calendar className="w-3.5 h-3.5 text-indigo-400" />
-          Target Exam Attempt Year
+        <label className="block text-xs font-bold text-[#151B36] tracking-tight flex items-center gap-1.5">
+          <Calendar className="w-4 h-4 text-[#6547F5]" />
+          Target Exam Year
         </label>
-        <div className="grid grid-cols-4 gap-2">
+        <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
           {[2025, 2026, 2027, 2028].map((yr) => (
             <button
               type="button"
               key={yr}
               onClick={() => setTargetYear(yr)}
-              className={`py-2.5 rounded-xl text-xs font-semibold border transition-all ${
+              className={`py-2.5 px-3 rounded-xl border text-xs sm:text-sm font-bold transition-all text-center cursor-pointer ${
                 targetYear === yr
-                  ? "bg-indigo-600/30 border-indigo-500 text-indigo-300"
-                  : "bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700"
+                  ? "bg-[#6547F5] text-white border-transparent shadow-xs"
+                  : "bg-white hover:bg-[#F8F9FE] border-[#E7E9F2] text-[#151B36]"
               }`}
             >
               {yr} Target
@@ -224,24 +241,24 @@ export function AspirantStepForm({ onComplete, initialData }: Props) {
 
       {/* Preparation Level */}
       <div className="space-y-2">
-        <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-          <Compass className="w-3.5 h-3.5 text-blue-400" />
+        <label className="block text-xs font-bold text-[#151B36] tracking-tight flex items-center gap-1.5">
+          <Compass className="w-4 h-4 text-[#6547F5]" />
           Current Preparation Stage
         </label>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-          {PREP_LEVELS.map((lvl) => (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          {prepLevels.map((lvl) => (
             <button
               type="button"
               key={lvl.id}
               onClick={() => setPreparationLevel(lvl.id)}
-              className={`p-3 rounded-xl border text-left transition-all ${
+              className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
                 preparationLevel === lvl.id
-                  ? "bg-blue-600/25 border-blue-500 text-blue-200"
-                  : "bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700"
+                  ? "bg-[#F5F3FF] border-[#6547F5] text-[#6547F5] shadow-xs"
+                  : "bg-white hover:bg-[#F8F9FE] border-[#E7E9F2] text-[#151B36]"
               }`}
             >
-              <div className="text-xs font-bold text-white mb-0.5">{lvl.label}</div>
-              <div className="text-[11px] text-slate-400 leading-snug">{lvl.desc}</div>
+              <div className="text-xs sm:text-sm font-bold text-[#151B36] mb-0.5">{lvl.label}</div>
+              {lvl.description && <div className="text-[11px] text-[#68718B] leading-snug">{lvl.description}</div>}
             </button>
           ))}
         </div>
@@ -249,44 +266,73 @@ export function AspirantStepForm({ onComplete, initialData }: Props) {
 
       {/* Mode & City */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <PremiumSelect
-          label="Preparation Mode"
-          icon={BookOpen}
-          value={preparationMode}
-          onChange={(e) => setPreparationMode(e.target.value)}
-          options={PREP_MODES.map((m) => ({ value: m.id, label: m.label }))}
-        />
+        <div className="space-y-1.5">
+          <label className="block text-xs font-bold text-[#151B36] tracking-tight">
+            Preparation Mode
+          </label>
+          <div className="relative flex items-center">
+            <select
+              value={preparationMode}
+              onChange={(e) => setPreparationMode(e.target.value)}
+              className="w-full h-[50px] px-3.5 bg-white border border-[#E7E9F2] hover:border-[#DDD6FE] focus:border-[#6547F5] focus:ring-2 focus:ring-[#6547F5]/20 rounded-xl text-xs sm:text-sm font-semibold text-[#151B36] focus:outline-none transition-all cursor-pointer appearance-none shadow-xs"
+            >
+              {prepModes.map((m) => (
+                <option key={m.id} value={m.id} className="text-[#151B36] py-2">
+                  {m.label}
+                </option>
+              ))}
+            </select>
+            <div className="absolute right-3.5 pointer-events-none text-[#8E95A9]">
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
+              </svg>
+            </div>
+          </div>
+        </div>
 
-        <PremiumInput
-          label="City / Base Location"
-          icon={MapPin}
-          value={city}
-          onChange={(e) => setCity(e.target.value)}
-          placeholder="e.g. Kolkata / New Delhi / Patna / Kota"
-        />
+        <div className="space-y-1.5">
+          <label className="block text-xs font-bold text-[#151B36] tracking-tight">
+            Preparation City / Town
+          </label>
+          <div className="relative flex items-center">
+            <div className="absolute left-3.5 pointer-events-none text-[#8E95A9]">
+              <MapPin className="w-4 h-4" />
+            </div>
+            <input
+              type="text"
+              value={city}
+              onChange={(e) => setCity(e.target.value)}
+              placeholder="e.g. Kolkata, Delhi, Patna"
+              className="w-full h-[50px] pl-11 pr-4 bg-white border border-[#E7E9F2] hover:border-[#DDD6FE] focus:border-[#6547F5] focus:ring-2 focus:ring-[#6547F5]/20 rounded-xl text-xs sm:text-sm font-semibold text-[#151B36] placeholder:text-[#8E95A9] focus:outline-none transition-all shadow-xs"
+            />
+          </div>
+        </div>
       </div>
 
-      <button
-        type="submit"
-        disabled={isSubmitting}
-        className="w-full py-3.5 px-4 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 disabled:opacity-50 text-white font-medium text-sm rounded-xl transition-all shadow-lg shadow-indigo-500/20 flex items-center justify-center gap-2 group"
-      >
-        {isSubmitting ? (
-          <>
-            <Loader2 className="w-4 h-4 animate-spin" />
-            Saving Profile...
-          </>
-        ) : (
-          <>
-            Save & Continue to Step 3
-            <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-          </>
-        )}
-      </button>
+      {/* Submit Button */}
+      <div className="pt-2">
+        <button
+          type="submit"
+          disabled={isSubmitting}
+          className="w-full py-4 px-6 bg-gradient-to-r from-[#6547F5] to-[#7C3AED] hover:from-[#5A3EE0] hover:to-[#6D28D9] disabled:opacity-60 text-white font-bold text-sm sm:text-base rounded-xl shadow-lg shadow-[#6547F5]/25 flex items-center justify-center gap-2 transition-all transform active:scale-[0.99] cursor-pointer"
+        >
+          {isSubmitting ? (
+            <>
+              <Loader2 className="w-5 h-5 animate-spin" />
+              <span>Saving Goals...</span>
+            </>
+          ) : (
+            <>
+              <span>Save & Continue to Step 3</span>
+              <ArrowRight className="w-4 h-4" />
+            </>
+          )}
+        </button>
 
-      <div className="flex items-center gap-2 text-xs text-slate-400 bg-slate-900/40 p-3 rounded-lg border border-slate-800/50">
-        <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
-        <span>Target exams are linked to normalized competitive test series in the database.</span>
+        <div className="mt-3.5 flex items-center justify-center gap-1.5 text-xs text-[#68718B]">
+          <ShieldCheck className="w-4 h-4 text-[#16A36A]" />
+          <span>Target exam benchmarks are calibrated against real previous-year percentiles.</span>
+        </div>
       </div>
     </form>
   );

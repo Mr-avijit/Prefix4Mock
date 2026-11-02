@@ -3,6 +3,7 @@ import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import { corsMiddleware } from "./middleware/cors.middleware";
 import { errorHandler } from "./middleware/error.middleware";
+import { requestLogger } from "./middleware/request-logger";
 import { apiRouter } from "./routes";
 import { sendError } from "./utils/response";
 
@@ -14,6 +15,9 @@ export function createApp(): Application {
 
   // CORS
   app.use(corsMiddleware);
+
+  // Request Logging with sensitive redaction
+  app.use(requestLogger);
 
   // Cookie Parser
   app.use(cookieParser());

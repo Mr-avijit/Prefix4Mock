@@ -131,17 +131,17 @@ async function runJwtRefreshLifecycleTests() {
   // Clean up
   await adminClient.from("users").delete().eq("email", testEmail);
 
-  // Create a real test user in DB
-  const { data: createdUser, error: createErr } = await adminClient
-    .from("users")
-    .insert({
-      email: testEmail,
-      account_status: "approved",
-      phone: "+919999900000",
-      created_at: new Date().toISOString(),
-    })
-    .select("id, email, account_status")
-    .single();
+  // Create a real test user in DB via link_or_create_email_user
+  const { data: rpcUser, error: createErr } = await adminClient.rpc("link_or_create_email_user", {
+    p_email: testEmail,
+    p_purpose: "signin",
+  });
+
+  const createdUser = rpcUser && rpcUser.length > 0 ? {
+    id: rpcUser[0].out_user_id,
+    email: rpcUser[0].out_email,
+    account_status: rpcUser[0].out_account_status,
+  } : null;
 
   assert(!createErr && !!createdUser, "Created test user in database for session lifecycle");
 
@@ -319,6 +319,7 @@ async function runJwtRefreshLifecycleTests() {
   if (failedTests > 0) {
     process.exit(1);
   }
+  process.exit(0);
 }
 
 runJwtRefreshLifecycleTests().catch((err) => {

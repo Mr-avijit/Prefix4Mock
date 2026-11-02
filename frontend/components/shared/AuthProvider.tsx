@@ -162,39 +162,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const checkBackendSession = useCallback(async (): Promise<boolean> => {
     try {
-      const storedToken = typeof window !== "undefined" ? sessionStorage.getItem("app_session_token") : null;
-      const headers: Record<string, string> = {};
-      if (storedToken) {
-        headers["Authorization"] = `Bearer ${storedToken}`;
-      }
-
       let res = await fetch(API_ENDPOINTS.auth.session(), {
         method: "GET",
         credentials: "include",
-        headers,
+        signal: AbortSignal.timeout(10000),
       });
 
-      // If access token expired (401), attempt transparent refresh rotation
+      // If access token expired (401), attempt transparent refresh rotation using HttpOnly refresh cookie
       if (res.status === 401) {
         try {
           const refreshRes = await fetch(API_ENDPOINTS.auth.refresh(), {
             method: "POST",
             credentials: "include",
+            signal: AbortSignal.timeout(10000),
           });
           if (refreshRes.ok) {
-            const refreshJson = await refreshRes.json();
-            const newToken = refreshJson.data?.accessToken || refreshJson.data?.token;
-            if (newToken) {
-              try {
-                sessionStorage.setItem("app_session_token", newToken);
-              } catch (_) {}
-              headers["Authorization"] = `Bearer ${newToken}`;
-              res = await fetch(API_ENDPOINTS.auth.session(), {
-                method: "GET",
-                credentials: "include",
-                headers,
-              });
-            }
+            // New HttpOnly cookies are now attached by the browser
+            res = await fetch(API_ENDPOINTS.auth.session(), {
+              method: "GET",
+              credentials: "include",
+              signal: AbortSignal.timeout(10000),
+            });
           }
         } catch (_) {}
       }
@@ -210,12 +198,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             user_metadata: { role: data.user.role },
           } as any);
 
-          if (data.token) {
-            try {
-              sessionStorage.setItem("app_session_token", data.token);
-            } catch (_) {}
-            setSession({ access_token: data.token, user: data.user } as any);
-          }
+          setSession({ access_token: data.token || "cookie-backed", user: data.user } as any);
 
           if (data.profile) {
             setProfile({
@@ -237,6 +220,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const detectedMethod = data.authType === "app_session" ? "google" : "email_otp";
           setLastAuthMethod(detectedMethod);
           try {
+            localStorage.setItem("prefix4mock:last-used-auth-method", detectedMethod);
             localStorage.setItem("prefix4mock-last-auth-method", detectedMethod);
           } catch (_) {}
           return true;

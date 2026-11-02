@@ -1,6 +1,9 @@
 "use server";
 
-import { createClient, createAdminClient, getAuthenticatedUser } from "@/lib/supabase/server";
+import { cookies, headers } from "next/headers";
+import { getAuthenticatedUser } from "@/lib/supabase/server";
+import { getCanonicalBackendOrigin } from "@/lib/api-config";
+import { logger } from "@/lib/logger";
 
 export interface AdminDashboardData {
   success: boolean;
@@ -30,219 +33,57 @@ export interface AdminDashboardData {
   }>;
 }
 
-
 /**
  * Server Action to fetch summary stats for the Admin Dashboard.
- * Authenticates user, verifies admin role, and queries tables.
+ * Authenticates user, verifies admin role, and delegates to Express backend pg.Pool endpoint.
+ * (Zero dependency on Supabase GoTrue Auth or PostgREST client)
  */
 export async function getAdminDashboardSummary(): Promise<AdminDashboardData> {
   try {
-    // 1. Authenticate user
+    // 1. Authenticate user from native session
     const user = await getAuthenticatedUser();
 
     if (!user) {
       return { success: false, error: "Unauthorized: No active session." };
     }
 
-    const adminClient = createAdminClient();
-
-    // 2. Fetch and check role
     if (user.role !== "admin") {
-      const { data: roleData } = await adminClient
-        .from("user_roles")
-        .select("roles(code)")
-        .eq("user_id", user.id)
-        .maybeSingle();
-
-      const joinedRole = Array.isArray(roleData?.roles) ? roleData.roles[0] : roleData?.roles;
-      const userRole = joinedRole && typeof joinedRole === "object" && "code" in joinedRole 
-        ? (joinedRole as { code: string }).code 
-        : null;
-
-      if (userRole !== "admin") {
-        return { success: false, error: "Access denied: Administrative privileges required." };
-      }
+      return { success: false, error: "Access denied: Administrative privileges required." };
     }
 
-    // 3. Query actual counts
-    // Total Users count
-    const { count: totalUsersCount } = await adminClient
-      .from("users")
-      .select("id", { count: "exact", head: true });
+    // 2. Resolve session token
+    const cookieStore = await cookies();
+    const token =
+      cookieStore.get("app_access_token")?.value ||
+      cookieStore.get("app_session")?.value ||
+      "";
 
-    // Experts count
-    const { count: expertsCount } = await adminClient
-      .from("user_roles")
-      .select("user_id, roles!inner(code)", { count: "exact", head: true })
-      .eq("roles.code", "expert");
+    // 3. Delegate to Express backend
+    const backendOrigin = getCanonicalBackendOrigin();
+    const res = await fetch(`${backendOrigin}/api/admin/dashboard/summary`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Cookie: `app_session=${token}`,
+      },
+      cache: "no-store",
+    });
 
-    // Aspirants count
-    const { count: aspirantsCount } = await adminClient
-      .from("user_roles")
-      .select("user_id, roles!inner(code)", { count: "exact", head: true })
-      .eq("roles.code", "aspirant");
-
-    // Total Questions count
-    const { count: totalQuestions } = await adminClient
-      .from("questions")
-      .select("id", { count: "exact", head: true });
-
-    // Pending Approvals count (users with status 'pending')
-    const { data: pendingUsers } = await adminClient
-      .from("users")
-      .select("id, account_status, user_roles(roles(code))")
-      .eq("account_status", "pending");
-
-    let pendingExperts = 0;
-    let pendingAspirants = 0;
-
-    if (pendingUsers) {
-      pendingUsers.forEach((u) => {
-        const uRoles = u.user_roles;
-        const rolesArray = Array.isArray(uRoles) ? uRoles : uRoles ? [uRoles] : [];
-        const isExpert = rolesArray.some(
-          (ur: any) => ur?.roles && (Array.isArray(ur.roles) ? ur.roles[0]?.code : ur.roles?.code) === "expert"
-        );
-        const isAspirant = rolesArray.some(
-          (ur: any) => ur?.roles && (Array.isArray(ur.roles) ? ur.roles[0]?.code : ur.roles?.code) === "aspirant"
-        );
-        if (isExpert) pendingExperts++;
-        if (isAspirant) pendingAspirants++;
-      });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.success) {
+      return {
+        success: false,
+        error: json.message || "Failed to query system dashboard statistics from backend.",
+      };
     }
-
-    // Active Exams count (mocks with status = 'live')
-    const { count: activeExams } = await adminClient
-      .from("mocks")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "live");
-
-    // Questions breakdowns
-    const { count: approvedQuestions } = await adminClient
-      .from("questions")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "approved");
-
-    const { count: pendingQuestions } = await adminClient
-      .from("questions")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "pending_review");
-
-    const { count: draftQuestions } = await adminClient
-      .from("questions")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "draft");
-
-    const { count: rejectedQuestions } = await adminClient
-      .from("questions")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "rejected");
-
-    // Exams breakdowns
-    const { count: liveExams } = await adminClient
-      .from("mocks")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "live");
-
-    const { count: scheduledExams } = await adminClient
-      .from("mocks")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "scheduled");
-
-    const { count: pausedExams } = await adminClient
-      .from("mocks")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "draft");
-
-    // Count mocks completed today
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
-    const { count: completedExamsToday } = await adminClient
-      .from("mocks")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "completed")
-      .gte("updated_at", startOfToday.toISOString());
-
-    // 4. Group registration growth data for past 6 months
-    const { data: userGrowth } = await adminClient
-      .from("users")
-      .select("created_at, user_roles(roles(code))");
-
-    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    const now = new Date();
-    const growthDataList: Array<{
-      monthIndex: number;
-      year: number;
-      name: string;
-      Experts: number;
-      Aspirants: number;
-    }> = [];
-
-    // Initialize past 6 months
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      growthDataList.push({
-        monthIndex: d.getMonth(),
-        year: d.getFullYear(),
-        name: `${months[d.getMonth()]} ${d.getFullYear().toString().slice(-2)}`,
-        Experts: 0,
-        Aspirants: 0
-      });
-    }
-
-    if (userGrowth) {
-      userGrowth.forEach((u) => {
-        if (!u.created_at) return;
-        const cDate = new Date(u.created_at);
-        const cMonth = cDate.getMonth();
-        const cYear = cDate.getFullYear();
-
-        const match = growthDataList.find((m) => m.monthIndex === cMonth && m.year === cYear);
-        if (match) {
-          const uRoles = u.user_roles;
-          const rolesArray = Array.isArray(uRoles) ? uRoles : uRoles ? [uRoles] : [];
-          const isExpert = rolesArray.some(
-            (ur: any) => ur?.roles && (Array.isArray(ur.roles) ? ur.roles[0]?.code : ur.roles?.code) === "expert"
-          );
-          const isAspirant = rolesArray.some(
-            (ur: any) => ur?.roles && (Array.isArray(ur.roles) ? ur.roles[0]?.code : ur.roles?.code) === "aspirant"
-          );
-          if (isExpert) match.Experts++;
-          if (isAspirant) match.Aspirants++;
-        }
-      });
-    }
-
-    const growthData = growthDataList.map(({ name, Experts, Aspirants }) => ({
-      name,
-      Experts,
-      Aspirants
-    }));
 
     return {
       success: true,
-      stats: {
-        totalUsers: totalUsersCount || 0,
-        expertsCount: expertsCount || 0,
-        aspirantsCount: aspirantsCount || 0,
-        totalQuestions: totalQuestions || 0,
-        pendingApprovals: (pendingExperts + pendingAspirants) || 0,
-        pendingExperts,
-        pendingAspirants,
-        activeExams: activeExams || 0,
-        approvedQuestions: approvedQuestions || 0,
-        pendingQuestions: pendingQuestions || 0,
-        draftQuestions: draftQuestions || 0,
-        rejectedQuestions: rejectedQuestions || 0,
-        liveExams: liveExams || 0,
-        scheduledExams: scheduledExams || 0,
-        pausedExams: pausedExams || 0,
-        completedExamsToday: completedExamsToday || 0,
-      },
-      growthData,
+      stats: json.data?.stats,
+      growthData: json.data?.growthData,
     };
   } catch (error: any) {
-    console.error("[getAdminDashboardSummary] error:", error);
+    logger.error("[getAdminDashboardSummary] error:", error.message || error);
     return { success: false, error: error?.message || "Failed to query database statistics." };
   }
 }
@@ -268,7 +109,7 @@ export async function generateAdminReport(): Promise<AdminReportData> {
     const s = summary.stats;
     const timestamp = new Date().toISOString();
     const rows = [
-      ["Prefix Admin Control Room - Weekly Performance Report"],
+      ["Prefix Admin Control Room - System Performance Report"],
       ["Generated At", timestamp],
       [],
       ["Metric", "Value", "Breakdown / Status"],
@@ -276,9 +117,12 @@ export async function generateAdminReport(): Promise<AdminReportData> {
       ["Total Questions", s.totalQuestions, "Question Bank Size"],
       ["Pending Approvals", s.pendingApprovals, `Experts Pending: ${s.pendingExperts} | Aspirants Pending: ${s.pendingAspirants}`],
       ["Active Exams", s.activeExams, "Currently running mock exams"],
+      ["Live Exams", s.liveExams, "Live status mocks"],
+      ["Approved Questions", s.approvedQuestions, "Approved questions in bank"],
+      ["Completed Exams Today", s.completedExamsToday, "Completed test sessions today"],
       [],
-      ["Platform Registration Velocity (Last 6 Months)"],
-      ["Month", "Expert Registrations", "Aspirant Registrations"]
+      ["Platform Registration Velocity (Last 7 Days)"],
+      ["Day", "Expert Registrations", "Aspirant Registrations"]
     ];
 
     if (summary.growthData) {
@@ -300,12 +144,10 @@ export async function generateAdminReport(): Promise<AdminReportData> {
       fileName,
     };
   } catch (error: any) {
-    console.error("[generateAdminReport] error:", error);
+    logger.error("[generateAdminReport] error:", error.message || error);
     return { success: false, error: error?.message || "Failed to compile administration report." };
   }
 }
-
-
 
 /**
  * Server Action to Approve or Reject a registration application.
@@ -317,54 +159,36 @@ export async function adminApproveUser(
   try {
     // 1. Authenticate
     const user = await getAuthenticatedUser();
-    if (!user) {
-      return { success: false, error: "Unauthorized." };
+    if (!user || user.role !== "admin") {
+      return { success: false, error: "Unauthorized: Administrative privileges required." };
     }
 
-    // 2. Validate role
-    const adminClient = createAdminClient();
-    const { data: roleData } = await adminClient
-      .from("user_roles")
-      .select("roles(code)")
-      .eq("user_id", user.id)
-      .maybeSingle();
+    const cookieStore = await cookies();
+    const token =
+      cookieStore.get("app_access_token")?.value ||
+      cookieStore.get("app_session")?.value ||
+      "";
 
-    const joinedRole = Array.isArray(roleData?.roles) ? roleData.roles[0] : roleData?.roles;
-    const userRole = joinedRole && typeof joinedRole === "object" && "code" in joinedRole 
-      ? (joinedRole as { code: string }).code 
-      : null;
+    const backendOrigin = getCanonicalBackendOrigin();
+    const res = await fetch(`${backendOrigin}/api/admin/users/${userId}/approval`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+        Cookie: `app_session=${token}`,
+      },
+      body: JSON.stringify({ action: approveAction }),
+      cache: "no-store",
+    });
 
-    if (userRole !== "admin") {
-      return { success: false, error: "Access denied." };
-    }
-
-    // 3. Perform atomic update
-    const nextStatus = approveAction === "approve" ? "active" : "rejected";
-    const { error: userError } = await adminClient
-      .from("users")
-      .update({ account_status: nextStatus })
-      .eq("id", userId);
-
-    if (userError) throw userError;
-
-    // Check if user has an expert profile and update its verification status
-    const { data: expertProf } = await adminClient
-      .from("expert_profiles")
-      .select("id")
-      .eq("user_id", userId)
-      .maybeSingle();
-
-    if (expertProf) {
-      const expertStatus = approveAction === "approve" ? "verified" : "rejected";
-      await adminClient
-        .from("expert_profiles")
-        .update({ verification_status: expertStatus })
-        .eq("user_id", userId);
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.success) {
+      return { success: false, error: json.message || `Failed to ${approveAction} user.` };
     }
 
     return { success: true };
   } catch (error: any) {
-    console.error("[adminApproveUser] error:", error);
+    logger.error("[adminApproveUser] error:", error.message || error);
     return { success: false, error: error?.message || "Failed to execute approval action." };
   }
 }

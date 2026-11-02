@@ -1,6 +1,7 @@
 // lib/services/notification.service.ts
 import { createAdminClient } from "@/lib/supabase/server";
 import nodemailer from "nodemailer";
+import { logger, maskEmail } from "@/lib/logger";
 
 export class NotificationService {
   /**
@@ -26,7 +27,7 @@ export class NotificationService {
     const smtpFromName = process.env.SMTP_FROM_NAME || "Prefix4Mock Service";
 
     if (!smtpUser || !smtpPass) {
-      console.warn(`[NotificationService] Nodemailer SIMULATOR: SMTP credentials not set (SMTP_USER/SMTP_PASS). Simulated sending email to: ${to} (Subject: ${subject})`);
+      logger.warn(`[NotificationService] Nodemailer SIMULATOR: SMTP credentials not set (SMTP_USER/SMTP_PASS). Simulated sending email to: ${maskEmail(to)} (Subject: ${subject})`);
       return true;
     }
 
@@ -49,10 +50,10 @@ export class NotificationService {
         html,
       });
 
-      console.log(`[NotificationService] Real email sent to ${to}: MessageID=${info.messageId}`);
+      logger.info(`[NotificationService] Real email sent to ${maskEmail(to)}: MessageID=${info.messageId}`);
       return true;
     } catch (err: any) {
-      console.error(`[NotificationService] Failed to send real email to ${to}:`, err.message || err);
+      logger.error(`[NotificationService] Failed to send real email to ${maskEmail(to)}: ${err.message || err}`);
       return false;
     }
   }
@@ -78,7 +79,7 @@ export class NotificationService {
       }
 
       if (existingNotification) {
-        console.log(`[NotificationService.sendApprovalEmail] Approval email already sent previously to ${email}. Skipping.`);
+        logger.info(`[NotificationService.sendApprovalEmail] Approval email already sent previously to ${maskEmail(email)}. Skipping.`);
         return { success: true, alreadySent: true };
       }
 
@@ -158,7 +159,7 @@ export class NotificationService {
       }
 
       if (existingNotification) {
-        console.log(`[NotificationService.sendOnboardingCompletionEmail] Onboarding completion email already sent previously to ${email}. Skipping.`);
+        logger.info(`[NotificationService.sendOnboardingCompletionEmail] Onboarding completion email already sent previously to ${maskEmail(email)}. Skipping.`);
         return { success: true, alreadySent: true };
       }
 
@@ -235,7 +236,7 @@ export class NotificationService {
       }
 
       if (existingNotification) {
-        console.log(`[NotificationService.sendGenericOnboardingCompletionEmail] Onboarding completion email already sent previously to ${email}. Skipping.`);
+        logger.info(`[NotificationService.sendGenericOnboardingCompletionEmail] Onboarding completion email already sent previously to ${maskEmail(email)}. Skipping.`);
         return { success: true, alreadySent: true };
       }
 

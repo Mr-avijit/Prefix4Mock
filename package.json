@@ -13,6 +13,7 @@
     "test:backend": "npm --prefix backend test",
     "test": "npm run test:backend",
     "start:backend": "npm --prefix backend run start",
-    "start:frontend": "npm --prefix frontend run start"
+    "start:frontend": "npm --prefix frontend run start",
+    "clean:backend": "node scripts/clean-backend-port.js"
   }
 }

@@ -7,17 +7,20 @@ import {
   Target,
   Award,
   CheckCircle,
+  Check,
   Loader2,
   ShieldCheck,
   Sparkles,
   ArrowRight,
-  LogOut,
   UserCheck,
 } from "lucide-react";
 import { getOnboardingState, completeOnboarding, OnboardingState } from "@/lib/auth/onboardingActions";
 import { StudentStepForm } from "./StudentStepForm";
 import { AspirantStepForm } from "./AspirantStepForm";
 import { ExpertStepForm } from "./ExpertStepForm";
+import { OnboardingHeader } from "./OnboardingHeader";
+import { OnboardingSidebar } from "./OnboardingSidebar";
+import { OnboardingFooterPills } from "./OnboardingFooterPills";
 import { signOut } from "@/lib/auth/actions";
 import { useAuth } from "@/hooks/useAuth";
 import toast from "react-hot-toast";
@@ -67,6 +70,16 @@ export function OnboardingWizard() {
         return;
       }
 
+      // Resume step based on onboardingStep
+      if (
+        res.state.onboardingStep === "academic_info" ||
+        res.state.onboardingStep === "profile_details"
+      ) {
+        setStep(2);
+      } else {
+        setStep(1);
+      }
+
       setLoading(false);
     }
 
@@ -82,12 +95,6 @@ export function OnboardingWizard() {
     const res = await completeOnboarding();
 
     if (res.success) {
-      if (res.token) {
-        try {
-          sessionStorage.setItem("app_session_token", res.token);
-        } catch (_) {}
-      }
-
       // Synchronize client AuthProvider context immediately
       try {
         await refreshSession();
@@ -117,14 +124,14 @@ export function OnboardingWizard() {
 
   if (loading) {
     return (
-      <div className="min-h-[75vh] flex flex-col items-center justify-center p-6 text-center space-y-4">
+      <div className="min-h-[70vh] flex flex-col items-center justify-center p-6 text-center space-y-4">
         <div className="relative">
-          <div className="w-14 h-14 rounded-full border-2 border-blue-500/30 border-t-blue-500 animate-spin" />
-          <UserCheck className="w-6 h-6 text-blue-400 absolute inset-0 m-auto" />
+          <div className="w-14 h-14 rounded-full border-3 border-[#DDD6FE] border-t-[#6547F5] animate-spin" />
+          <UserCheck className="w-6 h-6 text-[#6547F5] absolute inset-0 m-auto" />
         </div>
         <div>
-          <h3 className="text-lg font-semibold text-white">Verifying Account Status</h3>
-          <p className="text-sm text-slate-400">Validating approval permissions and profile state...</p>
+          <h3 className="text-base font-bold text-[#151B36]">Verifying Account Status</h3>
+          <p className="text-xs text-[#68718B] mt-1">Validating database permissions and profile state...</p>
         </div>
       </div>
     );
@@ -136,27 +143,21 @@ export function OnboardingWizard() {
     switch (role) {
       case "expert":
         return {
-          badgeBg: "bg-amber-500/10 border-amber-500/30 text-amber-300",
           icon: Award,
-          color: "text-amber-400",
-          btnGradient: "from-amber-600 to-orange-600",
           title: "Expert & Content Author Portal",
+          sidebarTitle: "Set Up Your Expert Profile",
         };
       case "aspirant":
         return {
-          badgeBg: "bg-indigo-500/10 border-indigo-500/30 text-indigo-300",
           icon: Target,
-          color: "text-indigo-400",
-          btnGradient: "from-indigo-600 to-blue-600",
           title: "Aspirant Competitive Portal",
+          sidebarTitle: "Set Up Your Competitive Profile",
         };
       default:
         return {
-          badgeBg: "bg-blue-500/10 border-blue-500/30 text-blue-300",
           icon: GraduationCap,
-          color: "text-blue-400",
-          btnGradient: "from-blue-600 to-indigo-600",
           title: "Student Academic Portal",
+          sidebarTitle: "Set Up Your Academic Profile",
         };
     }
   };
@@ -165,162 +166,243 @@ export function OnboardingWizard() {
   const RoleIcon = theme.icon;
 
   return (
-    <div className="w-full max-w-2xl mx-auto py-8 px-4 sm:px-6">
-      {/* Top Header Card */}
-      <div className="relative overflow-hidden rounded-3xl bg-slate-900/80 border border-slate-800/80 backdrop-blur-xl p-6 sm:p-8 shadow-2xl mb-6">
-        <div className="absolute top-0 right-0 -mt-8 -mr-8 w-40 h-40 bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute bottom-0 left-0 -mb-8 -ml-8 w-40 h-40 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
+    <div className="w-full flex flex-col justify-between min-h-screen">
+      {/* Top Application Header */}
+      <OnboardingHeader onSignOut={handleSignOut} portalTitle="Account Setup Portal" />
 
-        <div className="relative z-10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-6 border-b border-slate-800/60">
-          <div className="flex items-center gap-3">
-            <div className={`p-3 rounded-2xl border ${theme.badgeBg}`}>
-              <RoleIcon className={`w-6 h-6 ${theme.color}`} />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-xl font-bold text-white tracking-tight">{theme.title}</h1>
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+      {/* Main Two-Column Layout (Desktop) / Stacked Layout (Mobile/Tablet) */}
+      <div className="w-full max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 flex-1 flex flex-col lg:flex-row items-start gap-6 lg:gap-8">
+        {/* Left Sidebar */}
+        <OnboardingSidebar
+          step={step}
+          roleTitle={theme.sidebarTitle}
+          role={role}
+        />
+
+        {/* Right Main Content Column */}
+        <div className="flex-1 w-full space-y-5">
+          {/* Top Context & Stepper Card */}
+          <div className="bg-white rounded-3xl border border-[#E7E9F2] p-5 sm:p-6 shadow-xs space-y-5 text-left">
+            {/* Top row: Role Icon, Portal Title, User email, Step badge */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-[#F0EEFF] border border-[#DDD6FE] flex items-center justify-center shrink-0">
+                  <RoleIcon className="w-5 h-5 text-[#6547F5]" />
+                </div>
+                <div>
+                  <h2 className="text-base sm:text-lg font-black text-[#151B36] tracking-tight">
+                    {theme.title}
+                  </h2>
+                  <p className="text-xs text-[#68718B] mt-0.5">
+                    First-Login Profile Setup • {state?.displayName || "User"} ({state?.email || "Verified Contact"})
+                  </p>
+                </div>
+              </div>
+              <div className="self-start sm:self-center">
+                <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-[#DCFCE7] text-[#16A34A] border border-[#BBF7D0]">
                   Step {step} of 3
                 </span>
               </div>
-              <p className="text-xs text-slate-400 mt-0.5">
-                First-Login Profile Setup • {state?.displayName} ({state?.email})
-              </p>
+            </div>
+
+            {/* Horizontal Stepper */}
+            <div className="pt-2 max-w-lg mx-auto w-full">
+              <div className="flex items-center justify-between relative">
+                {/* Step 1 Node */}
+                <div className="flex flex-col items-center gap-1.5 relative z-10">
+                  <div
+                    className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all shadow-xs ${
+                      step > 1
+                        ? "bg-[#6547F5] text-white"
+                        : step === 1
+                        ? "bg-[#6547F5] text-white ring-4 ring-[#F0EEFF]"
+                        : "bg-white border border-[#E7E9F2] text-[#8E95A9]"
+                    }`}
+                  >
+                    {step > 1 ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : "1"}
+                  </div>
+                  <span
+                    className={`text-[11px] sm:text-xs font-semibold ${
+                      step >= 1 ? "text-[#151B36]" : "text-[#8E95A9]"
+                    }`}
+                  >
+                    Confirm Identity
+                  </span>
+                </div>
+
+                {/* Connecting line 1 -> 2 */}
+                <div
+                  className={`flex-1 h-0.5 -mt-5 mx-2 transition-colors ${
+                    step >= 2 ? "bg-[#6547F5]" : "bg-[#E7E9F2]"
+                  }`}
+                />
+
+                {/* Step 2 Node */}
+                <div className="flex flex-col items-center gap-1.5 relative z-10">
+                  <div
+                    className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all shadow-xs ${
+                      step > 2
+                        ? "bg-[#6547F5] text-white"
+                        : step === 2
+                        ? "bg-[#6547F5] text-white ring-4 ring-[#F0EEFF]"
+                        : "bg-white border border-[#E7E9F2] text-[#8E95A9]"
+                    }`}
+                  >
+                    {step > 2 ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : "2"}
+                  </div>
+                  <span
+                    className={`text-[11px] sm:text-xs font-semibold ${
+                      step >= 2 ? "text-[#151B36]" : "text-[#8E95A9]"
+                    }`}
+                  >
+                    Profile Details
+                  </span>
+                </div>
+
+                {/* Connecting line 2 -> 3 */}
+                <div
+                  className={`flex-1 h-0.5 -mt-5 mx-2 transition-colors ${
+                    step >= 3 ? "bg-[#6547F5]" : "bg-[#E7E9F2]"
+                  }`}
+                />
+
+                {/* Step 3 Node */}
+                <div className="flex flex-col items-center gap-1.5 relative z-10">
+                  <div
+                    className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all shadow-xs ${
+                      step === 3
+                        ? "bg-[#6547F5] text-white ring-4 ring-[#F0EEFF]"
+                        : "bg-white border border-[#E7E9F2] text-[#8E95A9]"
+                    }`}
+                  >
+                    {step === 3 ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : "3"}
+                  </div>
+                  <span
+                    className={`text-[11px] sm:text-xs font-semibold ${
+                      step >= 3 ? "text-[#151B36]" : "text-[#8E95A9]"
+                    }`}
+                  >
+                    Launch Dashboard
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
 
-          <button
-            onClick={handleSignOut}
-            className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-200 transition-colors bg-slate-800/50 hover:bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-700/50 self-end sm:self-center"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Sign Out
-          </button>
-        </div>
+          {/* Dynamic Step Content */}
+          {step === 1 && (
+            <div className="bg-white rounded-3xl border border-[#E7E9F2] p-6 sm:p-8 shadow-xs space-y-6 text-left">
+              <div className="space-y-1.5">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#16A36A] text-xs font-bold">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Account Approved & Verified</span>
+                </div>
+                <h3 className="text-xl sm:text-2xl font-black text-[#151B36] tracking-tight">
+                  Confirm Your Registered Identity
+                </h3>
+                <p className="text-xs sm:text-sm text-[#68718B]">
+                  Your account is active and approved. Confirm your personal details before setting up your academic preferences.
+                </p>
+              </div>
 
-        {/* Progress Bar */}
-        <div className="grid grid-cols-3 gap-2 mt-6">
-          <div
-            className={`h-1.5 rounded-full transition-all duration-500 ${
-              step >= 1 ? "bg-gradient-to-r from-blue-500 to-indigo-500" : "bg-slate-800"
-            }`}
-          />
-          <div
-            className={`h-1.5 rounded-full transition-all duration-500 ${
-              step >= 2 ? "bg-gradient-to-r from-indigo-500 to-blue-500" : "bg-slate-800"
-            }`}
-          />
-          <div
-            className={`h-1.5 rounded-full transition-all duration-500 ${
-              step >= 3 ? "bg-emerald-500" : "bg-slate-800"
-            }`}
-          />
-        </div>
+              {/* Profile summary card */}
+              <div className="p-5 rounded-2xl bg-[#F8F9FE] border border-[#E7E9F2] space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-[#68718B] uppercase tracking-wider">
+                    Full Display Name
+                  </span>
+                  <span className="text-sm font-bold text-[#151B36]">{state?.displayName || "—"}</span>
+                </div>
+                <div className="flex items-center justify-between pt-2.5 border-t border-[#E7E9F2]">
+                  <span className="text-xs font-bold text-[#68718B] uppercase tracking-wider">
+                    Verified Contact
+                  </span>
+                  <span className="text-xs sm:text-sm font-semibold text-[#16A36A] flex items-center gap-1.5">
+                    <CheckCircle className="w-4 h-4" />
+                    {state?.email || "Verified Contact"}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between pt-2.5 border-t border-[#E7E9F2]">
+                  <span className="text-xs font-bold text-[#68718B] uppercase tracking-wider">
+                    Account Status
+                  </span>
+                  <span className="text-xs font-black uppercase tracking-wider px-2.5 py-1 rounded-lg bg-[#ECFDF5] text-[#16A36A] border border-[#A7F3D0]">
+                    {state?.accountStatus?.toUpperCase() || "APPROVED"}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between pt-2.5 border-t border-[#E7E9F2]">
+                  <span className="text-xs font-bold text-[#68718B] uppercase tracking-wider">
+                    Assigned Platform Role
+                  </span>
+                  <span className="text-xs font-black uppercase tracking-wider px-2.5 py-1 rounded-lg bg-[#F0EEFF] text-[#6547F5] border border-[#DDD6FE]">
+                    {role}
+                  </span>
+                </div>
+              </div>
 
-        <div className="flex justify-between text-[11px] font-medium text-slate-400 mt-2 px-0.5">
-          <span className={step >= 1 ? "text-blue-400 font-semibold" : ""}>1. Confirm Identity</span>
-          <span className={step >= 2 ? "text-indigo-400 font-semibold" : ""}>2. Profile Details</span>
-          <span className={step >= 3 ? "text-emerald-400 font-semibold" : ""}>3. Launch Dashboard</span>
+              {/* Information Alert */}
+              <div className="p-4 rounded-2xl bg-[#F0EEFF] border border-[#DDD6FE] text-xs text-[#5B21B6] leading-relaxed flex items-start gap-3">
+                <Sparkles className="w-4 h-4 text-[#6547F5] shrink-0 mt-0.5" />
+                <div>
+                  Next up, customize your academic details from our verified school and exam database for <span className="font-bold text-[#151B36] uppercase">{role}</span> mode.
+                </div>
+              </div>
+
+              {/* Continue to Step 2 Button */}
+              <button
+                type="button"
+                onClick={() => setStep(2)}
+                className="w-full py-3.5 px-6 bg-[#6547F5] hover:bg-[#5538EE] text-white font-bold text-sm rounded-xl transition-all shadow-md shadow-[#6547F5]/25 hover:shadow-lg hover:shadow-[#6547F5]/35 flex items-center justify-center gap-2 group cursor-pointer"
+              >
+                <span>Continue to Step 2</span>
+                <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+              </button>
+            </div>
+          )}
+
+          {step === 2 && (
+            <div>
+              {role === "student" && (
+                <StudentStepForm onComplete={handleFinishOnboarding} />
+              )}
+              {role === "aspirant" && (
+                <AspirantStepForm onComplete={handleFinishOnboarding} />
+              )}
+              {role === "expert" && (
+                <ExpertStepForm onComplete={handleFinishOnboarding} />
+              )}
+            </div>
+          )}
+
+          {step === 3 && (
+            <div className="bg-white rounded-3xl border border-[#E7E9F2] p-8 sm:p-12 shadow-xs text-center space-y-6">
+              <div className="w-16 h-16 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#16A36A] flex items-center justify-center mx-auto shadow-md shadow-emerald-500/10">
+                <CheckCircle className="w-8 h-8 stroke-[2.5]" />
+              </div>
+
+              <div className="space-y-2">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#16A36A] text-xs font-bold">
+                  Setup Complete
+                </div>
+                <h3 className="text-2xl sm:text-3xl font-black text-[#151B36] tracking-tight">
+                  Welcome to Prefix4Mock!
+                </h3>
+                <p className="text-xs sm:text-sm text-[#68718B] max-w-md mx-auto leading-relaxed">
+                  Your profile has been saved and your learning dashboard is calibrated. Redirecting you to your workspace...
+                </p>
+              </div>
+
+              <div className="pt-2 flex items-center justify-center gap-2.5 text-xs font-semibold text-[#6547F5]">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Redirecting to /{role}/dashboard...</span>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Main Step Content Card */}
-      <div className="relative overflow-hidden rounded-3xl bg-slate-900/90 border border-slate-800 backdrop-blur-xl p-6 sm:p-8 shadow-2xl">
-        {step === 1 && (
-          <div className="space-y-6 text-left">
-            <div className="space-y-1">
-              <h2 className="text-2xl font-bold text-white tracking-tight flex items-center gap-2">
-                <ShieldCheck className="w-6 h-6 text-emerald-400" />
-                Account Approved & Verified
-              </h2>
-              <p className="text-sm text-slate-400">
-                Your account is approved. Confirm your registered identity below to proceed with first-login setup.
-              </p>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                  Full Display Name
-                </span>
-                <span className="text-sm font-bold text-white">{state?.displayName}</span>
-              </div>
-              <div className="flex items-center justify-between pt-2 border-t border-slate-800/60">
-                <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                  Verified Contact
-                </span>
-                <span className="text-sm font-medium text-emerald-400 flex items-center gap-1.5">
-                  <CheckCircle className="w-4 h-4" />
-                  {state?.email || "Verified Contact"}
-                </span>
-              </div>
-              <div className="flex items-center justify-between pt-2 border-t border-slate-800/60">
-                <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                  Account Status
-                </span>
-                <span className="text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
-                  {state?.accountStatus?.toUpperCase() || "APPROVED"}
-                </span>
-              </div>
-              <div className="flex items-center justify-between pt-2 border-t border-slate-800/60">
-                <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                  Assigned Role
-                </span>
-                <span className={`text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded-lg border ${theme.badgeBg}`}>
-                  {role}
-                </span>
-              </div>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-xs text-blue-200/90 leading-relaxed flex items-start gap-3">
-              <Sparkles className="w-5 h-5 text-blue-400 shrink-0 mt-0.5" />
-              <div>
-                Next up, customize your dashboard preferences and academic/authoring details for <span className="font-semibold text-white uppercase">{role}</span> mode.
-              </div>
-            </div>
-
-            <button
-              onClick={() => setStep(2)}
-              className="w-full py-3.5 px-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-medium text-sm rounded-xl transition-all shadow-lg shadow-blue-500/20 flex items-center justify-center gap-2 group"
-            >
-              Continue to Step 2
-              <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-            </button>
-          </div>
-        )}
-
-        {step === 2 && (
-          <div>
-            {role === "student" && (
-              <StudentStepForm onComplete={handleFinishOnboarding} />
-            )}
-            {role === "aspirant" && (
-              <AspirantStepForm onComplete={handleFinishOnboarding} />
-            )}
-            {role === "expert" && (
-              <ExpertStepForm onComplete={handleFinishOnboarding} />
-            )}
-          </div>
-        )}
-
-        {step === 3 && (
-          <div className="py-8 text-center space-y-4">
-            <div className="w-16 h-16 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 flex items-center justify-center mx-auto shadow-xl shadow-emerald-500/10">
-              <CheckCircle className="w-8 h-8 stroke-[2.5]" />
-            </div>
-            <div className="space-y-1">
-              <h2 className="text-2xl font-bold text-white">Onboarding Complete!</h2>
-              <p className="text-sm text-slate-400">
-                Your profile has been saved. Launching your personalized {role} dashboard...
-              </p>
-            </div>
-            <div className="pt-4 flex items-center justify-center gap-2 text-xs text-blue-400">
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Redirecting to /{role}/dashboard...</span>
-            </div>
-          </div>
-        )}
-      </div>
+      {/* Bottom Feature Pills Strip */}
+      <OnboardingFooterPills />
     </div>
   );
 }

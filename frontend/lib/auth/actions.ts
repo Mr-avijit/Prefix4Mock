@@ -2,6 +2,7 @@
 
 import { headers, cookies } from "next/headers";
 import { API_ENDPOINTS } from "@/lib/api-config";
+import { logger } from "@/lib/logger";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -9,6 +10,9 @@ export interface AuthResult {
   success: boolean;
   error?: string;
   requiresOtp?: boolean;
+  token?: string;
+  user?: any;
+  isNewUser?: boolean;
 }
 
 export interface AddressData {
@@ -65,6 +69,32 @@ export type SignupData = CompleteRegistrationData | AspirantSignupData | ExpertS
 
 // ─── Native Backend Email OTP (Decoupled from Supabase Auth) ──────────────────
 
+const DEFAULT_TIMEOUT_MS = 15000;
+
+async function fetchWithTimeout(
+  url: string,
+  options: RequestInit = {},
+  timeoutMs = DEFAULT_TIMEOUT_MS
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(url, {
+      ...options,
+      signal: controller.signal,
+    });
+    return res;
+  } catch (err: any) {
+    if (err.name === "AbortError" || err.name === "TimeoutError") {
+      throw new Error("Request timed out. Please check your network connection and try again.");
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function sendEmailOtp(
   email: string,
   isSignUp: boolean = false
@@ -78,7 +108,7 @@ export async function sendEmailOtp(
       userAgent = reqHeaders.get("user-agent") || "";
     } catch (_) {}
 
-    const res = await fetch(API_ENDPOINTS.auth.emailSendOtp(), {
+    const res = await fetchWithTimeout(API_ENDPOINTS.auth.emailSendOtp(), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -107,10 +137,10 @@ export async function sendEmailOtp(
       otpLength: json.data?.otpLength || 6,
     };
   } catch (err: any) {
-    console.error("[sendEmailOtp] Error connecting to backend:", err.message);
+    logger.error("[sendEmailOtp] Error connecting to backend", err.message);
     return {
       success: false,
-      error: "Unable to reach authentication server. Please try again.",
+      error: err.message || "Unable to reach authentication server. Please try again.",
     };
   }
 }
@@ -134,7 +164,7 @@ export async function verifyEmailOtp(
       userAgent = reqHeaders.get("user-agent") || "";
     } catch (_) {}
 
-    const res = await fetch(API_ENDPOINTS.auth.emailVerifyOtp(), {
+    const res = await fetchWithTimeout(API_ENDPOINTS.auth.emailVerifyOtp(), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -157,11 +187,46 @@ export async function verifyEmailOtp(
       };
     }
 
-    // Forward the session cookie to the Next.js client
-    const sessionToken = json.data?.session?.token;
-    if (sessionToken) {
-      const cookieStore = await cookies();
-      cookieStore.set("app_session", sessionToken, {
+    // Forward the HttpOnly session cookies from Express to the Next.js client
+    const cookieStore = await cookies();
+    let setAccessToken = json.data?.session?.token || json.data?.session?.accessToken;
+    let setRefreshToken: string | null = null;
+
+    // Extract cookies from Set-Cookie headers returned by Express
+    const setCookieList = typeof res.headers.getSetCookie === "function" 
+      ? res.headers.getSetCookie() 
+      : (res.headers.get("set-cookie") ? [res.headers.get("set-cookie")!] : []);
+
+    for (const cookieHeader of setCookieList) {
+      const matchRefresh = cookieHeader.match(/app_refresh_token=([^;]+)/);
+      if (matchRefresh) {
+        setRefreshToken = matchRefresh[1];
+      }
+      const matchAccess = cookieHeader.match(/app_access_token=([^;]+)/);
+      if (matchAccess && !setAccessToken) {
+        setAccessToken = matchAccess[1];
+      }
+    }
+
+    if (setAccessToken) {
+      cookieStore.set("app_access_token", setAccessToken, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+        path: "/",
+        maxAge: 15 * 60,
+      });
+      cookieStore.set("app_session", setAccessToken, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+        path: "/",
+        maxAge: 15 * 60,
+      });
+    }
+
+    if (setRefreshToken) {
+      cookieStore.set("app_refresh_token", setRefreshToken, {
         httpOnly: true,
         secure: process.env.NODE_ENV === "production",
         sameSite: "lax",
@@ -170,14 +235,17 @@ export async function verifyEmailOtp(
       });
     }
 
+    // Never return tokens to browser client JavaScript; authentication is purely cookie-driven
     return {
       success: true,
+      user: json.data?.user,
+      isNewUser: json.data?.isNewUser,
     };
   } catch (err: any) {
-    console.error("[verifyEmailOtp] Error connecting to backend:", err.message);
+    logger.error("[verifyEmailOtp] Error connecting to backend", err.message);
     return {
       success: false,
-      error: "Unable to verify code with authentication server.",
+      error: err.message || "Unable to verify code with authentication server.",
     };
   }
 }
@@ -235,10 +303,13 @@ export async function saveRegistrationDraft(
 ): Promise<AuthResult> {
   try {
     const headers = await getBackendAuthHeaders();
-    const res = await fetch(API_ENDPOINTS.auth.registrationDraft(), {
+    const clientTimestamp = draftData?.clientTimestamp || Date.now();
+    const payload = { step, draftData: { ...(draftData || {}), clientTimestamp }, clientTimestamp };
+
+    const res = await fetchWithTimeout(API_ENDPOINTS.auth.registrationDraft(), {
       method: "PUT",
       headers,
-      body: JSON.stringify({ step, draftData }),
+      body: JSON.stringify(payload),
       cache: "no-store",
     });
 
@@ -249,8 +320,8 @@ export async function saveRegistrationDraft(
 
     return { success: true };
   } catch (err: any) {
-    console.error("[saveRegistrationDraft] Error connecting to backend:", err.message);
-    return { success: false, error: "Unable to reach backend server to save draft." };
+    logger.error("[saveRegistrationDraft] Error connecting to backend", err.message);
+    return { success: false, error: err.message || "Unable to reach backend server to save draft." };
   }
 }
 
@@ -261,7 +332,7 @@ export async function getRegistrationDraft(): Promise<{
 }> {
   try {
     const headers = await getBackendAuthHeaders();
-    const res = await fetch(API_ENDPOINTS.auth.registrationDraft(), {
+    const res = await fetchWithTimeout(API_ENDPOINTS.auth.registrationDraft(), {
       method: "GET",
       headers,
       cache: "no-store",
@@ -274,15 +345,15 @@ export async function getRegistrationDraft(): Promise<{
 
     return { success: true, draft: json.data?.draft || null };
   } catch (err: any) {
-    console.error("[getRegistrationDraft] Error connecting to backend:", err.message);
-    return { success: false, error: "Unable to reach backend server to fetch draft." };
+    logger.error("[getRegistrationDraft] Error connecting to backend", err.message);
+    return { success: false, error: err.message || "Unable to reach backend server to fetch draft." };
   }
 }
 
 export async function deleteRegistrationDraft(): Promise<AuthResult> {
   try {
     const headers = await getBackendAuthHeaders();
-    const res = await fetch(API_ENDPOINTS.auth.registrationDraft(), {
+    const res = await fetchWithTimeout(API_ENDPOINTS.auth.registrationDraft(), {
       method: "DELETE",
       headers,
       cache: "no-store",
@@ -295,8 +366,8 @@ export async function deleteRegistrationDraft(): Promise<AuthResult> {
 
     return { success: true };
   } catch (err: any) {
-    console.error("[deleteRegistrationDraft] Error connecting to backend:", err.message);
-    return { success: false, error: "Unable to reach backend server to delete draft." };
+    logger.error("[deleteRegistrationDraft] Error connecting to backend", err.message);
+    return { success: false, error: err.message || "Unable to reach backend server to delete draft." };
   }
 }
 
@@ -315,7 +386,7 @@ export async function getRegistrationStatusAction(): Promise<{
 }> {
   try {
     const headers = await getBackendAuthHeaders();
-    const res = await fetch(API_ENDPOINTS.auth.registrationStatus(), {
+    const res = await fetchWithTimeout(API_ENDPOINTS.auth.registrationStatus(), {
       method: "GET",
       headers,
       cache: "no-store",
@@ -328,8 +399,8 @@ export async function getRegistrationStatusAction(): Promise<{
 
     return { success: true, data: json.data };
   } catch (err: any) {
-    console.error("[getRegistrationStatusAction] Error connecting to backend:", err.message);
-    return { success: false, error: "Unable to reach backend server." };
+    logger.error("[getRegistrationStatusAction] Error connecting to backend", err.message);
+    return { success: false, error: err.message || "Unable to reach backend server." };
   }
 }
 
@@ -355,7 +426,7 @@ export async function upsertUserProfile(data: SignupData): Promise<AuthResult> {
 
   try {
     const headers = await getBackendAuthHeaders();
-    const res = await fetch(API_ENDPOINTS.auth.registerComplete(), {
+    const res = await fetchWithTimeout(API_ENDPOINTS.auth.registerComplete(), {
       method: "POST",
       headers,
       body: JSON.stringify({
@@ -401,10 +472,10 @@ export async function upsertUserProfile(data: SignupData): Promise<AuthResult> {
 
     return { success: true };
   } catch (err: any) {
-    console.error("[upsertUserProfile] Error connecting to backend:", err.message);
+    logger.error("[upsertUserProfile] Error connecting to backend", err.message);
     return {
       success: false,
-      error: "Unable to reach registration server. Please try again.",
+      error: err.message || "Unable to reach registration server. Please try again.",
     };
   }
 }
@@ -413,23 +484,31 @@ export async function upsertUserProfile(data: SignupData): Promise<AuthResult> {
 
 export async function signOut(): Promise<AuthResult> {
   const cookieStore = await cookies();
-  const appSessionToken = cookieStore.get("app_session")?.value;
+  const accessToken = cookieStore.get("app_access_token")?.value || cookieStore.get("app_session")?.value;
+  const refreshToken = cookieStore.get("app_refresh_token")?.value;
 
-  // 1. Revoke application session on backend if present
-  if (appSessionToken) {
+  // 1. Authoritatively revoke application session in PostgreSQL backend
+  if (accessToken || refreshToken) {
     try {
-      await fetch(API_ENDPOINTS.auth.logout(), {
+      await fetchWithTimeout(API_ENDPOINTS.auth.logout(), {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${appSessionToken}`,
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+          Cookie: `app_access_token=${accessToken || ""}; app_session=${accessToken || ""}; app_refresh_token=${refreshToken || ""}`,
         },
-      });
+      }, 5000);
     } catch (e) {
-      console.error("[signOut] Backend logout call failed:", e);
+      logger.error("[signOut] Backend logout call failed");
     }
   }
 
-  // 2. Clear native application session, JWT access, refresh, and OAuth state cookies
+  // 2. Clear native application session, JWT access, refresh, and OAuth state cookies across all paths
+  cookieStore.set("app_access_token", "", { path: "/", maxAge: 0 });
+  cookieStore.set("app_session", "", { path: "/", maxAge: 0 });
+  cookieStore.set("app_refresh_token", "", { path: "/", maxAge: 0 });
+  cookieStore.set("app_refresh_token", "", { path: "/api/auth", maxAge: 0 });
+  cookieStore.set("oauth_state", "", { path: "/", maxAge: 0 });
+
   cookieStore.delete("app_access_token");
   cookieStore.delete("app_session");
   cookieStore.delete("app_refresh_token");

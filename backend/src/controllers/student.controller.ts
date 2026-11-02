@@ -1,4 +1,5 @@
 import { Response } from "express";
+import { query } from "../config/db";
 import { getAdminClient } from "../config/supabase";
 import { SubscriptionService } from "../services/subscription.service";
 import { AuthenticatedRequest } from "../types";
@@ -7,24 +8,23 @@ import { logger } from "../utils/logger";
 
 export class StudentController {
   /**
-   * Helper to calculate active streak days from test_sessions
+   * Helper to calculate active streak days from test_sessions via pg.Pool
    */
-  private static async getStreakDays(supabase: any, userId: string): Promise<number> {
+  private static async getStreakDays(userId: string): Promise<number> {
     try {
-      const { data: sessions } = await supabase
-        .from("test_sessions")
-        .select("submitted_at")
-        .eq("user_id", userId)
-        .in("status", ["submitted", "force_submitted"])
-        .order("submitted_at", { ascending: false });
+      const res = await query<{ sub_date: string }>(
+        `SELECT DISTINCT to_char(submitted_at, 'YYYY-MM-DD') as sub_date
+         FROM public.test_sessions
+         WHERE user_id = $1
+           AND status IN ('submitted', 'force_submitted')
+           AND submitted_at IS NOT NULL
+         ORDER BY sub_date DESC`,
+        [userId]
+      );
 
-      if (!sessions || sessions.length === 0) return 0;
+      if (res.rows.length === 0) return 0;
 
-      const dates = sessions
-        .map((s: any) => s.submitted_at?.split("T")[0])
-        .filter(Boolean);
-
-      const uniqueDates = Array.from(new Set(dates)) as string[];
+      const uniqueDates = res.rows.map((r) => r.sub_date);
       let streak = 0;
       let checkDate = new Date();
 
@@ -54,6 +54,7 @@ export class StudentController {
 
   /**
    * GET /api/student/dashboard/summary
+   * Fetches authentic student performance KPIs and data directly via pg.Pool.
    */
   static async getDashboardSummary(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
@@ -61,46 +62,71 @@ export class StudentController {
         sendError(res, "Unauthorized", 401);
         return;
       }
-      const adminClient = getAdminClient();
 
-      let entitlement = null;
+      const userId = req.user.id;
+
+      // 1. Subscription entitlement check via pure SQL
+      let entitlement: any = { hasPremiumAccess: false, planName: "Free Tier" };
       try {
-        entitlement = await SubscriptionService.getSubscriptionEntitlement(req.user.id);
+        const subRes = await query<{ id: string; status: string; ends_at: string; plan_name: string }>(
+          `SELECT us.id, us.status, us.ends_at, COALESCE(p.name, 'Premium Access') as plan_name
+           FROM public.user_subscriptions us
+           LEFT JOIN public.subscription_plans p ON us.plan_id = p.id
+           WHERE us.user_id = $1 AND us.status = 'active' AND us.ends_at > NOW()
+           ORDER BY us.ends_at DESC
+           LIMIT 1`,
+          [userId]
+        );
+        if (subRes.rows.length > 0) {
+          entitlement = {
+            hasPremiumAccess: true,
+            planName: subRes.rows[0].plan_name,
+            expiresAt: subRes.rows[0].ends_at,
+          };
+        }
       } catch (e: any) {
         logger.error("[StudentController.getDashboardSummary] Entitlement error:", e.message);
       }
 
-      // Completed mocks count
-      const { count: completedCount } = await adminClient
-        .from("test_sessions")
-        .select("*", { count: "exact", head: true })
-        .eq("user_id", req.user.id)
-        .in("status", ["submitted", "force_submitted"]);
+      // 2. Completed mocks count
+      const countRes = await query<{ count: number }>(
+        `SELECT count(*)::int as count 
+         FROM public.test_sessions 
+         WHERE user_id = $1 AND status IN ('submitted', 'force_submitted')`,
+        [userId]
+      );
+      const completedCount = countRes.rows[0]?.count || 0;
 
-      // Average score & correct answers
-      const { data: resultsData } = await adminClient
-        .from("test_sessions")
-        .select("id, score, mocks(total_marks), test_results(percentage, correct_answers)")
-        .eq("user_id", req.user.id)
-        .in("status", ["submitted", "force_submitted"]);
+      // 3. Average score & correct answers
+      const resultsRes = await query<{
+        score: number;
+        total_marks: number;
+        percentage: number;
+        correct_answers: number;
+      }>(
+        `SELECT ts.score, m.total_marks, tr.percentage, tr.correct_answers
+         FROM public.test_sessions ts
+         LEFT JOIN public.mocks m ON ts.mock_id = m.id
+         LEFT JOIN public.test_results tr ON tr.session_id = ts.id
+         WHERE ts.user_id = $1 AND ts.status IN ('submitted', 'force_submitted')`,
+        [userId]
+      );
 
       let avgScore = 0;
       let totalCorrectAnswers = 0;
       let validResultsCount = 0;
 
-      if (resultsData && resultsData.length > 0) {
+      if (resultsRes.rows.length > 0) {
         let sumPercentage = 0;
-        resultsData.forEach((s: any) => {
-          const tr = Array.isArray(s.test_results) ? s.test_results[0] : s.test_results;
-          const mock = Array.isArray(s.mocks) ? s.mocks[0] : s.mocks;
+        resultsRes.rows.forEach((r) => {
           const pct =
-            tr?.percentage != null
-              ? Number(tr.percentage)
-              : mock?.total_marks
-              ? (Number(s.score || 0) / Number(mock.total_marks)) * 100
+            r.percentage != null
+              ? Number(r.percentage)
+              : r.total_marks
+              ? (Number(r.score || 0) / Number(r.total_marks)) * 100
               : 0;
           sumPercentage += pct;
-          totalCorrectAnswers += parseInt(tr?.correct_answers || 0, 10);
+          totalCorrectAnswers += Number(r.correct_answers || 0);
           validResultsCount++;
         });
         if (validResultsCount > 0) {
@@ -108,73 +134,102 @@ export class StudentController {
         }
       }
 
-      // Total study time
-      const { data: sessionsTime } = await adminClient
-        .from("test_sessions")
-        .select("time_spent_seconds")
-        .eq("user_id", req.user.id);
-
-      let totalSeconds = 0;
-      if (sessionsTime) {
-        sessionsTime.forEach((s) => {
-          totalSeconds += s.time_spent_seconds || 0;
-        });
-      }
+      // 4. Total study time in seconds
+      const timeRes = await query<{ total_seconds: number }>(
+        `SELECT COALESCE(SUM(time_spent_seconds), 0)::int as total_seconds
+         FROM public.test_sessions
+         WHERE user_id = $1`,
+        [userId]
+      );
+      const totalSeconds = timeRes.rows[0]?.total_seconds || 0;
       const hrs = (totalSeconds / 3600).toFixed(1);
-      const xpPoints = totalCorrectAnswers * 10 + (completedCount || 0) * 50;
-      const streakDays = await StudentController.getStreakDays(adminClient, req.user.id);
+      const xpPoints = totalCorrectAnswers * 10 + completedCount * 50;
+      const streakDays = await StudentController.getStreakDays(userId);
 
-      // Score progression (last 6 completed)
-      const { data: recentAttempts } = await adminClient
-        .from("test_sessions")
-        .select(`
-          id,
-          submitted_at,
-          mocks(title, mock_code),
-          test_results(percentage)
-        `)
-        .eq("user_id", req.user.id)
-        .in("status", ["submitted", "force_submitted"])
-        .order("submitted_at", { ascending: true })
-        .limit(6);
+      // 5. Score progression (last 6 completed)
+      const progressionRes = await query<{
+        id: string;
+        submitted_at: string;
+        title: string;
+        mock_code: string;
+        percentage: number;
+      }>(
+        `SELECT ts.id, ts.submitted_at, m.title, m.mock_code, tr.percentage
+         FROM public.test_sessions ts
+         LEFT JOIN public.mocks m ON ts.mock_id = m.id
+         LEFT JOIN public.test_results tr ON tr.session_id = ts.id
+         WHERE ts.user_id = $1 AND ts.status IN ('submitted', 'force_submitted')
+         ORDER BY ts.submitted_at ASC
+         LIMIT 6`,
+        [userId]
+      );
 
-      const scoreProgression = (recentAttempts || []).map((att: any, idx: number) => {
-        const mock = Array.isArray(att.mocks) ? att.mocks[0] : att.mocks;
-        const res = Array.isArray(att.test_results) ? att.test_results[0] : att.test_results;
-        return {
-          label: mock?.mock_code || `Mock #${idx + 1}`,
-          title: mock?.title || "Mock Assessment",
-          score: Math.round(Number(res?.percentage || 0)),
-          date: att.submitted_at ? new Date(att.submitted_at).toLocaleDateString() : "",
-        };
-      });
-
-      // Subject mastery / weak areas breakdown
-      const { data: subjectStats } = await adminClient
-        .from("user_subject_performance")
-        .select("subject_name, accuracy_percentage, questions_attempted")
-        .eq("user_id", req.user.id)
-        .order("accuracy_percentage", { ascending: true })
-        .limit(5);
-
-      const weakAreas = (subjectStats || []).map((s: any) => ({
-        subject: s.subject_name,
-        accuracy: Math.round(Number(s.accuracy_percentage || 0)),
-        attempted: s.questions_attempted,
+      const scoreProgression = progressionRes.rows.map((att, idx) => ({
+        label: att.mock_code || `Mock #${idx + 1}`,
+        title: att.title || "Mock Assessment",
+        score: Math.round(Number(att.percentage || 0)),
+        date: att.submitted_at ? new Date(att.submitted_at).toLocaleDateString() : "",
       }));
 
-      // Active / upcoming live mocks
-      const { data: upcomingMocks } = await adminClient
-        .from("mocks")
-        .select("id, title, mock_code, duration_seconds, total_marks, status, created_at")
-        .eq("status", "live")
-        .in("target_role", ["student", "all"])
-        .order("created_at", { ascending: false })
-        .limit(4);
+      // 6. Weak areas breakdown (from subject performance if table exists, safe fallback)
+      let weakAreas: any[] = [];
+      try {
+        const weakRes = await query<{ subject_name: string; accuracy_percentage: number; questions_attempted: number }>(
+          `SELECT subject_name, accuracy_percentage, questions_attempted
+           FROM public.user_subject_performance
+           WHERE user_id = $1
+           ORDER BY accuracy_percentage ASC
+           LIMIT 5`,
+          [userId]
+        );
+        weakAreas = weakRes.rows.map((s) => ({
+          subject: s.subject_name,
+          accuracy: Math.round(Number(s.accuracy_percentage || 0)),
+          attempted: s.questions_attempted,
+        }));
+      } catch (_) {
+        weakAreas = [];
+      }
+
+      // 7. Active / upcoming live mocks
+      const upcomingRes = await query<{
+        id: string;
+        title: string;
+        mock_code: string;
+        duration_seconds: number;
+        total_marks: number;
+        status: string;
+        created_at: string;
+      }>(
+        `SELECT id, title, mock_code, duration_seconds, total_marks, status, created_at
+         FROM public.mocks
+         WHERE status = 'live' AND (target_role IS NULL OR target_role IN ('student', 'all'))
+         ORDER BY created_at DESC
+         LIMIT 4`
+      );
+
+      const stats = {
+        mocksTaken: completedCount,
+        avgScore,
+        timeSpent: `${hrs} hrs`,
+        xpPoints,
+        streakDays,
+        targetScore: 85,
+      };
+
+      const chartData = scoreProgression;
+      const schedule = upcomingRes.rows.map((m) => ({
+        id: m.id,
+        title: m.title,
+        dateText: m.created_at ? new Date(m.created_at).toLocaleDateString() : "Upcoming",
+      }));
 
       sendSuccess(res, {
+        stats,
+        chartData,
+        schedule,
         kpis: {
-          mocksCompleted: completedCount || 0,
+          mocksCompleted: completedCount,
           averageScore: avgScore,
           studyHours: hrs,
           xpPoints,
@@ -182,8 +237,8 @@ export class StudentController {
         },
         scoreProgression,
         weakAreas,
-        upcomingMocks: upcomingMocks || [],
-        entitlement: entitlement || { hasPremiumAccess: false, planName: "Free Tier" },
+        upcomingMocks: upcomingRes.rows,
+        entitlement,
       });
     } catch (err: any) {
       logger.error("[getDashboardSummary] Error:", err.message || err);

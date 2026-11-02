@@ -18,6 +18,12 @@ export interface VerifyOtpResult {
   message?: string;
   attemptsRemaining?: number;
   metadata?: Record<string, any>;
+  challengeId?: string;
+  isRecovery?: boolean;
+  userId?: string;
+  sessionId?: string;
+  sessionToken?: string;
+  expiresAt?: string;
 }
 
 export class OtpService {
@@ -42,13 +48,27 @@ export class OtpService {
   }
 
   /**
-   * Computes HMAC-SHA256 hash of the OTP using the server session secret and per-challenge salt.
+   * Computes HMAC-SHA256 hash of the OTP using the dedicated server-side OTP HMAC secret and per-challenge salt.
    */
   static hashOtp(otp: string, salt: string): string {
     return crypto
-      .createHmac("sha256", `${config.APP_SESSION_SECRET}:${salt}`)
+      .createHmac("sha256", `${config.OTP_HMAC_SECRET}:${salt}`)
       .update(otp)
       .digest("hex");
+  }
+
+  /**
+   * Constant-time string equality comparison to prevent timing leak attacks.
+   */
+  static timingSafeCompare(a: string, b: string): boolean {
+    try {
+      const bufA = Buffer.from(a, "utf8");
+      const bufB = Buffer.from(b, "utf8");
+      if (bufA.length !== bufB.length) return false;
+      return crypto.timingSafeEqual(bufA, bufB);
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -149,9 +169,9 @@ export class OtpService {
         };
       }
 
-      // 1. Fetch the active challenge's salt directly via pg.Pool
+      // 1. Fetch the active challenge's salt and hash directly via pg.Pool
       const { rows: challengeRows } = await query(
-        `SELECT id, salt, attempt_count, max_attempts, expires_at
+        `SELECT id, otp_hash, salt, attempt_count, max_attempts, expires_at
          FROM public.auth_otps
          WHERE LOWER(email) = $1
            AND purpose = $2
@@ -163,6 +183,80 @@ export class OtpService {
       );
 
       if (challengeRows.length === 0) {
+        // Safe Idempotent Session Recovery:
+        // If a verification succeeded but network response was dropped/delayed,
+        // recognize identical correct submission within 60-second grace window
+        const { rows: recoveryRows } = await query<{
+          id: string;
+          otp_hash: string;
+          salt: string;
+          consumed_at: string;
+          metadata: Record<string, any>;
+        }>(
+          `SELECT id, otp_hash, salt, consumed_at, metadata
+           FROM public.auth_otps
+           WHERE LOWER(email) = $1
+             AND purpose = $2
+             AND consumed_at IS NOT NULL
+             AND consumed_at >= (NOW() - INTERVAL '60 seconds')
+             AND invalidated_at IS NULL
+           ORDER BY consumed_at DESC
+           LIMIT 1`,
+          [normalizedEmail, purpose]
+        );
+
+        if (recoveryRows.length > 0) {
+          const recentChallenge = recoveryRows[0];
+          let hashToCheck = this.hashOtp(cleanToken, recentChallenge.salt);
+          let isMatch = this.timingSafeCompare(hashToCheck, recentChallenge.otp_hash);
+
+          if (!isMatch && config.APP_SESSION_SECRET) {
+            const legacyDerivedSecret = crypto
+              .createHmac("sha256", config.APP_SESSION_SECRET)
+              .update("prefix4mock-otp-hmac-isolated-salt-v1")
+              .digest("hex");
+            const legacyHash1 = crypto
+              .createHmac("sha256", `${legacyDerivedSecret}:${recentChallenge.salt}`)
+              .update(cleanToken)
+              .digest("hex");
+            const legacyHash2 = crypto
+              .createHmac("sha256", `${config.APP_SESSION_SECRET}:${recentChallenge.salt}`)
+              .update(cleanToken)
+              .digest("hex");
+
+            if (
+              this.timingSafeCompare(legacyHash1, recentChallenge.otp_hash) ||
+              this.timingSafeCompare(legacyHash2, recentChallenge.otp_hash)
+            ) {
+              isMatch = true;
+            }
+          }
+
+          if (isMatch && recentChallenge.metadata?.session_id && recentChallenge.metadata?.user_id) {
+            // Verify session is active and not revoked
+            const { rows: sessionRows } = await query<{ id: string; expires_at: string }>(
+              `SELECT id, expires_at 
+               FROM public.user_sessions 
+               WHERE id = $1 AND revoked_at IS NULL AND expires_at > NOW()`,
+              [recentChallenge.metadata.session_id]
+            );
+
+            if (sessionRows.length > 0) {
+              logger.info(`[OtpService] Idempotent session recovery granted for challenge ${recentChallenge.id}`);
+              return {
+                success: true,
+                isRecovery: true,
+                challengeId: recentChallenge.id,
+                userId: recentChallenge.metadata.user_id,
+                sessionId: recentChallenge.metadata.session_id,
+                sessionToken: recentChallenge.metadata.session_token,
+                expiresAt: recentChallenge.metadata.expires_at,
+                metadata: recentChallenge.metadata,
+              };
+            }
+          }
+        }
+
         return {
           success: false,
           error: "invalid_or_expired",
@@ -172,13 +266,37 @@ export class OtpService {
 
       const activeChallenge = challengeRows[0];
 
-      // Compute hash with retrieved challenge salt
-      const calculatedHash = this.hashOtp(cleanToken, activeChallenge.salt);
+      // 1. Primary hash computation with dedicated server OTP_HMAC_SECRET
+      let hashToConsume = this.hashOtp(cleanToken, activeChallenge.salt);
+      const isPrimaryMatch = this.timingSafeCompare(hashToConsume, activeChallenge.otp_hash);
 
-      // 2. Consume OTP via atomic RPC in PostgreSQL
+      // 2. Safe Key Rotation Fallback: If an OTP was issued immediately prior to secret rotation,
+      // verify against legacy HMAC hash during the 5-minute TTL transition window
+      if (!isPrimaryMatch && config.APP_SESSION_SECRET) {
+        const legacyDerivedSecret = crypto
+          .createHmac("sha256", config.APP_SESSION_SECRET)
+          .update("prefix4mock-otp-hmac-isolated-salt-v1")
+          .digest("hex");
+        const legacyHash1 = crypto
+          .createHmac("sha256", `${legacyDerivedSecret}:${activeChallenge.salt}`)
+          .update(cleanToken)
+          .digest("hex");
+        const legacyHash2 = crypto
+          .createHmac("sha256", `${config.APP_SESSION_SECRET}:${activeChallenge.salt}`)
+          .update(cleanToken)
+          .digest("hex");
+
+        if (this.timingSafeCompare(legacyHash1, activeChallenge.otp_hash)) {
+          hashToConsume = legacyHash1;
+        } else if (this.timingSafeCompare(legacyHash2, activeChallenge.otp_hash)) {
+          hashToConsume = legacyHash2;
+        }
+      }
+
+      // 3. Consume OTP via atomic RPC in PostgreSQL
       const { rows: verifyRows } = await query<{ result: any }>(
         `SELECT public.verify_and_consume_backend_otp($1, $2, $3) AS result`,
-        [normalizedEmail, purpose, calculatedHash]
+        [normalizedEmail, purpose, hashToConsume]
       );
 
       const res = verifyRows[0]?.result;
@@ -192,6 +310,7 @@ export class OtpService {
 
       return {
         success: Boolean(res.success),
+        challengeId: res.challenge_id || activeChallenge?.id,
         error: res.error,
         message: res.message,
         attemptsRemaining: res.attempts_remaining,

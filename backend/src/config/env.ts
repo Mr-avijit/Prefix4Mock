@@ -1,5 +1,6 @@
 import dotenv from "dotenv";
 import path from "path";
+import crypto from "crypto";
 
 // Load backend .env file robustly whether executed from repo root or backend folder
 dotenv.config({ path: path.resolve(__dirname, "../../.env") });
@@ -34,6 +35,7 @@ export interface BackendConfig {
   JWT_REFRESH_PEPPER: string;
   JWT_REFRESH_TTL: string;
   JWT_REFRESH_ABSOLUTE_TTL: string;
+  OTP_HMAC_SECRET: string;
   JWT_ISSUER: string;
   JWT_AUDIENCE: string;
   BACKEND_URL: string;
@@ -71,6 +73,14 @@ export const config: BackendConfig = {
   JWT_REFRESH_PEPPER: process.env.JWT_REFRESH_PEPPER || "prefix4mock-refresh-pepper-secret-key-at-least-32chars!",
   JWT_REFRESH_TTL: process.env.JWT_REFRESH_TTL || "7d",
   JWT_REFRESH_ABSOLUTE_TTL: process.env.JWT_REFRESH_ABSOLUTE_TTL || "30d",
+  OTP_HMAC_SECRET:
+    process.env.OTP_HMAC_SECRET ||
+    (process.env.NODE_ENV === "production"
+      ? ""
+      : crypto
+          .createHmac("sha256", process.env.APP_SESSION_SECRET || "prefix4mock-dev-fallback-secret-key-32chars")
+          .update("prefix4mock-otp-hmac-isolated-salt-v1")
+          .digest("hex")),
   JWT_ISSUER: process.env.JWT_ISSUER || "prefix4mock-api",
   JWT_AUDIENCE: process.env.JWT_AUDIENCE || "prefix4mock-client",
 };
@@ -89,6 +99,9 @@ export function validateEnv() {
   }
   if (!config.APP_SESSION_SECRET || config.APP_SESSION_SECRET.length < 32) {
     missing.push("APP_SESSION_SECRET (must be >= 32 characters)");
+  }
+  if (!config.OTP_HMAC_SECRET || config.OTP_HMAC_SECRET.length < 32) {
+    missing.push("OTP_HMAC_SECRET (must be >= 32 characters)");
   }
 
   const smtpUser = config.GMAIL_SMTP_USER;

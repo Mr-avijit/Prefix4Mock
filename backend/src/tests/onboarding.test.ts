@@ -390,6 +390,7 @@ async function runOnboardingTests() {
     console.log("  ALL ONBOARDING & ACCESS TESTS PASSED (8/8 SUITES)");
     console.log("=======================================================\n");
 
+    process.exit(0);
   } catch (err: any) {
     console.error("❌ Test failed:", err);
     process.exit(1);

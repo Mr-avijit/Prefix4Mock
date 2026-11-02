@@ -674,4 +674,157 @@ export class AdminController {
       sendError(res, err.message || "Failed to update driver configuration", 500);
     }
   }
+
+  static async getDashboardSummary(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user || req.user.role !== "admin") {
+        sendError(res, "Access denied: Administrative privileges required.", 403);
+        return;
+      }
+
+      // Query real PostgreSQL statistics via pg.Pool
+      const usersRes = await query("SELECT count(*)::int as count FROM public.users");
+      const expertsRes = await query(
+        "SELECT count(DISTINCT ur.user_id)::int as count FROM public.user_roles ur JOIN public.roles r ON ur.role_id = r.id WHERE r.code = $1",
+        ["expert"]
+      );
+      const aspirantsRes = await query(
+        "SELECT count(DISTINCT ur.user_id)::int as count FROM public.user_roles ur JOIN public.roles r ON ur.role_id = r.id WHERE r.code = $1",
+        ["aspirant"]
+      );
+      const pendingApprovalsRes = await query(
+        "SELECT count(*)::int as count FROM public.users WHERE account_status = $1",
+        ["pending"]
+      );
+      const pendingExpertsRes = await query(
+        "SELECT count(DISTINCT u.id)::int as count FROM public.users u JOIN public.user_roles ur ON u.id = ur.user_id JOIN public.roles r ON ur.role_id = r.id WHERE u.account_status = $1 AND r.code = $2",
+        ["pending", "expert"]
+      );
+      const pendingAspirantsRes = await query(
+        "SELECT count(DISTINCT u.id)::int as count FROM public.users u JOIN public.user_roles ur ON u.id = ur.user_id JOIN public.roles r ON ur.role_id = r.id WHERE u.account_status = $1 AND r.code = $2",
+        ["pending", "aspirant"]
+      );
+
+      const questionsRes = await query(
+        "SELECT count(*)::int as total, count(*) FILTER (WHERE status = $1)::int as approved, count(*) FILTER (WHERE status = $2)::int as pending, count(*) FILTER (WHERE status = $3)::int as draft, count(*) FILTER (WHERE status = $4)::int as rejected FROM public.questions",
+        ["approved", "pending_review", "draft", "rejected"]
+      );
+      const mocksRes = await query(
+        "SELECT count(*)::int as total, count(*) FILTER (WHERE status = $1)::int as live, count(*) FILTER (WHERE status = $2)::int as scheduled, count(*) FILTER (WHERE status = $3)::int as approved FROM public.mocks",
+        ["live", "scheduled", "approved"]
+      );
+      const todaySessions = await query(
+        "SELECT count(*)::int as count FROM public.test_sessions WHERE status IN ($1, $2) AND submitted_at >= CURRENT_DATE",
+        ["submitted", "force_submitted"]
+      );
+
+      // 7-day registration growth distribution
+      const growthRes = await query(`
+        WITH days AS (
+          SELECT generate_series(
+            date_trunc('day', NOW() - INTERVAL '6 days'),
+            date_trunc('day', NOW()),
+            '1 day'::interval
+          ) AS day
+        )
+        SELECT 
+          to_char(d.day, 'Dy') as name,
+          count(DISTINCT u_exp.id)::int as "Experts",
+          count(DISTINCT u_asp.id)::int as "Aspirants"
+        FROM days d
+        LEFT JOIN public.users u_exp ON date_trunc('day', u_exp.created_at) = d.day 
+          AND EXISTS (
+            SELECT 1 FROM public.user_roles ur 
+            JOIN public.roles r ON ur.role_id = r.id 
+            WHERE ur.user_id = u_exp.id AND r.code = 'expert'
+          )
+        LEFT JOIN public.users u_asp ON date_trunc('day', u_asp.created_at) = d.day 
+          AND EXISTS (
+            SELECT 1 FROM public.user_roles ur 
+            JOIN public.roles r ON ur.role_id = r.id 
+            WHERE ur.user_id = u_asp.id AND r.code = 'aspirant'
+          )
+        GROUP BY d.day
+        ORDER BY d.day ASC;
+      `);
+
+      const stats = {
+        totalUsers: usersRes.rows[0]?.count || 0,
+        expertsCount: expertsRes.rows[0]?.count || 0,
+        aspirantsCount: aspirantsRes.rows[0]?.count || 0,
+        totalQuestions: questionsRes.rows[0]?.total || 0,
+        pendingApprovals: pendingApprovalsRes.rows[0]?.count || 0,
+        pendingExperts: pendingExpertsRes.rows[0]?.count || 0,
+        pendingAspirants: pendingAspirantsRes.rows[0]?.count || 0,
+        activeExams: mocksRes.rows[0]?.total || 0,
+        approvedQuestions: questionsRes.rows[0]?.approved || 0,
+        pendingQuestions: questionsRes.rows[0]?.pending || 0,
+        draftQuestions: questionsRes.rows[0]?.draft || 0,
+        rejectedQuestions: questionsRes.rows[0]?.rejected || 0,
+        liveExams: mocksRes.rows[0]?.live || 0,
+        scheduledExams: mocksRes.rows[0]?.scheduled || 0,
+        pausedExams: 0,
+        completedExamsToday: todaySessions.rows[0]?.count || 0,
+      };
+
+      sendSuccess(res, { stats, growthData: growthRes.rows }, "Admin dashboard summary loaded successfully");
+    } catch (err: any) {
+      logger.error("[AdminController.getDashboardSummary] Error:", err.message || err);
+      sendError(res, "Failed to load admin dashboard summary", 500);
+    }
+  }
+
+  static async approveUser(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user || req.user.role !== "admin") {
+        sendError(res, "Access denied: Administrative privileges required.", 403);
+        return;
+      }
+
+      const { id } = req.params;
+      const { action } = req.body;
+      if (!id || (action !== "approve" && action !== "reject")) {
+        sendError(res, "Valid user ID and action ('approve' | 'reject') are required", 400);
+        return;
+      }
+
+      const targetStatus = action === "approve" ? "approved" : "rejected";
+
+      // Atomic update in PostgreSQL
+      const updateRes = await query(
+        `UPDATE public.users SET account_status = $1, updated_at = NOW() WHERE id = $2 RETURNING id, email, account_status`,
+        [targetStatus, id]
+      );
+
+      if (updateRes.rows.length === 0) {
+        sendError(res, "User not found", 404);
+        return;
+      }
+
+      // If user has an expert profile, update verification status too
+      if (action === "approve") {
+        await query(
+          `UPDATE public.expert_profiles SET verification_status = 'approved', updated_at = NOW() WHERE user_id = $1`,
+          [id]
+        );
+      } else {
+        await query(
+          `UPDATE public.expert_profiles SET verification_status = 'rejected', updated_at = NOW() WHERE user_id = $1`,
+          [id]
+        );
+      }
+
+      // Record audit log
+      await query(
+        `INSERT INTO public.audit_logs (actor_user_id, action, resource_type, resource_id, metadata)
+         VALUES ($1, $2, 'user', $3, $4)`,
+        [req.user.id, action === "approve" ? "APPROVE_USER" : "REJECT_USER", id, JSON.stringify({ targetStatus })]
+      );
+
+      sendSuccess(res, { user: updateRes.rows[0] }, `User application ${action}d successfully`);
+    } catch (err: any) {
+      logger.error("[AdminController.approveUser] Error:", err.message || err);
+      sendError(res, "Failed to update user approval status", 500);
+    }
+  }
 }

@@ -2,6 +2,7 @@
 
 import { createClient, createAdminClient, getAuthenticatedUser } from "@/lib/supabase/server";
 import { EmailService } from "@/lib/services/email.service";
+import { logger } from "@/lib/logger";
 
 
 export interface UserListFilters {
@@ -126,7 +127,7 @@ export async function getFilterOptions() {
       exams: exams || [],
     };
   } catch (error: any) {
-    console.error("[getFilterOptions] error:", error);
+    logger.error("[getFilterOptions] error:", error);
     return { success: false, error: error.message };
   }
 }
@@ -375,7 +376,7 @@ export async function getUsersList(params: UserListParams) {
       totalCount: count || 0,
     };
   } catch (error: any) {
-    console.error("[getUsersList] error:", error);
+    logger.error("[getUsersList] error:", error);
     return { success: false, error: error.message || "Failed to load users from database." };
   }
 }
@@ -513,7 +514,7 @@ export async function createUser(data: {
 
     return { success: true, userId };
   } catch (error: any) {
-    console.error("[createUser] error:", error);
+    logger.error("[createUser] error:", error);
     return { success: false, error: error.message || "Failed to create new user record." };
   }
 }
@@ -586,7 +587,7 @@ export async function updateUser(userId: string, data: {
     });
 
     if (authError) {
-      console.warn("Auth sync update warning:", authError.message);
+      logger.warn("Auth sync update warning:", authError.message);
     }
 
     // 2. Update public.users
@@ -664,22 +665,22 @@ export async function updateUser(userId: string, data: {
     if (currentUser?.email) {
       if (shouldSendApprovalEmail) {
         EmailService.sendAccountApprovalEmail(userId, currentUser.email).catch((err) => {
-          console.error("[updateUser] Background approval email failed:", err);
+          logger.error("[updateUser] Background approval email failed:", err);
         });
       } else if (data.account_status === "suspended") {
         EmailService.sendAccountSuspensionEmail(userId, currentUser.email, "Administrative profile update suspension").catch((err) => {
-          console.error("[updateUser] Background suspension email failed:", err);
+          logger.error("[updateUser] Background suspension email failed:", err);
         });
       } else if (data.account_status === "blocked") {
         EmailService.sendAccountBlockedEmail(userId, currentUser.email).catch((err) => {
-          console.error("[updateUser] Background blocked email failed:", err);
+          logger.error("[updateUser] Background blocked email failed:", err);
         });
       }
     }
 
     return { success: true };
   } catch (error: any) {
-    console.error("[updateUser] error:", error);
+    logger.error("[updateUser] error:", error);
     return { success: false, error: error.message || "Failed to update user record." };
   }
 }
@@ -723,22 +724,22 @@ export async function updateUserStatus(userId: string, status: "active" | "suspe
     if (currentUser?.email) {
       if (shouldSendApprovalEmail) {
         EmailService.sendAccountApprovalEmail(userId, currentUser.email).catch((err) => {
-          console.error("[updateUserStatus] Background approval email failed:", err);
+          logger.error("[updateUserStatus] Background approval email failed:", err);
         });
       } else if (status === "suspended") {
         EmailService.sendAccountSuspensionEmail(userId, currentUser.email, "Administrative status suspension").catch((err) => {
-          console.error("[updateUserStatus] Background suspension email failed:", err);
+          logger.error("[updateUserStatus] Background suspension email failed:", err);
         });
       } else if (status === "blocked") {
         EmailService.sendAccountBlockedEmail(userId, currentUser.email).catch((err) => {
-          console.error("[updateUserStatus] Background blocked email failed:", err);
+          logger.error("[updateUserStatus] Background blocked email failed:", err);
         });
       }
     }
 
     return { success: true };
   } catch (error: any) {
-    console.error("[updateUserStatus] error:", error);
+    logger.error("[updateUserStatus] error:", error);
     return { success: false, error: error.message || "Failed to update user status." };
   }
 }
@@ -760,7 +761,7 @@ export async function deleteUser(userId: string) {
 
     return { success: true };
   } catch (error: any) {
-    console.error("[deleteUser] error:", error);
+    logger.error("[deleteUser] error:", error);
     return { success: false, error: error.message || "Failed to delete user." };
   }
 }

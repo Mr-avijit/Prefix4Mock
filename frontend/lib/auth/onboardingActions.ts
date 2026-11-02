@@ -70,11 +70,52 @@ export interface TaxonomyItem {
   exam_type?: string;
 }
 
+export interface StateItem {
+  id: string;
+  name: string;
+  code: string;
+  country?: string;
+}
+
+export interface DistrictItem {
+  id: string;
+  name: string;
+  code: string;
+  state_id: string;
+}
+
+export interface StreamItem {
+  id: string;
+  name: string;
+  code: string;
+  description?: string;
+  min_class_sort_order?: number;
+  max_class_sort_order?: number;
+}
+
+export interface PrepItem {
+  id: string;
+  label: string;
+  description?: string;
+}
+
+export interface LanguageItem {
+  id: string;
+  code: string;
+  name: string;
+  native_name?: string;
+}
+
 export interface OnboardingTaxonomyData {
   classes: TaxonomyItem[];
   boards: TaxonomyItem[];
   subjects: TaxonomyItem[];
   exams: TaxonomyItem[];
+  states?: StateItem[];
+  streams?: StreamItem[];
+  languages?: LanguageItem[];
+  preparationLevels?: PrepItem[];
+  preparationModes?: PrepItem[];
 }
 
 // ─── Helper: Auth Headers for Backend Fetch ───────────────────────────────────
@@ -118,6 +159,133 @@ export async function getOnboardingTaxonomyAction(): Promise<{
   } catch (err: any) {
     console.error("[getOnboardingTaxonomyAction] Error:", err.message || err);
     return { success: false, error: err.message || "Failed to load academic taxonomy." };
+  }
+}
+
+// ─── Dynamic States Action ────────────────────────────────────────────────────
+
+export async function getStatesAction(): Promise<{
+  success: boolean;
+  data?: StateItem[];
+  error?: string;
+}> {
+  try {
+    const backendOrigin = getCanonicalBackendOrigin();
+    const headers = await getBackendAuthHeaders();
+
+    const res = await fetch(`${backendOrigin}/api/taxonomy/states`, {
+      method: "GET",
+      headers,
+      cache: "no-store",
+    });
+
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      return { success: false, error: json.error || "Failed to load states." };
+    }
+    return { success: true, data: json.data || [] };
+  } catch (err: any) {
+    console.error("[getStatesAction] Error:", err.message || err);
+    return { success: false, error: err.message || "Failed to load states." };
+  }
+}
+
+// ─── Dynamic Districts Action (Filtered by State) ─────────────────────────────
+
+export async function getDistrictsAction(
+  stateId?: string,
+  stateName?: string
+): Promise<{
+  success: boolean;
+  data?: DistrictItem[];
+  error?: string;
+}> {
+  try {
+    const backendOrigin = getCanonicalBackendOrigin();
+    const headers = await getBackendAuthHeaders();
+
+    const params = new URLSearchParams();
+    if (stateId) params.set("stateId", stateId);
+    if (stateName) params.set("stateName", stateName);
+
+    const res = await fetch(`${backendOrigin}/api/taxonomy/districts?${params.toString()}`, {
+      method: "GET",
+      headers,
+      cache: "no-store",
+    });
+
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      return { success: false, error: json.error || "Failed to load districts." };
+    }
+    return { success: true, data: json.data || [] };
+  } catch (err: any) {
+    console.error("[getDistrictsAction] Error:", err.message || err);
+    return { success: false, error: err.message || "Failed to load districts." };
+  }
+}
+
+// ─── Dynamic Streams Action (Filtered by Class) ───────────────────────────────
+
+export async function getStreamsAction(
+  classId?: string,
+  classSortOrder?: number
+): Promise<{
+  success: boolean;
+  data?: StreamItem[];
+  error?: string;
+}> {
+  try {
+    const backendOrigin = getCanonicalBackendOrigin();
+    const headers = await getBackendAuthHeaders();
+
+    const params = new URLSearchParams();
+    if (classId) params.set("classId", classId);
+    if (classSortOrder !== undefined) params.set("classSortOrder", String(classSortOrder));
+
+    const res = await fetch(`${backendOrigin}/api/taxonomy/academic-streams?${params.toString()}`, {
+      method: "GET",
+      headers,
+      cache: "no-store",
+    });
+
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      return { success: false, error: json.error || "Failed to load academic streams." };
+    }
+    return { success: true, data: json.data || [] };
+  } catch (err: any) {
+    console.error("[getStreamsAction] Error:", err.message || err);
+    return { success: false, error: err.message || "Failed to load academic streams." };
+  }
+}
+
+// ─── Dynamic Blocks / Localities Action (Filtered by District) ────────────────
+
+export async function getBlocksAction(district: string): Promise<{
+  success: boolean;
+  data?: string[];
+  error?: string;
+}> {
+  try {
+    const backendOrigin = getCanonicalBackendOrigin();
+    const headers = await getBackendAuthHeaders();
+
+    const params = new URLSearchParams({ district });
+    const res = await fetch(`${backendOrigin}/api/taxonomy/blocks?${params.toString()}`, {
+      method: "GET",
+      headers,
+      cache: "no-store",
+    });
+
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      return { success: false, error: json.error || "Failed to load blocks." };
+    }
+    return { success: true, data: json.data || [] };
+  } catch (err: any) {
+    console.error("[getBlocksAction] Error:", err.message || err);
+    return { success: false, error: err.message || "Failed to load blocks." };
   }
 }
 

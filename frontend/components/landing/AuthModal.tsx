@@ -46,6 +46,7 @@ import {
   Phone as PhoneLucide,
   Calendar as CalendarLucide,
   MapPin as MapPinLucide,
+  Clock,
 } from "lucide-react";
 import { PremiumInput, VerifiedInput, PremiumSelect } from "@/components/ui/premium-input";
 import { PUBLIC_ENV } from "@/lib/constants/env";
@@ -61,6 +62,7 @@ import {
   deleteRegistrationDraft,
   getRegistrationStatusAction,
 } from "@/lib/auth/actions";
+import { getStatesAction } from "@/lib/auth/onboardingActions";
 import { useAuth } from "@/hooks/useAuth";
 import {
   InputOTP,
@@ -68,6 +70,7 @@ import {
   InputOTPSlot,
   REGEXP_ONLY_DIGITS,
 } from "@/components/ui/interfaces-input-otp";
+import { logger } from "@/lib/logger";
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -232,29 +235,6 @@ function formatCountdown(seconds: number): string {
   const secs = Math.max(0, seconds) % 60;
   return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
 }
-
-const INDIAN_STATES = [
-  "Andhra Pradesh",
-  "Assam",
-  "Bihar",
-  "Chhattisgarh",
-  "Delhi NCR",
-  "Gujarat",
-  "Haryana",
-  "Jharkhand",
-  "Karnataka",
-  "Kerala",
-  "Madhya Pradesh",
-  "Maharashtra",
-  "Odisha",
-  "Punjab",
-  "Rajasthan",
-  "Tamil Nadu",
-  "Telangana",
-  "Uttar Pradesh",
-  "West Bengal",
-  "Other / Outside India",
-];
 
 const GENDER_OPTIONS = [
   { value: "male", label: "Male", icon: User },
@@ -453,14 +433,35 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
   const { user, isRegistered, registrationDraftExists, refreshSession, logout, accountStatus, profile, roles, authResolutionStatus, accountAccessState, onboardingCompleted } = useAuth();
   const router = useRouter();
 
+  const LAST_AUTH_METHOD_KEY = "prefix4mock:last-used-auth-method";
+  const LEGACY_LAST_AUTH_KEY = "prefix4mock-last-auth-method";
+
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [lastUsedMethod, setLastUsedMethod] = useState<"google" | "email_otp" | "phone_otp" | null>(null);
+  const [availableStates, setAvailableStates] = useState<string[]>([]);
 
-  // Read stored method client-safely
+  useEffect(() => {
+    let mounted = true;
+    getStatesAction().then((res) => {
+      if (mounted && res.success && res.data && res.data.length > 0) {
+        const stateNames = res.data.map((s) => s.name);
+        setAvailableStates(stateNames);
+        setStateName((prev) => {
+          if (prev) return prev;
+          return stateNames.find((s) => s.toLowerCase().includes("west bengal")) || stateNames[0];
+        });
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // Read stored method client-safely on modal open and mount
   useEffect(() => {
     if (!isOpen) return;
     try {
-      const stored = localStorage.getItem("prefix4mock-last-auth-method");
+      const stored = localStorage.getItem(LAST_AUTH_METHOD_KEY) || localStorage.getItem(LEGACY_LAST_AUTH_KEY);
       if (stored === "google" || stored === "email_otp" || stored === "phone_otp") {
         setLastUsedMethod(stored);
       } else {
@@ -472,10 +473,12 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
   // Synchronize storage changes across tabs
   useEffect(() => {
     const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === "prefix4mock-last-auth-method") {
+      if (e.key === LAST_AUTH_METHOD_KEY || e.key === LEGACY_LAST_AUTH_KEY) {
         const val = e.newValue;
-        if (val === "google" || val === "email_otp" || val === "phone_otp" || val === null) {
-          setLastUsedMethod(val as any);
+        if (val === "google" || val === "email_otp" || val === "phone_otp") {
+          setLastUsedMethod(val);
+        } else {
+          setLastUsedMethod(null);
         }
       }
     };
@@ -496,6 +499,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
   const [signupStep, setSignupStep] = useState<1 | 2 | 3 | 4>(1);
   const [draftSaveStatus, setDraftSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const isSubmittingRef = useRef(false);
+  const isVerifyingOtpRef = useRef(false);
   const autosaveTimerRef = useRef<NodeJS.Timeout | null>(null);
   const isDraftLoadedRef = useRef(false);
 
@@ -632,7 +636,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
       }
       return { success: false };
     } catch (err) {
-      console.error("Failed to load registration draft:", err);
+      logger.error("Failed to load registration draft");
       return { success: false };
     }
   }, []);
@@ -660,6 +664,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
           district: district.trim(),
           pincode: pincode.trim(),
           legalState,
+          clientTimestamp: Date.now(),
         };
         const res = await saveRegistrationDraft(signupStep, payload);
         if (res.success) {
@@ -668,7 +673,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
           setDraftSaveStatus("error");
         }
       } catch (err) {
-        console.error("[Autosave] Failed:", err);
+        logger.error("[Autosave] Failed to persist draft");
         setDraftSaveStatus("error");
       }
     }, 800);
@@ -859,10 +864,10 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
     };
   }, [isOpen, user, mode, signupStep, fullName, dob]);
 
-  // Timers for OTP
+  // Timers for OTP (Guarded to only expire during active contact/otp-entry view)
   useEffect(() => {
     let interval: NodeJS.Timeout;
-    if (timeLeft > 0) {
+    if (timeLeft > 0 && otpState === "otp-entry") {
       interval = setInterval(() => {
         setTimeLeft((prev) => {
           if (prev <= 1) {
@@ -875,7 +880,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
       }, 1000);
     }
     return () => clearInterval(interval);
-  }, [timeLeft]);
+  }, [timeLeft, otpState]);
 
   useEffect(() => {
     let interval: NodeJS.Timeout;
@@ -977,14 +982,17 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
     }
   };
 
-  // OTP Verify
+  // OTP Verify with synchronous in-flight lock & state machine protection
   const handleVerifyOtp = async (tokenToVerify?: string) => {
+    if (isVerifyingOtpRef.current) return;
+
     const code = tokenToVerify || loginOtp;
     if (!code || code.length < otpLength) {
       setInlineError(`Please enter the complete ${otpLength}-digit verification code.`);
       return;
     }
 
+    isVerifyingOtpRef.current = true;
     setOtpState("verifying");
     setIsLoading(true);
     setLoadingText("Verifying code...");
@@ -997,28 +1005,61 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
       target = cleanAndValidatePhone(target, countryCode).normalized;
     }
 
+    let verifySuccess = false;
+    let authRes: any = null;
+
     try {
-      const res = isEmail
+      authRes = isEmail
         ? await verifyEmailOtp(target, code, mode === "signup" ? "signup" : "signin")
         : await verifyPhoneOtp(target, code);
 
-      setIsLoading(false);
+      if (authRes && authRes.success) {
+        verifySuccess = true;
+      } else {
+        setLoginOtp(""); // Clear invalid code only
+        setOtpState("otp-entry"); // Keep view stable on OTP screen
+        const errMessage = authRes?.error || "Invalid or expired verification code.";
+        setInlineError(errMessage);
+        toast.error(errMessage);
+        return;
+      }
+    } catch (err: any) {
+      setLoginOtp("");
+      setOtpState("otp-entry");
+      setInlineError("Verification failed due to a server connection error. Please try again.");
+      toast.error("Verification failed due to a server connection error.");
+      return;
+    } finally {
+      if (!verifySuccess) {
+        setIsLoading(false);
+        isVerifyingOtpRef.current = false;
+      }
+    }
 
-      if (res.success) {
-        // Save persistent last used auth method immediately
-        const method = isEmail ? "email_otp" : "phone_otp";
-        try {
-          localStorage.setItem("prefix4mock-last-auth-method", method);
-          setLastUsedMethod(method);
-        } catch (_) {}
+    // ─── Post-Verification Session Synchronization & Routing ───
+    // At this stage, identity verification has succeeded 100%. Never show false OTP errors here.
+    try {
+      setTimeLeft(0);
 
+      // Save persistent last used auth method immediately upon verified successful authentication
+      const method = isEmail ? "email_otp" : "phone_otp";
+      try {
+        localStorage.setItem(LAST_AUTH_METHOD_KEY, method);
+        localStorage.setItem(LEGACY_LAST_AUTH_KEY, method);
+        setLastUsedMethod(method);
+      } catch (_) {}
+
+      setOtpState("authenticated");
+      setVerifiedContact(target);
+      setVerifiedProvider(isEmail ? "email" : "phone");
+      toast.success("Identity verified successfully!");
+
+      try {
         await refreshSession();
-        setOtpState("authenticated");
-        setVerifiedContact(target);
-        setVerifiedProvider(isEmail ? "email" : "phone");
-        toast.success("Identity verified successfully!");
+      } catch (_) {}
 
-        if (mode === "signin") {
+      if (mode === "signin") {
+        try {
           // Authoritatively resolve registration state from backend via pg.Pool
           const statusRes = await getRegistrationStatusAction();
 
@@ -1075,25 +1116,17 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
               return;
             }
           }
+        } catch (_) {}
 
-          onClose();
-          router.push("/");
-        } else {
-          // Sign Up: Advance to Step 2 (Personal Details)
-          setSignupStep(2);
-        }
+        onClose();
+        router.push("/");
       } else {
-        setLoginOtp(""); // Clear invalid code only
-        setOtpState("otp-entry"); // Keep view stable on OTP screen
-        setInlineError(res.error || "Invalid or expired verification code.");
-        toast.error(res.error || "Invalid or expired verification code.");
+        // Sign Up: Advance to Step 2 (Personal Details)
+        setSignupStep(2);
       }
-    } catch {
+    } finally {
       setIsLoading(false);
-      setLoginOtp("");
-      setOtpState("otp-entry");
-      setInlineError("Verification failed due to a server connection error.");
-      toast.error("Verification failed due to a server connection error.");
+      isVerifyingOtpRef.current = false;
     }
   };
 
@@ -1125,37 +1158,43 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
               </div>
 
               {/* Google OAuth Button */}
-              <button
-                type="button"
-                onClick={handleGoogleSignIn}
-                disabled={isLoading}
-                aria-busy={isLoading}
-                className="w-full py-3 px-4 bg-background/90 hover:bg-card border border-border hover:border-blue-500/40 rounded-xl text-xs font-semibold text-foreground dark:hover:text-white transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-blue-500/10 flex items-center justify-center gap-2.5 group cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {isLoading && loadingText.includes("Google") ? (
-                  <div className="flex items-center gap-2 text-blue-400">
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Connecting to Google...</span>
-                  </div>
-                ) : (
-                  <>
-                    <svg className="w-4 h-4 group-hover:scale-105 transition-transform" viewBox="0 0 24 24">
-                      <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-                      <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-                      <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
-                      <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
-                    </svg>
-                    <span className="whitespace-nowrap">
-                      {flowMode === "signin" ? "Continue with Google" : "Verify with Google"}
-                    </span>
-                    {lastUsedMethod === "google" && (
-                      <span className="inline-flex items-center rounded-full px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wider bg-blue-500/10 text-blue-400 border border-blue-500/20 ml-2 shrink-0">
-                        Last used
-                      </span>
-                    )}
-                  </>
+              <div className="relative w-full">
+                {lastUsedMethod === "google" && (
+                  <span
+                    className="absolute -top-2.5 right-3 z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-blue-600/20 text-blue-300 dark:text-blue-200 border border-blue-500/40 backdrop-blur-md shadow-[0_0_10px_rgba(59,130,246,0.25)] pointer-events-none animate-in fade-in zoom-in-95 duration-200"
+                    aria-label="Last used authentication method: Google"
+                  >
+                    <Clock className="w-2.5 h-2.5 text-blue-400 shrink-0" />
+                    <span>Last used</span>
+                  </span>
                 )}
-              </button>
+                <button
+                  type="button"
+                  onClick={handleGoogleSignIn}
+                  disabled={isLoading}
+                  aria-busy={isLoading}
+                  className="w-full py-3 px-4 bg-background/90 hover:bg-card border border-border hover:border-blue-500/40 rounded-xl text-xs font-semibold text-foreground dark:hover:text-white transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-blue-500/10 flex items-center justify-center gap-2.5 group cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {isLoading && loadingText.includes("Google") ? (
+                    <div className="flex items-center gap-2 text-blue-400">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Connecting to Google...</span>
+                    </div>
+                  ) : (
+                    <>
+                      <svg className="w-4 h-4 group-hover:scale-105 transition-transform shrink-0" viewBox="0 0 24 24">
+                        <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                        <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                        <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
+                        <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
+                      </svg>
+                      <span className="whitespace-nowrap">
+                        {flowMode === "signin" ? "Continue with Google" : "Verify with Google"}
+                      </span>
+                    </>
+                  )}
+                </button>
+              </div>
 
               {/* Centered Divider "OR" */}
               <div className="relative flex items-center justify-center w-full my-3 gap-3">
@@ -1168,47 +1207,59 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
 
               {/* Method Selection Buttons: Email OTP & Phone OTP */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full">
-                <button
-                  type="button"
-                  onMouseEnter={() => emailToggleRef.current?.startAnimation?.()}
-                  onMouseLeave={() => emailToggleRef.current?.stopAnimation?.()}
-                  onClick={() => {
-                    setAuthMethod("email");
-                    setAuthScreenDirection("forward");
-                    setAuthScreen("email-entry");
-                    setInlineError("");
-                  }}
-                  className="p-3 bg-background/60 hover:bg-card border border-border hover:border-blue-500/40 rounded-xl text-xs font-semibold text-foreground dark:hover:text-white transition-all flex items-center justify-center gap-2 group cursor-pointer shadow-sm hover:shadow"
-                >
-                  <MailIcon ref={emailToggleRef} size={16} className="text-blue-400" />
-                  <span>{flowMode === "signin" ? "Email OTP" : "Email Verification"}</span>
+                <div className="relative w-full">
                   {lastUsedMethod === "email_otp" && (
-                    <span className="inline-flex items-center rounded-full px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wider bg-blue-500/10 text-blue-400 border border-blue-500/20 shrink-0 ml-1">
-                      Last used
+                    <span
+                      className="absolute -top-2.5 right-3 z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-blue-600/20 text-blue-300 dark:text-blue-200 border border-blue-500/40 backdrop-blur-md shadow-[0_0_10px_rgba(59,130,246,0.25)] pointer-events-none animate-in fade-in zoom-in-95 duration-200"
+                      aria-label="Last used authentication method: Email OTP"
+                    >
+                      <Clock className="w-2.5 h-2.5 text-blue-400 shrink-0" />
+                      <span>Last used</span>
                     </span>
                   )}
-                </button>
+                  <button
+                    type="button"
+                    onMouseEnter={() => emailToggleRef.current?.startAnimation?.()}
+                    onMouseLeave={() => emailToggleRef.current?.stopAnimation?.()}
+                    onClick={() => {
+                      setAuthMethod("email");
+                      setAuthScreenDirection("forward");
+                      setAuthScreen("email-entry");
+                      setInlineError("");
+                    }}
+                    className="w-full p-3 bg-background/60 hover:bg-card border border-border hover:border-blue-500/40 rounded-xl text-xs font-semibold text-foreground dark:hover:text-white transition-all flex items-center justify-center gap-2 group cursor-pointer shadow-sm hover:shadow"
+                  >
+                    <MailIcon ref={emailToggleRef} size={16} className="text-blue-400 shrink-0" />
+                    <span>{flowMode === "signin" ? "Email OTP" : "Email Verification"}</span>
+                  </button>
+                </div>
 
-                <button
-                  type="button"
-                  onMouseEnter={() => phoneToggleRef.current?.startAnimation?.()}
-                  onMouseLeave={() => phoneToggleRef.current?.stopAnimation?.()}
-                  onClick={() => {
-                    setAuthMethod("phone");
-                    setAuthScreenDirection("forward");
-                    setAuthScreen("phone-entry");
-                    setInlineError("");
-                  }}
-                  className="p-3 bg-background/60 hover:bg-card border border-border hover:border-blue-500/40 rounded-xl text-xs font-semibold text-foreground dark:hover:text-white transition-all flex items-center justify-center gap-2 group cursor-pointer shadow-sm hover:shadow"
-                >
-                  <PhoneIcon ref={phoneToggleRef} size={16} className="text-indigo-400" />
-                  <span>{flowMode === "signin" ? "Phone OTP" : "Phone Verification"}</span>
+                <div className="relative w-full">
                   {lastUsedMethod === "phone_otp" && (
-                    <span className="inline-flex items-center rounded-full px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wider bg-blue-500/10 text-blue-400 border border-blue-500/20 shrink-0 ml-1">
-                      Last used
+                    <span
+                      className="absolute -top-2.5 right-3 z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-blue-600/20 text-blue-300 dark:text-blue-200 border border-blue-500/40 backdrop-blur-md shadow-[0_0_10px_rgba(59,130,246,0.25)] pointer-events-none animate-in fade-in zoom-in-95 duration-200"
+                      aria-label="Last used authentication method: Phone OTP"
+                    >
+                      <Clock className="w-2.5 h-2.5 text-blue-400 shrink-0" />
+                      <span>Last used</span>
                     </span>
                   )}
-                </button>
+                  <button
+                    type="button"
+                    onMouseEnter={() => phoneToggleRef.current?.startAnimation?.()}
+                    onMouseLeave={() => phoneToggleRef.current?.stopAnimation?.()}
+                    onClick={() => {
+                      setAuthMethod("phone");
+                      setAuthScreenDirection("forward");
+                      setAuthScreen("phone-entry");
+                      setInlineError("");
+                    }}
+                    className="w-full p-3 bg-background/60 hover:bg-card border border-border hover:border-blue-500/40 rounded-xl text-xs font-semibold text-foreground dark:hover:text-white transition-all flex items-center justify-center gap-2 group cursor-pointer shadow-sm hover:shadow"
+                  >
+                    <PhoneIcon ref={phoneToggleRef} size={16} className="text-indigo-400 shrink-0" />
+                    <span>{flowMode === "signin" ? "Phone OTP" : "Phone Verification"}</span>
+                  </button>
+                </div>
               </div>
 
               {/* Switch Mode Footer */}
@@ -1498,9 +1549,12 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
                   maxLength={otpLength}
                   pattern={REGEXP_ONLY_DIGITS}
                   value={loginOtp}
+                  disabled={isLoading || otpState === "verifying"}
                   onChange={(val) => {
                     setLoginOtp(val);
-                    if (val.length === otpLength) handleVerifyOtp(val);
+                    if (val.length === otpLength && !isVerifyingOtpRef.current && otpState !== "verifying" && !isLoading) {
+                      handleVerifyOtp(val);
+                    }
                   }}
                 >
                   <InputOTPGroup className="gap-2">
@@ -1517,8 +1571,12 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
 
               <button
                 type="button"
-                onClick={() => handleVerifyOtp()}
-                disabled={isLoading || loginOtp.length < otpLength}
+                onClick={() => {
+                  if (!isVerifyingOtpRef.current && otpState !== "verifying" && !isLoading) {
+                    handleVerifyOtp();
+                  }
+                }}
+                disabled={isLoading || otpState === "verifying" || loginOtp.length < otpLength}
                 aria-busy={isLoading}
                 className="w-full h-[48px] bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 disabled:opacity-50 text-white font-semibold text-xs rounded-xl transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer"
               >
@@ -1697,7 +1755,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
         toast.error(res.error || "Failed to submit application.", { id: toastId });
       }
     } catch (err: any) {
-      console.error("[handleFinalCreateAccount] Submission error:", err);
+      logger.error("[handleFinalCreateAccount] Submission error");
       toast.error(err.message || "Failed to submit application. Please try again.", { id: toastId });
     } finally {
       setIsLoading(false);
@@ -2478,6 +2536,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
                                   toast.error("Please select your gender.");
                                   return;
                                 }
+                                if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
                                 const nextStep = 3;
                                 setSignupStep(nextStep);
                                 saveRegistrationDraft(nextStep, {
@@ -2491,6 +2550,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
                                   district,
                                   pincode,
                                   legalState,
+                                  clientTimestamp: Date.now(),
                                 });
                               }}
                               className="w-full py-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold text-xs sm:text-sm rounded-xl transition-all shadow-md flex items-center justify-center gap-2 group cursor-pointer"
@@ -2557,7 +2617,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
                                 icon={MapIcon}
                                 value={stateName}
                                 onChange={(e) => setStateName(e.target.value)}
-                                options={INDIAN_STATES.map((st) => ({ value: st, label: st }))}
+                                options={availableStates.map((st) => ({ value: st, label: st }))}
                               />
 
                               <PremiumInput
@@ -2592,6 +2652,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
                                   toast.error("PIN code must be exactly 6 digits.");
                                   return;
                                 }
+                                if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
                                 const nextStep = 4;
                                 setSignupStep(nextStep);
                                 saveRegistrationDraft(nextStep, {
@@ -2605,6 +2666,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
                                   district,
                                   pincode,
                                   legalState,
+                                  clientTimestamp: Date.now(),
                                 });
                               }}
                               className="px-5 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold text-xs rounded-xl transition-all shadow-md flex items-center gap-2 group cursor-pointer"

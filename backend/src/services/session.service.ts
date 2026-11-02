@@ -358,12 +358,12 @@ export class SessionService {
     // Keep app_session in sync for backward compatibility
     res.cookie(this.COOKIE_NAME, accessToken, accessCookieOptions);
 
-    // 2. Refresh Token Cookie (7 days TTL, path: /api/auth)
+    // 2. Refresh Token Cookie (7 days TTL, path: /)
     res.cookie(this.REFRESH_COOKIE_NAME, refreshToken, {
       httpOnly: true,
       secure: isProd,
       sameSite: "lax" as const,
-      path: "/api/auth",
+      path: "/",
       ...(cookieDomain ? { domain: cookieDomain } : {}),
       expires: refreshExpiresAt || new Date(Date.now() + this.REFRESH_TOKEN_DURATION_DAYS * 24 * 60 * 60 * 1000),
     });
@@ -401,6 +401,8 @@ export class SessionService {
 
     res.clearCookie(this.ACCESS_COOKIE_NAME, { ...baseOptions, path: "/" });
     res.clearCookie(this.COOKIE_NAME, { ...baseOptions, path: "/" });
+    res.clearCookie(this.REFRESH_COOKIE_NAME, { ...baseOptions, path: "/" });
+    // Also clear legacy path /api/auth just in case the browser has an old cookie cached
     res.clearCookie(this.REFRESH_COOKIE_NAME, { ...baseOptions, path: "/api/auth" });
   }
 
