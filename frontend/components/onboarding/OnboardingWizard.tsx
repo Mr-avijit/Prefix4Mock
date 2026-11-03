@@ -126,12 +126,12 @@ export function OnboardingWizard() {
     return (
       <div className="min-h-[70vh] flex flex-col items-center justify-center p-6 text-center space-y-4">
         <div className="relative">
-          <div className="w-14 h-14 rounded-full border-3 border-[#DDD6FE] border-t-[#6547F5] animate-spin" />
-          <UserCheck className="w-6 h-6 text-[#6547F5] absolute inset-0 m-auto" />
+          <div className="w-14 h-14 rounded-full border-3 border-[#DDD6FE] dark:border-indigo-950 border-t-[#6547F5] animate-spin" />
+          <UserCheck className="w-6 h-6 text-[#6547F5] dark:text-indigo-400 absolute inset-0 m-auto" />
         </div>
         <div>
-          <h3 className="text-base font-bold text-[#151B36]">Verifying Account Status</h3>
-          <p className="text-xs text-[#68718B] mt-1">Validating database permissions and profile state...</p>
+          <h3 className="text-base font-bold text-[#151B36] dark:text-white">Verifying Account Status</h3>
+          <p className="text-xs text-[#68718B] dark:text-slate-400 mt-1">Validating database permissions and profile state...</p>
         </div>
       </div>
     );
@@ -182,24 +182,24 @@ export function OnboardingWizard() {
         {/* Right Main Content Column */}
         <div className="flex-1 w-full space-y-5">
           {/* Top Context & Stepper Card */}
-          <div className="bg-white rounded-3xl border border-[#E7E9F2] p-5 sm:p-6 shadow-xs space-y-5 text-left">
+          <div className="bg-white dark:bg-[#0B0F19] rounded-3xl border border-[#E7E9F2] dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-5 text-left transition-colors">
             {/* Top row: Role Icon, Portal Title, User email, Step badge */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-[#F0EEFF] border border-[#DDD6FE] flex items-center justify-center shrink-0">
-                  <RoleIcon className="w-5 h-5 text-[#6547F5]" />
+                <div className="w-11 h-11 rounded-2xl bg-[#F0EEFF] dark:bg-indigo-950/60 border border-[#DDD6FE] dark:border-indigo-800/80 flex items-center justify-center shrink-0">
+                  <RoleIcon className="w-5 h-5 text-[#6547F5] dark:text-indigo-400" />
                 </div>
                 <div>
-                  <h2 className="text-base sm:text-lg font-black text-[#151B36] tracking-tight">
+                  <h2 className="text-base sm:text-lg font-black text-[#151B36] dark:text-white tracking-tight">
                     {theme.title}
                   </h2>
-                  <p className="text-xs text-[#68718B] mt-0.5">
+                  <p className="text-xs text-[#68718B] dark:text-slate-400 mt-0.5">
                     First-Login Profile Setup • {state?.displayName || "User"} ({state?.email || "Verified Contact"})
                   </p>
                 </div>
               </div>
               <div className="self-start sm:self-center">
-                <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-[#DCFCE7] text-[#16A34A] border border-[#BBF7D0]">
+                <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-[#DCFCE7] dark:bg-emerald-950/40 text-[#16A34A] dark:text-emerald-400 border border-[#BBF7D0] dark:border-emerald-800/60">
                   Step {step} of 3
                 </span>
               </div>
@@ -215,15 +215,15 @@ export function OnboardingWizard() {
                       step > 1
                         ? "bg-[#6547F5] text-white"
                         : step === 1
-                        ? "bg-[#6547F5] text-white ring-4 ring-[#F0EEFF]"
-                        : "bg-white border border-[#E7E9F2] text-[#8E95A9]"
+                        ? "bg-[#6547F5] text-white ring-4 ring-[#F0EEFF] dark:ring-indigo-950/80"
+                        : "bg-white dark:bg-slate-900 border border-[#E7E9F2] dark:border-slate-800 text-[#8E95A9] dark:text-slate-500"
                     }`}
                   >
                     {step > 1 ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : "1"}
                   </div>
                   <span
                     className={`text-[11px] sm:text-xs font-semibold ${
-                      step >= 1 ? "text-[#151B36]" : "text-[#8E95A9]"
+                      step >= 1 ? "text-[#151B36] dark:text-slate-100" : "text-[#8E95A9] dark:text-slate-500"
                     }`}
                   >
                     Confirm Identity
@@ -233,7 +233,7 @@ export function OnboardingWizard() {
                 {/* Connecting line 1 -> 2 */}
                 <div
                   className={`flex-1 h-0.5 -mt-5 mx-2 transition-colors ${
-                    step >= 2 ? "bg-[#6547F5]" : "bg-[#E7E9F2]"
+                    step >= 2 ? "bg-[#6547F5]" : "bg-[#E7E9F2] dark:bg-slate-800"
                   }`}
                 />
 
@@ -244,15 +244,15 @@ export function OnboardingWizard() {
                       step > 2
                         ? "bg-[#6547F5] text-white"
                         : step === 2
-                        ? "bg-[#6547F5] text-white ring-4 ring-[#F0EEFF]"
-                        : "bg-white border border-[#E7E9F2] text-[#8E95A9]"
+                        ? "bg-[#6547F5] text-white ring-4 ring-[#F0EEFF] dark:ring-indigo-950/80"
+                        : "bg-white dark:bg-slate-900 border border-[#E7E9F2] dark:border-slate-800 text-[#8E95A9] dark:text-slate-500"
                     }`}
                   >
                     {step > 2 ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : "2"}
                   </div>
                   <span
                     className={`text-[11px] sm:text-xs font-semibold ${
-                      step >= 2 ? "text-[#151B36]" : "text-[#8E95A9]"
+                      step >= 2 ? "text-[#151B36] dark:text-slate-100" : "text-[#8E95A9] dark:text-slate-500"
                     }`}
                   >
                     Profile Details
@@ -262,7 +262,7 @@ export function OnboardingWizard() {
                 {/* Connecting line 2 -> 3 */}
                 <div
                   className={`flex-1 h-0.5 -mt-5 mx-2 transition-colors ${
-                    step >= 3 ? "bg-[#6547F5]" : "bg-[#E7E9F2]"
+                    step >= 3 ? "bg-[#6547F5]" : "bg-[#E7E9F2] dark:bg-slate-800"
                   }`}
                 />
 
@@ -271,15 +271,15 @@ export function OnboardingWizard() {
                   <div
                     className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all shadow-xs ${
                       step === 3
-                        ? "bg-[#6547F5] text-white ring-4 ring-[#F0EEFF]"
-                        : "bg-white border border-[#E7E9F2] text-[#8E95A9]"
+                        ? "bg-[#6547F5] text-white ring-4 ring-[#F0EEFF] dark:ring-indigo-950/80"
+                        : "bg-white dark:bg-slate-900 border border-[#E7E9F2] dark:border-slate-800 text-[#8E95A9] dark:text-slate-500"
                     }`}
                   >
                     {step === 3 ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : "3"}
                   </div>
                   <span
                     className={`text-[11px] sm:text-xs font-semibold ${
-                      step >= 3 ? "text-[#151B36]" : "text-[#8E95A9]"
+                      step >= 3 ? "text-[#151B36] dark:text-slate-100" : "text-[#8E95A9] dark:text-slate-500"
                     }`}
                   >
                     Launch Dashboard
@@ -291,60 +291,60 @@ export function OnboardingWizard() {
 
           {/* Dynamic Step Content */}
           {step === 1 && (
-            <div className="bg-white rounded-3xl border border-[#E7E9F2] p-6 sm:p-8 shadow-xs space-y-6 text-left">
+            <div className="bg-white dark:bg-[#0B0F19] rounded-3xl border border-[#E7E9F2] dark:border-slate-800 p-6 sm:p-8 shadow-xs space-y-6 text-left transition-colors">
               <div className="space-y-1.5">
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#16A36A] text-xs font-bold">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#ECFDF5] dark:bg-emerald-950/40 border border-[#A7F3D0] dark:border-emerald-800/60 text-[#16A36A] dark:text-emerald-400 text-xs font-bold">
                   <ShieldCheck className="w-3.5 h-3.5" />
                   <span>Account Approved & Verified</span>
                 </div>
-                <h3 className="text-xl sm:text-2xl font-black text-[#151B36] tracking-tight">
+                <h3 className="text-xl sm:text-2xl font-black text-[#151B36] dark:text-white tracking-tight">
                   Confirm Your Registered Identity
                 </h3>
-                <p className="text-xs sm:text-sm text-[#68718B]">
+                <p className="text-xs sm:text-sm text-[#68718B] dark:text-slate-400">
                   Your account is active and approved. Confirm your personal details before setting up your academic preferences.
                 </p>
               </div>
 
               {/* Profile summary card */}
-              <div className="p-5 rounded-2xl bg-[#F8F9FE] border border-[#E7E9F2] space-y-3.5">
+              <div className="p-5 rounded-2xl bg-[#F8F9FE] dark:bg-slate-900/60 border border-[#E7E9F2] dark:border-slate-800 space-y-3.5 transition-colors">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-[#68718B] uppercase tracking-wider">
+                  <span className="text-xs font-bold text-[#68718B] dark:text-slate-400 uppercase tracking-wider">
                     Full Display Name
                   </span>
-                  <span className="text-sm font-bold text-[#151B36]">{state?.displayName || "—"}</span>
+                  <span className="text-sm font-bold text-[#151B36] dark:text-slate-100">{state?.displayName || "—"}</span>
                 </div>
-                <div className="flex items-center justify-between pt-2.5 border-t border-[#E7E9F2]">
-                  <span className="text-xs font-bold text-[#68718B] uppercase tracking-wider">
+                <div className="flex items-center justify-between pt-2.5 border-t border-[#E7E9F2] dark:border-slate-800">
+                  <span className="text-xs font-bold text-[#68718B] dark:text-slate-400 uppercase tracking-wider">
                     Verified Contact
                   </span>
-                  <span className="text-xs sm:text-sm font-semibold text-[#16A36A] flex items-center gap-1.5">
+                  <span className="text-xs sm:text-sm font-semibold text-[#16A36A] dark:text-emerald-400 flex items-center gap-1.5">
                     <CheckCircle className="w-4 h-4" />
                     {state?.email || "Verified Contact"}
                   </span>
                 </div>
-                <div className="flex items-center justify-between pt-2.5 border-t border-[#E7E9F2]">
-                  <span className="text-xs font-bold text-[#68718B] uppercase tracking-wider">
+                <div className="flex items-center justify-between pt-2.5 border-t border-[#E7E9F2] dark:border-slate-800">
+                  <span className="text-xs font-bold text-[#68718B] dark:text-slate-400 uppercase tracking-wider">
                     Account Status
                   </span>
-                  <span className="text-xs font-black uppercase tracking-wider px-2.5 py-1 rounded-lg bg-[#ECFDF5] text-[#16A36A] border border-[#A7F3D0]">
+                  <span className="text-xs font-black uppercase tracking-wider px-2.5 py-1 rounded-lg bg-[#ECFDF5] dark:bg-emerald-950/40 text-[#16A36A] dark:text-emerald-400 border border-[#A7F3D0] dark:border-emerald-800/60">
                     {state?.accountStatus?.toUpperCase() || "APPROVED"}
                   </span>
                 </div>
-                <div className="flex items-center justify-between pt-2.5 border-t border-[#E7E9F2]">
-                  <span className="text-xs font-bold text-[#68718B] uppercase tracking-wider">
+                <div className="flex items-center justify-between pt-2.5 border-t border-[#E7E9F2] dark:border-slate-800">
+                  <span className="text-xs font-bold text-[#68718B] dark:text-slate-400 uppercase tracking-wider">
                     Assigned Platform Role
                   </span>
-                  <span className="text-xs font-black uppercase tracking-wider px-2.5 py-1 rounded-lg bg-[#F0EEFF] text-[#6547F5] border border-[#DDD6FE]">
+                  <span className="text-xs font-black uppercase tracking-wider px-2.5 py-1 rounded-lg bg-[#F0EEFF] dark:bg-indigo-950/60 text-[#6547F5] dark:text-indigo-400 border border-[#DDD6FE] dark:border-indigo-800/80">
                     {role}
                   </span>
                 </div>
               </div>
 
               {/* Information Alert */}
-              <div className="p-4 rounded-2xl bg-[#F0EEFF] border border-[#DDD6FE] text-xs text-[#5B21B6] leading-relaxed flex items-start gap-3">
-                <Sparkles className="w-4 h-4 text-[#6547F5] shrink-0 mt-0.5" />
+              <div className="p-4 rounded-2xl bg-[#F0EEFF] dark:bg-indigo-950/40 border border-[#DDD6FE] dark:border-indigo-800/80 text-xs text-[#5B21B6] dark:text-indigo-300 leading-relaxed flex items-start gap-3 transition-colors">
+                <Sparkles className="w-4 h-4 text-[#6547F5] dark:text-indigo-400 shrink-0 mt-0.5" />
                 <div>
-                  Next up, customize your academic details from our verified school and exam database for <span className="font-bold text-[#151B36] uppercase">{role}</span> mode.
+                  Next up, customize your academic details from our verified school and exam database for <span className="font-bold text-[#151B36] dark:text-white uppercase">{role}</span> mode.
                 </div>
               </div>
 
@@ -361,7 +361,7 @@ export function OnboardingWizard() {
           )}
 
           {step === 2 && (
-            <div>
+            <div className="bg-white dark:bg-[#0B0F19] rounded-3xl border border-[#E7E9F2] dark:border-slate-800 p-6 sm:p-8 shadow-xs transition-colors">
               {role === "student" && (
                 <StudentStepForm onComplete={handleFinishOnboarding} />
               )}
@@ -375,24 +375,24 @@ export function OnboardingWizard() {
           )}
 
           {step === 3 && (
-            <div className="bg-white rounded-3xl border border-[#E7E9F2] p-8 sm:p-12 shadow-xs text-center space-y-6">
-              <div className="w-16 h-16 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#16A36A] flex items-center justify-center mx-auto shadow-md shadow-emerald-500/10">
+            <div className="bg-white dark:bg-[#0B0F19] rounded-3xl border border-[#E7E9F2] dark:border-slate-800 p-8 sm:p-12 shadow-xs text-center space-y-6 transition-colors">
+              <div className="w-16 h-16 rounded-full bg-[#ECFDF5] dark:bg-emerald-950/40 border border-[#A7F3D0] dark:border-emerald-800/60 text-[#16A36A] dark:text-emerald-400 flex items-center justify-center mx-auto shadow-md shadow-emerald-500/10">
                 <CheckCircle className="w-8 h-8 stroke-[2.5]" />
               </div>
 
               <div className="space-y-2">
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#16A36A] text-xs font-bold">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#ECFDF5] dark:bg-emerald-950/40 border border-[#A7F3D0] dark:border-emerald-800/60 text-[#16A36A] dark:text-emerald-400 text-xs font-bold">
                   Setup Complete
                 </div>
-                <h3 className="text-2xl sm:text-3xl font-black text-[#151B36] tracking-tight">
+                <h3 className="text-2xl sm:text-3xl font-black text-[#151B36] dark:text-white tracking-tight">
                   Welcome to Prefix4Mock!
                 </h3>
-                <p className="text-xs sm:text-sm text-[#68718B] max-w-md mx-auto leading-relaxed">
+                <p className="text-xs sm:text-sm text-[#68718B] dark:text-slate-400 max-w-md mx-auto leading-relaxed">
                   Your profile has been saved and your learning dashboard is calibrated. Redirecting you to your workspace...
                 </p>
               </div>
 
-              <div className="pt-2 flex items-center justify-center gap-2.5 text-xs font-semibold text-[#6547F5]">
+              <div className="pt-2 flex items-center justify-center gap-2.5 text-xs font-semibold text-[#6547F5] dark:text-indigo-400">
                 <Loader2 className="w-4 h-4 animate-spin" />
                 <span>Redirecting to /{role}/dashboard...</span>
               </div>

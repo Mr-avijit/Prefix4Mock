@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { PremiumInput } from "@/components/ui/premium-input";
+import { PremiumInput, PremiumSelect } from "@/components/ui/premium-input";
 
 interface ExpertFormFieldsProps {
   designation: string;
@@ -14,6 +14,8 @@ interface ExpertFormFieldsProps {
   setSpecialization: (val: string) => void;
   teachingLanguagesString: string;
   setTeachingLanguagesString: (val: string) => void;
+  verificationStatus?: string;
+  setVerificationStatus?: (val: string) => void;
   disabled?: boolean;
 }
 
@@ -28,15 +30,17 @@ export default function ExpertFormFields({
   setSpecialization,
   teachingLanguagesString,
   setTeachingLanguagesString,
-  disabled = false
+  verificationStatus = "pending",
+  setVerificationStatus,
+  disabled = false,
 }: ExpertFormFieldsProps) {
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <PremiumInput
-          label="Designation"
+          label="Designation / Title"
           value={designation}
-          placeholder="e.g. Senior Professor"
+          placeholder="e.g. Senior Faculty / Professor"
           onChange={(e) => setDesignation(e.target.value)}
           disabled={disabled}
         />
@@ -58,21 +62,37 @@ export default function ExpertFormFields({
       />
 
       <PremiumInput
-        label="Specialization"
+        label="Specialization / Subject Area"
         value={specialization}
-        placeholder="e.g. Inorganic Chemistry"
+        placeholder="e.g. Physical Chemistry, Advanced Mechanics"
         onChange={(e) => setSpecialization(e.target.value)}
         disabled={disabled}
       />
 
       <PremiumInput
-        label="Languages (comma separated)"
+        label="Teaching Languages (comma separated)"
         value={teachingLanguagesString}
         placeholder="e.g. English, Hindi, Bengali"
         onChange={(e) => setTeachingLanguagesString(e.target.value)}
         disabled={disabled}
         helperText="Enter teaching languages, separated by commas."
       />
+
+      {setVerificationStatus && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <PremiumSelect
+            label="Verification Status"
+            value={verificationStatus}
+            onChange={(e) => setVerificationStatus(e.target.value)}
+            disabled={disabled}
+            options={[
+              { value: "pending", label: "Pending Verification" },
+              { value: "approved", label: "Verified & Approved" },
+              { value: "rejected", label: "Rejected" },
+            ]}
+          />
+        </div>
+      )}
     </div>
   );
 }

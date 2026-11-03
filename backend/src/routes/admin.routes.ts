@@ -8,8 +8,18 @@ export const adminRouter = Router();
 // Enforce admin role for all routes in this router
 adminRouter.use(requireAuth, requireRole(["admin"]));
 
-// Dashboard Summary & User Approvals
+// Dashboard Summary
 adminRouter.get("/dashboard/summary", AdminController.getDashboardSummary);
+
+// User Management
+adminRouter.get("/users", AdminController.getUsers);
+adminRouter.get("/users/stats", AdminController.getUserStats);
+adminRouter.get("/users/filter-options", AdminController.getUserFilterOptions);
+adminRouter.get("/users/:id", AdminController.getUserById);
+adminRouter.post("/users", AdminController.createUser);
+adminRouter.put("/users/:id", AdminController.updateUser);
+adminRouter.patch("/users/:id/status", AdminController.updateUserStatus);
+adminRouter.delete("/users/:id", AdminController.deleteUser);
 adminRouter.post("/users/:id/approval", AdminController.approveUser);
 
 // Mocks

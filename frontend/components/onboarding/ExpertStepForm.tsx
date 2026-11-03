@@ -150,8 +150,8 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
   if (isLoadingTaxonomy) {
     return (
       <div className="py-16 flex flex-col items-center justify-center space-y-3">
-        <Loader2 className="w-8 h-8 text-[#6547F5] animate-spin" />
-        <p className="text-xs text-[#68718B]">Loading academic subjects from database...</p>
+        <Loader2 className="w-8 h-8 text-[#6547F5] dark:text-indigo-400 animate-spin" />
+        <p className="text-xs text-[#68718B] dark:text-slate-400">Loading academic subjects from database...</p>
       </div>
     );
   }
@@ -160,14 +160,14 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
     <form onSubmit={handleSubmit} className="space-y-6 text-left">
       {/* Form Section Header */}
       <div className="flex items-start gap-3">
-        <div className="w-10 h-10 rounded-2xl bg-[#F0EEFF] text-[#6547F5] flex items-center justify-center shrink-0 border border-[#DDD6FE]">
+        <div className="w-10 h-10 rounded-2xl bg-[#F0EEFF] dark:bg-indigo-950/60 text-[#6547F5] dark:text-indigo-400 flex items-center justify-center shrink-0 border border-[#DDD6FE] dark:border-indigo-800/80">
           <Award className="w-5 h-5" />
         </div>
         <div>
-          <h3 className="text-lg sm:text-xl font-bold text-[#151B36] tracking-tight">
+          <h3 className="text-lg sm:text-xl font-bold text-[#151B36] dark:text-white tracking-tight">
             Subject Matter Expert Profile
           </h3>
-          <p className="text-xs sm:text-[13px] text-[#68718B] mt-0.5">
+          <p className="text-xs sm:text-[13px] text-[#68718B] dark:text-slate-400 mt-0.5">
             Submit your teaching credentials and subject specialization for verification.
           </p>
         </div>
@@ -176,11 +176,11 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
       {/* Designation & Qualification */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="space-y-1.5">
-          <label className="block text-xs font-bold text-[#151B36] tracking-tight">
+          <label className="block text-xs font-bold text-[#151B36] dark:text-slate-200 tracking-tight">
             Current Designation / Title <span className="text-red-500 font-bold">*</span>
           </label>
           <div className="relative flex items-center">
-            <div className="absolute left-3.5 pointer-events-none text-[#8E95A9]">
+            <div className="absolute left-3.5 pointer-events-none text-[#8E95A9] dark:text-slate-500">
               <UserCheck className="w-4 h-4" />
             </div>
             <input
@@ -189,17 +189,17 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
               value={designation}
               onChange={(e) => setDesignation(e.target.value)}
               placeholder="e.g. Senior Physics Faculty, Head of Dept"
-              className="w-full h-[50px] pl-11 pr-4 bg-white border border-[#E7E9F2] hover:border-[#DDD6FE] focus:border-[#6547F5] focus:ring-2 focus:ring-[#6547F5]/20 rounded-xl text-xs sm:text-sm font-semibold text-[#151B36] focus:outline-none transition-all shadow-xs"
+              className="w-full h-[50px] pl-11 pr-4 bg-white dark:bg-[#0E1322] border border-[#E7E9F2] dark:border-slate-800 hover:border-[#DDD6FE] dark:hover:border-slate-700 focus:border-[#6547F5] focus:ring-2 focus:ring-[#6547F5]/20 rounded-xl text-xs sm:text-sm font-semibold text-[#151B36] dark:text-slate-100 focus:outline-none transition-all shadow-xs"
             />
           </div>
         </div>
 
         <div className="space-y-1.5">
-          <label className="block text-xs font-bold text-[#151B36] tracking-tight">
+          <label className="block text-xs font-bold text-[#151B36] dark:text-slate-200 tracking-tight">
             Highest Qualification <span className="text-red-500 font-bold">*</span>
           </label>
           <div className="relative flex items-center">
-            <div className="absolute left-3.5 pointer-events-none text-[#8E95A9]">
+            <div className="absolute left-3.5 pointer-events-none text-[#8E95A9] dark:text-slate-500">
               <GraduationCap className="w-4 h-4" />
             </div>
             <input
@@ -208,7 +208,7 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
               value={qualification}
               onChange={(e) => setQualification(e.target.value)}
               placeholder="e.g. M.Sc. Physics, Ph.D., B.Ed."
-              className="w-full h-[50px] pl-11 pr-4 bg-white border border-[#E7E9F2] hover:border-[#DDD6FE] focus:border-[#6547F5] focus:ring-2 focus:ring-[#6547F5]/20 rounded-xl text-xs sm:text-sm font-semibold text-[#151B36] focus:outline-none transition-all shadow-xs"
+              className="w-full h-[50px] pl-11 pr-4 bg-white dark:bg-[#0E1322] border border-[#E7E9F2] dark:border-slate-800 hover:border-[#DDD6FE] dark:hover:border-slate-700 focus:border-[#6547F5] focus:ring-2 focus:ring-[#6547F5]/20 rounded-xl text-xs sm:text-sm font-semibold text-[#151B36] dark:text-slate-100 focus:outline-none transition-all shadow-xs"
             />
           </div>
         </div>
@@ -217,25 +217,25 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
       {/* Specialization & Experience */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="space-y-1.5">
-          <label className="block text-xs font-bold text-[#151B36] tracking-tight">
+          <label className="block text-xs font-bold text-[#151B36] dark:text-slate-200 tracking-tight">
             Primary Subject Specialization <span className="text-red-500 font-bold">*</span>
           </label>
           <div className="relative flex items-center">
-            <div className="absolute left-3.5 pointer-events-none text-[#8E95A9]">
+            <div className="absolute left-3.5 pointer-events-none text-[#8E95A9] dark:text-slate-500">
               <BookOpen className="w-4 h-4" />
             </div>
             <select
               value={specializationSubjectId || ""}
               onChange={(e) => handleSubjectChange(e.target.value)}
-              className="w-full h-[50px] pl-11 pr-10 bg-white border border-[#E7E9F2] hover:border-[#DDD6FE] focus:border-[#6547F5] focus:ring-2 focus:ring-[#6547F5]/20 rounded-xl text-xs sm:text-sm font-semibold text-[#151B36] focus:outline-none transition-all cursor-pointer appearance-none shadow-xs"
+              className="w-full h-[50px] pl-11 pr-10 bg-white dark:bg-[#0E1322] border border-[#E7E9F2] dark:border-slate-800 hover:border-[#DDD6FE] dark:hover:border-slate-700 focus:border-[#6547F5] focus:ring-2 focus:ring-[#6547F5]/20 rounded-xl text-xs sm:text-sm font-semibold text-[#151B36] dark:text-slate-100 focus:outline-none transition-all cursor-pointer appearance-none shadow-xs"
             >
               {subjects.map((s) => (
-                <option key={s.id} value={s.id} className="text-[#151B36] py-2">
+                <option key={s.id} value={s.id} className="bg-white dark:bg-slate-900 text-[#151B36] dark:text-slate-100 py-2">
                   {s.name}
                 </option>
               ))}
             </select>
-            <div className="absolute right-3.5 pointer-events-none text-[#8E95A9]">
+            <div className="absolute right-3.5 pointer-events-none text-[#8E95A9] dark:text-slate-500">
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
               </svg>
@@ -244,11 +244,11 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
         </div>
 
         <div className="space-y-1.5">
-          <label className="block text-xs font-bold text-[#151B36] tracking-tight">
+          <label className="block text-xs font-bold text-[#151B36] dark:text-slate-200 tracking-tight">
             Years of Teaching / Authoring
           </label>
           <div className="relative flex items-center">
-            <div className="absolute left-3.5 pointer-events-none text-[#8E95A9]">
+            <div className="absolute left-3.5 pointer-events-none text-[#8E95A9] dark:text-slate-500">
               <Clock className="w-4 h-4" />
             </div>
             <input
@@ -257,7 +257,7 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
               max={50}
               value={experienceYears}
               onChange={(e) => setExperienceYears(parseInt(e.target.value, 10) || 0)}
-              className="w-full h-[50px] pl-11 pr-4 bg-white border border-[#E7E9F2] hover:border-[#DDD6FE] focus:border-[#6547F5] focus:ring-2 focus:ring-[#6547F5]/20 rounded-xl text-xs sm:text-sm font-semibold text-[#151B36] focus:outline-none transition-all shadow-xs"
+              className="w-full h-[50px] pl-11 pr-4 bg-white dark:bg-[#0E1322] border border-[#E7E9F2] dark:border-slate-800 hover:border-[#DDD6FE] dark:hover:border-slate-700 focus:border-[#6547F5] focus:ring-2 focus:ring-[#6547F5]/20 rounded-xl text-xs sm:text-sm font-semibold text-[#151B36] dark:text-slate-100 focus:outline-none transition-all shadow-xs"
             />
           </div>
         </div>
@@ -265,8 +265,8 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
 
       {/* Languages Multiselect */}
       <div className="space-y-2">
-        <label className="block text-xs font-bold text-[#151B36] tracking-tight flex items-center gap-1.5">
-          <Globe className="w-4 h-4 text-[#6547F5]" />
+        <label className="block text-xs font-bold text-[#151B36] dark:text-slate-200 tracking-tight flex items-center gap-1.5">
+          <Globe className="w-4 h-4 text-[#6547F5] dark:text-indigo-400" />
           Authoring & Review Languages <span className="text-red-500 font-bold">*</span>
         </label>
         <div className="flex flex-wrap gap-2">
@@ -280,7 +280,7 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
                 className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                   isSelected
                     ? "bg-[#6547F5] text-white border-transparent shadow-xs"
-                    : "bg-white hover:bg-[#F8F9FE] border-[#E7E9F2] text-[#151B36]"
+                    : "bg-white dark:bg-slate-900 hover:bg-[#F8F9FE] dark:hover:bg-slate-800/80 border-[#E7E9F2] dark:border-slate-800 text-[#151B36] dark:text-slate-200"
                 }`}
               >
                 <span>{lang}</span>
@@ -293,7 +293,7 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
 
       {/* Brief Professional Bio */}
       <div className="space-y-1.5">
-        <label className="block text-xs font-bold text-[#151B36] tracking-tight">
+        <label className="block text-xs font-bold text-[#151B36] dark:text-slate-200 tracking-tight">
           Professional Summary / Teaching Highlights
         </label>
         <textarea
@@ -301,17 +301,17 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
           value={bio}
           onChange={(e) => setBio(e.target.value)}
           placeholder="Briefly highlight your teaching achievements, publications, or competitive coaching experience..."
-          className="w-full p-3.5 bg-white border border-[#E7E9F2] hover:border-[#DDD6FE] focus:border-[#6547F5] focus:ring-2 focus:ring-[#6547F5]/20 rounded-xl text-xs sm:text-sm font-medium text-[#151B36] placeholder:text-[#8E95A9] focus:outline-none transition-all shadow-xs resize-none"
+          className="w-full p-3.5 bg-white dark:bg-[#0E1322] border border-[#E7E9F2] dark:border-slate-800 hover:border-[#DDD6FE] dark:hover:border-slate-700 focus:border-[#6547F5] focus:ring-2 focus:ring-[#6547F5]/20 rounded-xl text-xs sm:text-sm font-medium text-[#151B36] dark:text-slate-100 placeholder:text-[#8E95A9] dark:placeholder:text-slate-500 focus:outline-none transition-all shadow-xs resize-none"
         />
       </div>
 
       {/* Verification Document URL */}
       <div className="space-y-1.5">
-        <label className="block text-xs font-bold text-[#151B36] tracking-tight">
+        <label className="block text-xs font-bold text-[#151B36] dark:text-slate-200 tracking-tight">
           Credential / Certificate Link (Optional)
         </label>
         <div className="relative flex items-center">
-          <div className="absolute left-3.5 pointer-events-none text-[#8E95A9]">
+          <div className="absolute left-3.5 pointer-events-none text-[#8E95A9] dark:text-slate-500">
             <FileText className="w-4 h-4" />
           </div>
           <input
@@ -319,7 +319,7 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
             value={docUrl}
             onChange={(e) => setDocUrl(e.target.value)}
             placeholder="Google Drive, LinkedIn profile, or institutional ID link"
-            className="w-full h-[50px] pl-11 pr-4 bg-white border border-[#E7E9F2] hover:border-[#DDD6FE] focus:border-[#6547F5] focus:ring-2 focus:ring-[#6547F5]/20 rounded-xl text-xs sm:text-sm font-semibold text-[#151B36] placeholder:text-[#8E95A9] focus:outline-none transition-all shadow-xs"
+            className="w-full h-[50px] pl-11 pr-4 bg-white dark:bg-[#0E1322] border border-[#E7E9F2] dark:border-slate-800 hover:border-[#DDD6FE] dark:hover:border-slate-700 focus:border-[#6547F5] focus:ring-2 focus:ring-[#6547F5]/20 rounded-xl text-xs sm:text-sm font-semibold text-[#151B36] dark:text-slate-100 placeholder:text-[#8E95A9] dark:placeholder:text-slate-500 focus:outline-none transition-all shadow-xs"
           />
         </div>
       </div>
@@ -344,8 +344,8 @@ export function ExpertStepForm({ onComplete, initialData }: Props) {
           )}
         </button>
 
-        <div className="mt-3.5 flex items-center justify-center gap-1.5 text-xs text-[#68718B]">
-          <ShieldCheck className="w-4 h-4 text-[#16A36A]" />
+        <div className="mt-3.5 flex items-center justify-center gap-1.5 text-xs text-[#68718B] dark:text-slate-400">
+          <ShieldCheck className="w-4 h-4 text-[#16A36A] dark:text-emerald-400" />
           <span>Expert author profiles are peer-reviewed before content authoring privileges activate.</span>
         </div>
       </div>

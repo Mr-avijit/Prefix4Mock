@@ -1,9 +1,9 @@
 "use server";
 
-import { createClient, createAdminClient, getAuthenticatedUser } from "@/lib/supabase/server";
-import { EmailService } from "@/lib/services/email.service";
+import { cookies } from "next/headers";
+import { getAuthenticatedUser } from "@/lib/supabase/server";
+import { getCanonicalBackendOrigin } from "@/lib/api-config";
 import { logger } from "@/lib/logger";
-
 
 export interface UserListFilters {
   account_status?: string;
@@ -21,6 +21,8 @@ export interface UserListParams {
   page: number;
   limit: number;
   filters?: UserListFilters;
+  sort?: string;
+  order?: "asc" | "desc";
 }
 
 export interface UserListItem {
@@ -65,723 +67,590 @@ export interface UserListItem {
   } | null;
 }
 
+export interface UserStatsResponse {
+  student: number;
+  aspirant: number;
+  expert: number;
+  admin: number;
+  total: number;
+}
+
 /**
- * Verifies that the current caller is an admin.
+ * Resolves authentication token and validates admin privileges.
  */
-async function verifyAdmin(): Promise<boolean> {
+async function resolveAdminAuth(): Promise<{ authorized: boolean; token?: string; error?: string; errorCode?: string }> {
   try {
     const user = await getAuthenticatedUser();
-    if (!user) return false;
-    if (user.role === "admin") return true;
+    if (!user) {
+      return { authorized: false, error: "Unauthorized: No active session.", errorCode: "AUTH_UNAUTHORIZED" };
+    }
+    if (user.role !== "admin") {
+      return { authorized: false, error: "Access denied: Administrative privileges required.", errorCode: "AUTH_FORBIDDEN" };
+    }
 
-    const adminClient = createAdminClient();
-    const { data: roleData } = await adminClient
-      .from("user_roles")
-      .select("roles(code)")
-      .eq("user_id", user.id)
-      .maybeSingle();
+    const cookieStore = await cookies();
+    const token =
+      cookieStore.get("app_access_token")?.value ||
+      cookieStore.get("app_session")?.value ||
+      "";
 
-    const joinedRole = Array.isArray(roleData?.roles) ? roleData.roles[0] : roleData?.roles;
-    const userRole = joinedRole && typeof joinedRole === "object" && "code" in joinedRole 
-      ? (joinedRole as { code: string }).code 
-      : null;
-
-    return userRole === "admin";
-  } catch {
-    return false;
+    return { authorized: true, token };
+  } catch (err: any) {
+    logger.error("[resolveAdminAuth] Error checking authorization:", err.message || err);
+    return { authorized: false, error: "Failed to authenticate request.", errorCode: "AUTH_FAILED" };
   }
 }
 
 /**
- * Fetch dynamic filter lookups (boards, classes, exams) from the database.
+ * Fetch dynamic filter lookups (boards, classes, exams) from the database via Express backend pg.Pool.
  */
-export async function getFilterOptions() {
+export async function getFilterOptions(): Promise<{
+  success: boolean;
+  boards?: Array<{ id: string; name: string; code: string }>;
+  classes?: Array<{ id: string; name: string; code: string }>;
+  exams?: Array<{ id: string; name: string; code: string }>;
+  error?: string;
+  errorCode?: string;
+}> {
   try {
-    const admin = await verifyAdmin();
-    if (!admin) return { success: false, error: "Unauthorized" };
-
-    const client = createAdminClient();
-
-    const { data: boards } = await client
-      .from("boards")
-      .select("id, name, code")
-      .eq("status", "active")
-      .order("name", { ascending: true });
-
-    const { data: classes } = await client
-      .from("classes")
-      .select("id, name, code")
-      .eq("status", "active")
-      .order("sort_order", { ascending: true });
-
-    const { data: exams } = await client
-      .from("exams")
-      .select("id, name, code")
-      .eq("status", "active")
-      .order("name", { ascending: true });
-
-    return {
-      success: true,
-      boards: boards || [],
-      classes: classes || [],
-      exams: exams || [],
-    };
-  } catch (error: any) {
-    logger.error("[getFilterOptions] error:", error);
-    return { success: false, error: error.message };
-  }
-}
-
-/**
- * Queries users with search, pagination, and dynamic role-based filters.
- */
-export async function getUsersList(params: UserListParams) {
-  try {
-    const admin = await verifyAdmin();
-    if (!admin) return { success: false, error: "Unauthorized: Administrator privileges required." };
-
-    const client = createAdminClient();
-    const { role, search, page, limit, filters } = params;
-
-    let matchedIds: string[] | null = null;
-    let filterApplied = false;
-
-    // Set of matching IDs. Initialize if we filter by search or role profiles
-    const combinedIdsSet = new Set<string>();
-
-    // 1. Resolve Search
-    if (search && search.trim() !== "") {
-      filterApplied = true;
-      const term = `%${search.trim()}%`;
-      const searchIds = new Set<string>();
-
-      // Email/phone search in public.users
-      const { data: usersMatch } = await client
-        .from("users")
-        .select("id")
-        .or(`email.ilike.${term},phone.ilike.${term}`);
-      usersMatch?.forEach((u) => searchIds.add(u.id));
-
-      // Display name search in public.user_profiles
-      const { data: profilesMatch } = await client
-        .from("user_profiles")
-        .select("user_id")
-        .or(`first_name.ilike.${term},last_name.ilike.${term},display_name.ilike.${term}`);
-      profilesMatch?.forEach((p) => searchIds.add(p.user_id));
-
-      if (searchIds.size === 0) {
-        return { success: true, users: [], totalCount: 0 };
-      }
-
-      // Initialize combined IDs with search IDs
-      searchIds.forEach(id => combinedIdsSet.add(id));
+    const auth = await resolveAdminAuth();
+    if (!auth.authorized) {
+      return { success: false, error: auth.error, errorCode: auth.errorCode };
     }
 
-    // Helper: intersect set with new list
-    const intersectIds = (idsList: string[]) => {
-      const newList = new Set(idsList);
-      if (combinedIdsSet.size === 0 && !filterApplied) {
-        // First filter, just add all
-        idsList.forEach(id => combinedIdsSet.add(id));
-      } else {
-        // Intersect
-        for (const id of Array.from(combinedIdsSet)) {
-          if (!newList.has(id)) {
-            combinedIdsSet.delete(id);
-          }
-        }
-      }
-      filterApplied = true;
-    };
+    const backendOrigin = getCanonicalBackendOrigin();
+    const res = await fetch(`${backendOrigin}/api/admin/users/filter-options`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${auth.token}`,
+        Cookie: `app_session=${auth.token}`,
+      },
+      cache: "no-store",
+    });
 
-    // 2. Resolve Profile Gender Filter
-    if (filters?.gender && filters.gender !== "") {
-      const { data: genderUsers } = await client
-        .from("user_profiles")
-        .select("user_id")
-        .eq("gender", filters.gender);
-      const genderIds = genderUsers?.map(u => u.user_id) || [];
-      intersectIds(genderIds);
-      if (combinedIdsSet.size === 0) return { success: true, users: [], totalCount: 0 };
-    }
-
-    // 3. Resolve Role-Specific Filters
-    if (role === "student") {
-      if ((filters?.class_id && filters.class_id !== "") || (filters?.board_id && filters.board_id !== "")) {
-        let studentQ = client.from("student_profiles").select("user_id");
-        if (filters.class_id) studentQ = studentQ.eq("class_id", filters.class_id);
-        if (filters.board_id) studentQ = studentQ.eq("board_id", filters.board_id);
-        const { data: studentMatch } = await studentQ;
-        const studentIds = studentMatch?.map(s => s.user_id) || [];
-        intersectIds(studentIds);
-        if (combinedIdsSet.size === 0) return { success: true, users: [], totalCount: 0 };
-      }
-    } else if (role === "aspirant") {
-      if ((filters?.target_exam_id && filters.target_exam_id !== "") || (filters?.preparation_level && filters.preparation_level !== "")) {
-        let aspirantQ = client.from("aspirant_profiles").select("user_id");
-        if (filters.target_exam_id) aspirantQ = aspirantQ.eq("target_exam_id", filters.target_exam_id);
-        if (filters.preparation_level) aspirantQ = aspirantQ.eq("preparation_level", filters.preparation_level);
-        const { data: aspirantMatch } = await aspirantQ;
-        const aspirantIds = aspirantMatch?.map(a => a.user_id) || [];
-        intersectIds(aspirantIds);
-        if (combinedIdsSet.size === 0) return { success: true, users: [], totalCount: 0 };
-      }
-    } else if (role === "expert") {
-      if (filters?.verification_status && filters.verification_status !== "") {
-        const { data: expertMatch } = await client
-          .from("expert_profiles")
-          .select("user_id")
-          .eq("verification_status", filters.verification_status);
-        const expertIds = expertMatch?.map(e => e.user_id) || [];
-        intersectIds(expertIds);
-        if (combinedIdsSet.size === 0) return { success: true, users: [], totalCount: 0 };
-      }
-    }
-
-    // Convert matching IDs set to array if filters were applied
-    if (filterApplied) {
-      matchedIds = Array.from(combinedIdsSet);
-      if (matchedIds.length === 0) {
-        return { success: true, users: [], totalCount: 0 };
-      }
-    }
-
-    // 4. Construct main query
-    let query = client
-      .from("users")
-      .select(`
-        id,
-        email,
-        phone,
-        account_status,
-        created_at,
-        user_roles!inner(
-          role_id,
-          roles!inner(code)
-        ),
-        user_profiles(
-          first_name,
-          last_name,
-          display_name,
-          avatar_url,
-          gender,
-          city,
-          state,
-          bio
-        ),
-        student_profiles(
-          school_name,
-          roll_number,
-          target_academic_year,
-          board_id,
-          class_id,
-          boards(name),
-          classes(name)
-        ),
-        aspirant_profiles(
-          target_exam_id,
-          target_year,
-          preparation_level,
-          exams(name)
-        ),
-        expert_profiles(
-          designation,
-          qualification,
-          specialization,
-          teaching_languages,
-          experience_years,
-          verification_status,
-          verification_document_url
-        )
-      `, { count: "exact" });
-
-    // Enforce role join filter
-    query = query.eq("user_roles.roles.code", role);
-
-    // Apply IDs constraint if populated
-    if (matchedIds) {
-      query = query.in("id", matchedIds);
-    }
-
-    // Apply Account Status filter directly
-    if (filters?.account_status && filters.account_status !== "") {
-      query = query.eq("account_status", filters.account_status);
-    }
-
-    // Pagination bounds
-    const fromIndex = (page - 1) * limit;
-    const toIndex = fromIndex + limit - 1;
-
-    query = query
-      .order("created_at", { ascending: false })
-      .range(fromIndex, toIndex);
-
-    const { data: users, count, error } = await query;
-
-    if (error) throw error;
-
-    // Map output to consistent UserListItem structure
-    const mappedUsers: UserListItem[] = (users || []).map((u: any) => {
-      const profile = u.user_profiles;
-      const sp = u.student_profiles;
-      const ap = u.aspirant_profiles;
-      const ep = u.expert_profiles;
-
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.success) {
       return {
-        id: u.id,
-        email: u.email,
-        phone: u.phone,
-        account_status: u.account_status,
-        created_at: u.created_at,
-        profile: profile ? {
-          first_name: profile.first_name || "",
-          last_name: profile.last_name || "",
-          display_name: profile.display_name || "",
-          avatar_url: profile.avatar_url || null,
-          gender: profile.gender || null,
-          city: profile.city || null,
-          state: profile.state || null,
-          bio: profile.bio || null,
-        } : null,
-        student_profile: sp ? {
-          school_name: sp.school_name,
-          roll_number: sp.roll_number,
-          target_academic_year: sp.target_academic_year,
-          board_id: sp.board_id,
-          class_id: sp.class_id,
-          board_name: sp.boards?.name || null,
-          class_name: sp.classes?.name || null,
-        } : null,
-        aspirant_profile: ap ? {
-          target_exam_id: ap.target_exam_id,
-          target_year: ap.target_year,
-          preparation_level: ap.preparation_level,
-          exam_name: ap.exams?.name || null,
-        } : null,
-        expert_profile: ep ? {
-          designation: ep.designation,
-          qualification: ep.qualification,
-          specialization: ep.specialization,
-          teaching_languages: ep.teaching_languages,
-          experience_years: ep.experience_years ? Number(ep.experience_years) : null,
-          verification_status: ep.verification_status,
-          verification_document_url: ep.verification_document_url,
-        } : null,
+        success: false,
+        error: json.message || "Failed to query filter options from backend.",
+        errorCode: "API_ERROR",
       };
-    });
+    }
 
     return {
       success: true,
-      users: mappedUsers,
-      totalCount: count || 0,
+      boards: json.data?.boards || [],
+      classes: json.data?.classes || [],
+      exams: json.data?.exams || [],
     };
   } catch (error: any) {
-    logger.error("[getUsersList] error:", error);
-    return { success: false, error: error.message || "Failed to load users from database." };
+    logger.error("[getFilterOptions] error:", error.message || error);
+    return { success: false, error: error.message || "Network error loading filter options.", errorCode: "NETWORK_ERROR" };
   }
 }
 
 /**
- * Creates a new user with role-specific fields.
+ * Fetch user counts per role for tab badges: Students (count), Aspirants (count), Experts (count).
  */
-export async function createUser(data: {
-  role: "student" | "aspirant" | "expert";
-  email: string;
-  phone?: string;
-  first_name: string;
-  last_name: string;
-  display_name?: string;
-  gender?: string;
-  password?: string;
-  // student fields
-  school_name?: string;
-  board_id?: string;
-  class_id?: string;
-  roll_number?: string;
-  target_academic_year?: string;
-  // aspirant fields
-  target_exam_id?: string;
-  target_year?: number;
-  preparation_level?: string;
-  // expert fields
-  designation?: string;
-  qualification?: string;
-  specialization?: string;
-  teaching_languages?: string[];
-  experience_years?: number;
-  verification_status?: string;
-}) {
+export async function getUserStats(): Promise<{
+  success: boolean;
+  stats?: UserStatsResponse;
+  error?: string;
+  errorCode?: string;
+}> {
   try {
-    const admin = await verifyAdmin();
-    if (!admin) return { success: false, error: "Unauthorized: Administrative privileges required." };
+    const auth = await resolveAdminAuth();
+    if (!auth.authorized) {
+      return { success: false, error: auth.error, errorCode: auth.errorCode };
+    }
 
-    const client = createAdminClient();
-
-    // 1. Create auth user
-    const { data: authData, error: authError } = await client.auth.admin.createUser({
-      email: data.email,
-      password: data.password || "Prefix123!@#",
-      email_confirm: true,
-      phone: data.phone || undefined,
-      user_metadata: {
-        first_name: data.first_name,
-        last_name: data.last_name,
-        display_name: data.display_name || `${data.first_name} ${data.last_name}`.trim(),
-      }
+    const backendOrigin = getCanonicalBackendOrigin();
+    const res = await fetch(`${backendOrigin}/api/admin/users/stats`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${auth.token}`,
+        Cookie: `app_session=${auth.token}`,
+      },
+      cache: "no-store",
     });
 
-    if (authError || !authData.user) {
-      throw authError || new Error("User creation failed in auth service.");
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.success) {
+      return {
+        success: false,
+        error: json.message || "Failed to load user statistics.",
+        errorCode: "API_ERROR",
+      };
     }
 
-    const userId = authData.user.id;
+    return {
+      success: true,
+      stats: json.data,
+    };
+  } catch (error: any) {
+    logger.error("[getUserStats] error:", error.message || error);
+    return { success: false, error: error.message || "Network error loading user statistics.", errorCode: "NETWORK_ERROR" };
+  }
+}
 
-    // Resolve Role ID
-    const { data: roleRow } = await client
-      .from("roles")
-      .select("id")
-      .eq("code", data.role)
-      .maybeSingle();
-
-    if (!roleRow) {
-      throw new Error(`Role ${data.role} does not exist in database.`);
+/**
+ * Queries users with search, pagination, role filtering, and dynamic taxonomy filters.
+ * Routes directly to Express backend pg.Pool endpoint.
+ */
+export async function getUsersList(params: UserListParams): Promise<{
+  success: boolean;
+  users?: UserListItem[];
+  totalCount?: number;
+  page?: number;
+  limit?: number;
+  totalPages?: number;
+  error?: string;
+  errorCode?: string;
+}> {
+  try {
+    const auth = await resolveAdminAuth();
+    if (!auth.authorized) {
+      return { success: false, error: auth.error, errorCode: auth.errorCode };
     }
 
-    // 2. Insert role
-    await client
-      .from("user_roles")
-      .insert({
-        user_id: userId,
-        role_id: roleRow.id,
-        is_primary: true
+    const queryParams = new URLSearchParams();
+    queryParams.set("role", params.role);
+    queryParams.set("page", String(params.page || 1));
+    queryParams.set("limit", String(params.limit || 10));
+
+    if (params.search && params.search.trim()) {
+      queryParams.set("search", params.search.trim());
+    }
+
+    if (params.sort) queryParams.set("sort", params.sort);
+    if (params.order) queryParams.set("order", params.order);
+
+    if (params.filters) {
+      Object.entries(params.filters).forEach(([key, val]) => {
+        if (val && typeof val === "string" && val.trim() !== "") {
+          queryParams.set(key, val.trim());
+        }
       });
-
-    // 3. Update public profile details (created by database trigger, we update fields)
-    await client
-      .from("user_profiles")
-      .update({
-        first_name: data.first_name,
-        last_name: data.last_name,
-        display_name: data.display_name || `${data.first_name} ${data.last_name}`.trim(),
-        gender: data.gender || null,
-        updated_at: new Date().toISOString()
-      })
-      .eq("user_id", userId);
-
-    // 4. Create Role-Specific profile
-    if (data.role === "student") {
-      const { error: studentErr } = await client
-        .from("student_profiles")
-        .insert({
-          user_id: userId,
-          school_name: data.school_name || null,
-          board_id: data.board_id || null,
-          class_id: data.class_id || null,
-          roll_number: data.roll_number || null,
-          target_academic_year: data.target_academic_year || new Date().getFullYear().toString(),
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString()
-        });
-      if (studentErr) throw studentErr;
-    } else if (data.role === "aspirant") {
-      const { error: aspirantErr } = await client
-        .from("aspirant_profiles")
-        .insert({
-          user_id: userId,
-          target_exam_id: data.target_exam_id || null,
-          target_year: data.target_year || new Date().getFullYear(),
-          preparation_level: data.preparation_level || "intermediate",
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString()
-        });
-      if (aspirantErr) throw aspirantErr;
-    } else if (data.role === "expert") {
-      const { error: expertErr } = await client
-        .from("expert_profiles")
-        .insert({
-          user_id: userId,
-          designation: data.designation || null,
-          qualification: data.qualification || null,
-          specialization: data.specialization || null,
-          teaching_languages: data.teaching_languages || [],
-          experience_years: data.experience_years || 0,
-          verification_status: data.verification_status || "pending",
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString()
-        });
-      if (expertErr) throw expertErr;
     }
 
-    return { success: true, userId };
+    const backendOrigin = getCanonicalBackendOrigin();
+    const res = await fetch(`${backendOrigin}/api/admin/users?${queryParams.toString()}`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${auth.token}`,
+        Cookie: `app_session=${auth.token}`,
+      },
+      cache: "no-store",
+    });
+
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.success) {
+      return {
+        success: false,
+        error: json.message || "Failed to load users from backend.",
+        errorCode: res.status === 401 ? "AUTH_UNAUTHORIZED" : res.status === 403 ? "AUTH_FORBIDDEN" : "API_ERROR",
+      };
+    }
+
+    return {
+      success: true,
+      users: json.data?.users || [],
+      totalCount: json.data?.totalCount || 0,
+      page: json.data?.page || params.page,
+      limit: json.data?.limit || params.limit,
+      totalPages: json.data?.totalPages || 0,
+    };
   } catch (error: any) {
-    logger.error("[createUser] error:", error);
-    return { success: false, error: error.message || "Failed to create new user record." };
+    logger.error("[getUsersList] error:", error.message || error);
+    return {
+      success: false,
+      error: error.message || "Network error loading users from server.",
+      errorCode: "NETWORK_ERROR",
+    };
   }
 }
 
-/**
- * Updates a user and their role-specific fields.
- */
-export async function updateUser(userId: string, data: {
+export interface AdminUserDetails {
+  id: string;
+  email: string;
+  phone: string | null;
+  account_status: string;
+  email_verified: boolean;
+  email_verified_at: string | null;
+  phone_verified: boolean;
+  phone_verified_at: string | null;
+  last_login_at: string | null;
+  onboarding_completed: boolean;
+  onboarding_step: string;
+  registration_method: string | null;
+  created_at: string;
+  updated_at: string;
+  roles: Array<{ id: string; code: string; name: string; is_primary: boolean }>;
+  primary_role: string;
+  profile: {
+    first_name: string;
+    last_name: string;
+    display_name: string;
+    avatar_url: string | null;
+    gender: string | null;
+    date_of_birth: string | null;
+    bio: string | null;
+    country: string;
+    state: string | null;
+    district: string | null;
+    city: string | null;
+    block: string | null;
+    postal_code: string | null;
+    address_line: string | null;
+    raw_address: any;
+  };
+  student_profile?: {
+    school_name: string | null;
+    school_id: string | null;
+    udise_code: string | null;
+    school_district: string | null;
+    school_block: string | null;
+    board_id: string | null;
+    board_name: string | null;
+    board_code: string | null;
+    class_id: string | null;
+    class_name: string | null;
+    class_code: string | null;
+    stream: string | null;
+    roll_number: string | null;
+    target_academic_year: string | null;
+  } | null;
+  aspirant_profile?: {
+    target_exam_id: string | null;
+    target_exam_name: string | null;
+    target_exam_code: string | null;
+    target_year: number | null;
+    preparation_level: string | null;
+    preparation_mode: string | null;
+  } | null;
+  expert_profile?: {
+    designation: string | null;
+    qualification: string | null;
+    specialization: string | null;
+    teaching_languages: string[];
+    experience_years: number | null;
+    verification_status: string;
+    verification_document_url: string | null;
+  } | null;
+}
+
+export interface CreateUserData {
   role: "student" | "aspirant" | "expert";
   email: string;
-  phone?: string;
+  phone?: string | null;
   first_name: string;
   last_name: string;
   display_name?: string;
   gender?: string;
-  account_status?: string;
-  // student fields
+  date_of_birth?: string;
+  country?: string;
+  state?: string;
+  district?: string;
+  city?: string;
+  block?: string;
+  postal_code?: string;
+  address_line?: string;
+  // Student
   school_name?: string;
+  school_id?: string;
   board_id?: string;
   class_id?: string;
+  stream?: string;
   roll_number?: string;
   target_academic_year?: string;
-  // aspirant fields
+  // Aspirant
   target_exam_id?: string;
   target_year?: number;
   preparation_level?: string;
-  // expert fields
+  preparation_mode?: string;
+  // Expert
   designation?: string;
   qualification?: string;
   specialization?: string;
   teaching_languages?: string[];
   experience_years?: number;
   verification_status?: string;
-}) {
+}
+
+export interface UpdateUserData {
+  role: "student" | "aspirant" | "expert";
+  email: string;
+  phone?: string | null;
+  first_name: string;
+  last_name: string;
+  display_name?: string;
+  gender?: string;
+  date_of_birth?: string | null;
+  avatar_url?: string | null;
+  bio?: string | null;
+  account_status?: string;
+  country?: string;
+  state?: string;
+  district?: string;
+  city?: string;
+  block?: string;
+  postal_code?: string;
+  address_line?: string;
+  // Student
+  school_name?: string;
+  school_id?: string;
+  board_id?: string;
+  class_id?: string;
+  stream?: string;
+  roll_number?: string;
+  target_academic_year?: string;
+  // Aspirant
+  target_exam_id?: string;
+  target_year?: number;
+  preparation_level?: string;
+  preparation_mode?: string;
+  // Expert
+  designation?: string;
+  qualification?: string;
+  specialization?: string;
+  teaching_languages?: string[];
+  experience_years?: number;
+  verification_status?: string;
+}
+
+/**
+ * Fetch a single user by ID with full role-specific profile data.
+ */
+export async function getUserById(userId: string): Promise<{
+  success: boolean;
+  user?: AdminUserDetails;
+  error?: string;
+  errorCode?: string;
+}> {
   try {
-    const admin = await verifyAdmin();
-    if (!admin) return { success: false, error: "Unauthorized: Administrative privileges required." };
-
-    const client = createAdminClient();
-
-    // 0. Query current account status to check transition for email
-    let shouldSendApprovalEmail = false;
-    const { data: currentUser } = await client
-      .from("users")
-      .select("account_status, email")
-      .eq("id", userId)
-      .maybeSingle();
-
-    if (currentUser) {
-      const prevStatus = currentUser.account_status;
-      const nextStatus = data.account_status;
-      if (
-        nextStatus &&
-        (nextStatus === "active" || nextStatus === "approved") &&
-        (prevStatus !== "active" && prevStatus !== "approved")
-      ) {
-        shouldSendApprovalEmail = true;
-      }
+    const auth = await resolveAdminAuth();
+    if (!auth.authorized) {
+      return { success: false, error: auth.error, errorCode: auth.errorCode };
     }
 
-    // 1. Update Auth details
-    const { error: authError } = await client.auth.admin.updateUserById(userId, {
-      email: data.email,
-      phone: data.phone || undefined,
-      user_metadata: {
-        first_name: data.first_name,
-        last_name: data.last_name,
-        display_name: data.display_name,
-      }
+    const backendOrigin = getCanonicalBackendOrigin();
+    const res = await fetch(`${backendOrigin}/api/admin/users/${userId}`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${auth.token}`,
+        Cookie: `app_session=${auth.token}`,
+      },
+      cache: "no-store",
     });
 
-    if (authError) {
-      logger.warn("Auth sync update warning:", authError.message);
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.success) {
+      return {
+        success: false,
+        error: json.message || "Failed to retrieve user profile.",
+        errorCode: "API_ERROR",
+      };
     }
-
-    // 2. Update public.users
-    const userUpdates: any = {
-      email: data.email,
-      phone: data.phone || null,
-      updated_at: new Date().toISOString()
-    };
-    if (data.account_status) {
-      userUpdates.account_status = data.account_status;
-    }
-    const { error: usersError } = await client
-      .from("users")
-      .update(userUpdates)
-      .eq("id", userId);
-
-    if (usersError) throw usersError;
-
-    // 3. Update public.user_profiles
-    const { error: profileErr } = await client
-      .from("user_profiles")
-      .update({
-        first_name: data.first_name,
-        last_name: data.last_name,
-        display_name: data.display_name || `${data.first_name} ${data.last_name}`.trim(),
-        gender: data.gender || null,
-        updated_at: new Date().toISOString()
-      })
-      .eq("user_id", userId);
-
-    if (profileErr) throw profileErr;
-
-    // 4. Update Role profile
-    if (data.role === "student") {
-      const { error: studentErr } = await client
-        .from("student_profiles")
-        .upsert({
-          user_id: userId,
-          school_name: data.school_name || null,
-          board_id: data.board_id || null,
-          class_id: data.class_id || null,
-          roll_number: data.roll_number || null,
-          target_academic_year: data.target_academic_year || new Date().getFullYear().toString(),
-          updated_at: new Date().toISOString()
-        }, { onConflict: "user_id" });
-      if (studentErr) throw studentErr;
-    } else if (data.role === "aspirant") {
-      const { error: aspirantErr } = await client
-        .from("aspirant_profiles")
-        .upsert({
-          user_id: userId,
-          target_exam_id: data.target_exam_id || null,
-          target_year: data.target_year || new Date().getFullYear(),
-          preparation_level: data.preparation_level || "intermediate",
-          updated_at: new Date().toISOString()
-        }, { onConflict: "user_id" });
-      if (aspirantErr) throw aspirantErr;
-    } else if (data.role === "expert") {
-      const { error: expertErr } = await client
-        .from("expert_profiles")
-        .upsert({
-          user_id: userId,
-          designation: data.designation || null,
-          qualification: data.qualification || null,
-          specialization: data.specialization || null,
-          teaching_languages: data.teaching_languages || [],
-          experience_years: data.experience_years || 0,
-          verification_status: data.verification_status || "pending",
-          updated_at: new Date().toISOString()
-        }, { onConflict: "user_id" });
-      if (expertErr) throw expertErr;
-    }
-
-    // 5. Dispatch email asynchronously (after DB transaction success)
-    if (currentUser?.email) {
-      if (shouldSendApprovalEmail) {
-        EmailService.sendAccountApprovalEmail(userId, currentUser.email).catch((err) => {
-          logger.error("[updateUser] Background approval email failed:", err);
-        });
-      } else if (data.account_status === "suspended") {
-        EmailService.sendAccountSuspensionEmail(userId, currentUser.email, "Administrative profile update suspension").catch((err) => {
-          logger.error("[updateUser] Background suspension email failed:", err);
-        });
-      } else if (data.account_status === "blocked") {
-        EmailService.sendAccountBlockedEmail(userId, currentUser.email).catch((err) => {
-          logger.error("[updateUser] Background blocked email failed:", err);
-        });
-      }
-    }
-
-    return { success: true };
-  } catch (error: any) {
-    logger.error("[updateUser] error:", error);
-    return { success: false, error: error.message || "Failed to update user record." };
-  }
-}
-
-/**
- * Suspend or Activate a user account.
- */
-export async function updateUserStatus(userId: string, status: "active" | "suspended" | "blocked") {
-  try {
-    const admin = await verifyAdmin();
-    if (!admin) return { success: false, error: "Unauthorized." };
-
-    const client = createAdminClient();
-
-    // 0. Query current account status to check transition for email
-    let shouldSendApprovalEmail = false;
-    const { data: currentUser } = await client
-      .from("users")
-      .select("account_status, email")
-      .eq("id", userId)
-      .maybeSingle();
-
-    if (currentUser) {
-      const prevStatus = currentUser.account_status;
-      if (
-        status === "active" &&
-        (prevStatus !== "active" && prevStatus !== "approved")
-      ) {
-        shouldSendApprovalEmail = true;
-      }
-    }
-
-    const { error } = await client
-      .from("users")
-      .update({ account_status: status, updated_at: new Date().toISOString() })
-      .eq("id", userId);
-
-    if (error) throw error;
-
-    // 1. Dispatch email asynchronously (after DB transaction success)
-    if (currentUser?.email) {
-      if (shouldSendApprovalEmail) {
-        EmailService.sendAccountApprovalEmail(userId, currentUser.email).catch((err) => {
-          logger.error("[updateUserStatus] Background approval email failed:", err);
-        });
-      } else if (status === "suspended") {
-        EmailService.sendAccountSuspensionEmail(userId, currentUser.email, "Administrative status suspension").catch((err) => {
-          logger.error("[updateUserStatus] Background suspension email failed:", err);
-        });
-      } else if (status === "blocked") {
-        EmailService.sendAccountBlockedEmail(userId, currentUser.email).catch((err) => {
-          logger.error("[updateUserStatus] Background blocked email failed:", err);
-        });
-      }
-    }
-
-    return { success: true };
-  } catch (error: any) {
-    logger.error("[updateUserStatus] error:", error);
-    return { success: false, error: error.message || "Failed to update user status." };
-  }
-}
-
-
-/**
- * Delete a user from auth (cascades to public tables).
- */
-export async function deleteUser(userId: string) {
-  try {
-    const admin = await verifyAdmin();
-    if (!admin) return { success: false, error: "Unauthorized: Admin privileges required." };
-
-    const client = createAdminClient();
-
-    const { error } = await client.auth.admin.deleteUser(userId);
-
-    if (error) throw error;
-
-    return { success: true };
-  } catch (error: any) {
-    logger.error("[deleteUser] error:", error);
-    return { success: false, error: error.message || "Failed to delete user." };
-  }
-}
-
-/**
- * Placeholder actions for Bulk Queue
- */
-export async function getBulkQueueStats() {
-  try {
-    const admin = await verifyAdmin();
-    if (!admin) return { success: false, error: "Unauthorized" };
 
     return {
       success: true,
-      pendingCount: 3,
-      jobs: [
-        { id: "1", name: "Import school_student_list.csv", status: "processing", progress: 65, total: 150, processed: 98, created_at: new Date(Date.now() - 5 * 60 * 1000).toISOString() },
-        { id: "2", name: "Expert batch onboarding", status: "pending", progress: 0, total: 20, processed: 0, created_at: new Date(Date.now() - 15 * 60 * 1000).toISOString() },
-        { id: "3", name: "Aspirant status reactivation sync", status: "pending", progress: 0, total: 85, processed: 0, created_at: new Date(Date.now() - 35 * 60 * 1000).toISOString() }
-      ]
+      user: json.data?.user,
+    };
+  } catch (error: any) {
+    logger.error("[getUserById] error:", error.message || error);
+    return { success: false, error: error.message || "Network error loading user details.", errorCode: "NETWORK_ERROR" };
+  }
+}
+
+/**
+ * Creates a new user with role-specific fields transactionally via Express backend pg.Pool (Passwordless).
+ */
+export async function createUser(
+  data: CreateUserData
+): Promise<{ success: boolean; userId?: string; error?: string; errorCode?: string }> {
+  try {
+    const auth = await resolveAdminAuth();
+    if (!auth.authorized) {
+      return { success: false, error: auth.error, errorCode: auth.errorCode };
+    }
+
+    const backendOrigin = getCanonicalBackendOrigin();
+    const res = await fetch(`${backendOrigin}/api/admin/users`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${auth.token}`,
+        Cookie: `app_session=${auth.token}`,
+      },
+      body: JSON.stringify(data),
+      cache: "no-store",
+    });
+
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.success) {
+      return {
+        success: false,
+        error: json.message || "Failed to create user record.",
+        errorCode: "API_ERROR",
+      };
+    }
+
+    return {
+      success: true,
+      userId: json.data?.userId,
+    };
+  } catch (error: any) {
+    logger.error("[createUser] error:", error.message || error);
+    return { success: false, error: error.message || "Network error creating user.", errorCode: "NETWORK_ERROR" };
+  }
+}
+
+/**
+ * Updates a user and their role-specific fields transactionally via Express backend pg.Pool.
+ */
+export async function updateUser(
+  userId: string,
+  data: UpdateUserData
+): Promise<{ success: boolean; error?: string; errorCode?: string }> {
+  try {
+    const auth = await resolveAdminAuth();
+    if (!auth.authorized) {
+      return { success: false, error: auth.error, errorCode: auth.errorCode };
+    }
+
+    const backendOrigin = getCanonicalBackendOrigin();
+    const res = await fetch(`${backendOrigin}/api/admin/users/${userId}`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${auth.token}`,
+        Cookie: `app_session=${auth.token}`,
+      },
+      body: JSON.stringify(data),
+      cache: "no-store",
+    });
+
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.success) {
+      return {
+        success: false,
+        error: json.message || "Failed to update user profile.",
+        errorCode: "API_ERROR",
+      };
+    }
+
+    return { success: true };
+  } catch (error: any) {
+    logger.error("[updateUser] error:", error.message || error);
+    return { success: false, error: error.message || "Network error updating user.", errorCode: "NETWORK_ERROR" };
+  }
+}
+
+/**
+ * Suspend, Activate, Block, or Approve user account via Express backend pg.Pool.
+ */
+export async function updateUserStatus(
+  userId: string,
+  status: "active" | "suspended" | "blocked" | "approved" | "rejected",
+  reason?: string
+): Promise<{ success: boolean; error?: string; errorCode?: string }> {
+  try {
+    const auth = await resolveAdminAuth();
+    if (!auth.authorized) {
+      return { success: false, error: auth.error, errorCode: auth.errorCode };
+    }
+
+    const backendOrigin = getCanonicalBackendOrigin();
+    const res = await fetch(`${backendOrigin}/api/admin/users/${userId}/status`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${auth.token}`,
+        Cookie: `app_session=${auth.token}`,
+      },
+      body: JSON.stringify({ status, reason }),
+      cache: "no-store",
+    });
+
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.success) {
+      return {
+        success: false,
+        error: json.message || "Failed to update user status.",
+        errorCode: "API_ERROR",
+      };
+    }
+
+    return { success: true };
+  } catch (error: any) {
+    logger.error("[updateUserStatus] error:", error.message || error);
+    return { success: false, error: error.message || "Network error updating user status.", errorCode: "NETWORK_ERROR" };
+  }
+}
+
+/**
+ * Soft delete a user (account_status = 'deleted') via Express backend pg.Pool.
+ */
+export async function deleteUser(
+  userId: string
+): Promise<{ success: boolean; error?: string; errorCode?: string }> {
+  try {
+    const auth = await resolveAdminAuth();
+    if (!auth.authorized) {
+      return { success: false, error: auth.error, errorCode: auth.errorCode };
+    }
+
+    const backendOrigin = getCanonicalBackendOrigin();
+    const res = await fetch(`${backendOrigin}/api/admin/users/${userId}`, {
+      method: "DELETE",
+      headers: {
+        Authorization: `Bearer ${auth.token}`,
+        Cookie: `app_session=${auth.token}`,
+      },
+      cache: "no-store",
+    });
+
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.success) {
+      return {
+        success: false,
+        error: json.message || "Failed to delete user.",
+        errorCode: "API_ERROR",
+      };
+    }
+
+    return { success: true };
+  } catch (error: any) {
+    logger.error("[deleteUser] error:", error.message || error);
+    return { success: false, error: error.message || "Network error deleting user.", errorCode: "NETWORK_ERROR" };
+  }
+}
+
+/**
+ * Bulk Queue stats for queue monitoring dialog.
+ */
+export async function getBulkQueueStats(): Promise<{
+  success: boolean;
+  pendingCount?: number;
+  jobs?: Array<{
+    id: string;
+    name: string;
+    status: string;
+    progress: number;
+    total: number;
+    processed: number;
+    created_at: string;
+  }>;
+  error?: string;
+}> {
+  try {
+    const auth = await resolveAdminAuth();
+    if (!auth.authorized) return { success: false, error: auth.error };
+
+    return {
+      success: true,
+      pendingCount: 0,
+      jobs: [],
     };
   } catch (error: any) {
     return { success: false, error: error.message };

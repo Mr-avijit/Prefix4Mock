@@ -16,7 +16,10 @@ import {
   X,
   ShieldAlert,
   Eye,
-  FileText
+  FileText,
+  Shield,
+  Ban,
+  Loader2,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import toast from "react-hot-toast";
@@ -28,6 +31,7 @@ import {
   updateUserStatus,
   deleteUser,
   getFilterOptions,
+  getUserStats,
   getBulkQueueStats,
   UserListItem,
   UserListFilters
@@ -44,10 +48,20 @@ export default function UserManagementPage() {
   // --- STATE ---
   const [activeTab, setActiveTab] = useState<"student" | "aspirant" | "expert">("student");
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("");
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   
+  // Tab Role Counts & Badges
+  const [userStats, setUserStats] = useState<{
+    student: number;
+    aspirant: number;
+    expert: number;
+    admin: number;
+    total: number;
+  }>({ student: 0, aspirant: 0, expert: 0, admin: 0, total: 0 });
+
   // Filter Options Loaded from DB
   const [filterOptions, setFilterOptions] = useState<{
     boards: Array<{ id: string; name: string; code: string }>;
@@ -63,6 +77,11 @@ export default function UserManagementPage() {
   const [totalCount, setTotalCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [isError, setIsError] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
+  const [errorCode, setErrorCode] = useState("");
+
+  // In-flight request ID tracker to prevent race conditions during rapid tab switches
+  const activeRequestIdRef = useRef<number>(0);
 
   // Bulk Queue counts
   const [bulkQueueCount, setBulkQueueCount] = useState(0);
@@ -76,12 +95,21 @@ export default function UserManagementPage() {
   const [isFormDirty, setIsFormDirty] = useState(false);
   const [isFormSubmitting, setIsFormSubmitting] = useState(false);
 
-  // Confirmation Modal (Suspend, Activate, Delete)
-  const [confirmModal, setConfirmModal] = useState<{
+  // Dedicated Account Status Control Modal
+  const [statusModal, setStatusModal] = useState<{
     isOpen: boolean;
-    type: "delete" | "suspend" | "activate";
-    userId: string;
-    userName: string;
+    user: UserListItem;
+    targetStatus: "active" | "suspended" | "blocked";
+    reason: string;
+    isSubmitting: boolean;
+  } | null>(null);
+
+  // Dedicated Delete User Confirmation Modal
+  const [deleteModal, setDeleteModal] = useState<{
+    isOpen: boolean;
+    user: UserListItem;
+    confirmationInput: string;
+    isSubmitting: boolean;
   } | null>(null);
 
   // Refs for Viewport Height Calculation
@@ -91,10 +119,24 @@ export default function UserManagementPage() {
   const filterSectionRef = useRef<HTMLDivElement>(null);
   const paginationSectionRef = useRef<HTMLDivElement>(null);
 
+  // Refs for tracking active tab to prevent cross-tab race conditions
+  const activeTabRef = useRef<"student" | "aspirant" | "expert">(activeTab);
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
   // Reset dirty state on modal type updates
   useEffect(() => {
     setIsFormDirty(false);
   }, [activeModal]);
+
+  // --- 300ms SEARCH DEBOUNCE ---
+  useEffect(() => {
+    const handler = setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery);
+    }, 300);
+    return () => clearTimeout(handler);
+  }, [searchQuery]);
 
   // --- VIEWPORT AWARE ROW CALCULATION ---
   useEffect(() => {
@@ -118,7 +160,7 @@ export default function UserManagementPage() {
       const rowHeight = 56; // Standard comfortable height of a compact avatar row
       const computedPageSize = Math.max(3, Math.floor(availableHeight / rowHeight));
       
-      setPageSize(computedPageSize);
+      setPageSize((prev) => (prev === computedPageSize ? prev : computedPageSize));
     };
 
     calculatePageSize();
@@ -141,42 +183,72 @@ export default function UserManagementPage() {
     };
   }, [filtersExpanded, activeTab]);
 
+  // --- FETCHING TAB BADGE COUNTS ---
+  const fetchStats = async () => {
+    try {
+      const res = await getUserStats();
+      if (res.success && res.stats) {
+        setUserStats(res.stats);
+      }
+    } catch (e) {
+      console.error("[fetchStats] Failed to load role counts:", e);
+    }
+  };
+
   // --- FETCHING DATA ---
   const fetchUsers = async () => {
+    const targetTab = activeTab;
     setIsLoading(true);
     setIsError(false);
+    setErrorMessage("");
+    setErrorCode("");
+
     try {
       const response = await getUsersList({
-        role: activeTab,
-        search: searchQuery,
+        role: targetTab,
+        search: debouncedSearchQuery,
         page: currentPage,
         limit: pageSize,
         filters: selectedFilters,
       });
 
+      // Guard: Discard response if user switched to another tab while this request was in-flight
+      if (activeTabRef.current !== targetTab) {
+        return;
+      }
+
       if (response.success && response.users) {
         setUsers(response.users);
-        setTotalCount(response.totalCount);
+        setTotalCount(response.totalCount ?? 0);
       } else {
         setIsError(true);
+        setErrorMessage(response.error || "Failed to fetch users");
+        setErrorCode(response.errorCode || "API_ERROR");
         toast.error(response.error || "Failed to fetch users");
       }
-    } catch (err) {
+    } catch (err: any) {
+      if (activeTabRef.current !== targetTab) return;
       setIsError(true);
+      setErrorMessage(err.message || "An unexpected error occurred.");
+      setErrorCode("NETWORK_ERROR");
       console.error(err);
     } finally {
-      setIsLoading(false);
+      if (activeTabRef.current === targetTab) {
+        setIsLoading(false);
+      }
     }
   };
 
-  // Fetch users when tab, search, pagination, page size, or filters change
+  // Fetch users when tab, debounced search, pagination, page size, or filters change
   useEffect(() => {
     fetchUsers();
-  }, [activeTab, searchQuery, currentPage, pageSize, selectedFilters]);
+  }, [activeTab, debouncedSearchQuery, currentPage, pageSize, selectedFilters]);
 
-  // Fetch filter options and bulk queue counts on mount
+  // Fetch filter options, stats, and bulk queue counts on mount
   useEffect(() => {
     const loadMetadata = async () => {
+      fetchStats();
+
       const filtersRes = await getFilterOptions();
       if (filtersRes.success) {
         setFilterOptions({
@@ -194,12 +266,16 @@ export default function UserManagementPage() {
     loadMetadata();
   }, []);
 
-  // Reset pagination when tab or filters change
+  // Reset pagination and clear table when switching tabs
   const handleTabChange = (tab: "student" | "aspirant" | "expert") => {
+    if (tab === activeTab) return;
     setActiveTab(tab);
     setCurrentPage(1);
     setSelectedFilters({});
     setSearchQuery("");
+    setDebouncedSearchQuery("");
+    setUsers([]);
+    setIsLoading(true);
   };
 
   const handleApplyFilters = (newFilters: UserListFilters) => {
@@ -211,6 +287,7 @@ export default function UserManagementPage() {
     setSelectedFilters({});
     setCurrentPage(1);
     setSearchQuery("");
+    setDebouncedSearchQuery("");
   };
 
   // --- MUTATIONS ---
@@ -225,6 +302,7 @@ export default function UserManagementPage() {
         if (res.success) {
           toast.success(`${activeTab.charAt(0).toUpperCase() + activeTab.slice(1)} added successfully!`);
           setActiveModal(null);
+          fetchStats();
           fetchUsers();
         } else {
           toast.error(res.error || "Failed to create user");
@@ -237,6 +315,7 @@ export default function UserManagementPage() {
         if (res.success) {
           toast.success("User updated successfully!");
           setActiveModal(null);
+          fetchStats();
           fetchUsers();
         } else {
           toast.error(res.error || "Failed to update user");
@@ -249,46 +328,51 @@ export default function UserManagementPage() {
     }
   };
 
-  const handleToggleStatus = async (userId: string, currentStatus: string) => {
-    const nextStatus = currentStatus === "active" ? "suspended" : "active";
+  const executeStatusChange = async () => {
+    if (!statusModal) return;
+    const { user, targetStatus, reason } = statusModal;
+    setStatusModal((prev) => (prev ? { ...prev, isSubmitting: true } : null));
+
     try {
-      const res = await updateUserStatus(userId, nextStatus);
+      const res = await updateUserStatus(user.id, targetStatus, reason.trim() || undefined);
       if (res.success) {
-        toast.success(`User successfully ${nextStatus === "active" ? "activated" : "suspended"}!`);
+        toast.success(`User successfully updated to ${targetStatus}!`);
+        setStatusModal(null);
+        fetchStats();
         fetchUsers();
       } else {
-        toast.error(res.error || "Failed to update status");
+        toast.error(res.error || "Failed to update account status");
+        setStatusModal((prev) => (prev ? { ...prev, isSubmitting: false } : null));
       }
-    } catch (err) {
-      toast.error("Failed to update status");
+    } catch (err: any) {
+      toast.error(err.message || "Failed to update account status");
+      setStatusModal((prev) => (prev ? { ...prev, isSubmitting: false } : null));
     }
   };
 
-  const handleDeleteUser = async (userId: string) => {
+  const executeDeleteUser = async () => {
+    if (!deleteModal) return;
+    const { user, confirmationInput } = deleteModal;
+    if (confirmationInput.trim().toLowerCase() !== user.email.toLowerCase()) {
+      toast.error("Please enter the exact email address to confirm deletion.");
+      return;
+    }
+    setDeleteModal((prev) => (prev ? { ...prev, isSubmitting: true } : null));
+
     try {
-      const res = await deleteUser(userId);
+      const res = await deleteUser(user.id);
       if (res.success) {
-        toast.success("User successfully deleted!");
+        toast.success("User account successfully deleted!");
+        setDeleteModal(null);
+        fetchStats();
         fetchUsers();
       } else {
-        toast.error(res.error || "Failed to delete user");
+        toast.error(res.error || "Failed to delete user account");
+        setDeleteModal((prev) => (prev ? { ...prev, isSubmitting: false } : null));
       }
-    } catch (err) {
-      toast.error("Failed to delete user");
-    }
-  };
-
-  const executeConfirmAction = async () => {
-    if (!confirmModal) return;
-    const { type, userId } = confirmModal;
-    setConfirmModal(null);
-
-    if (type === "delete") {
-      await handleDeleteUser(userId);
-    } else if (type === "suspend") {
-      await handleToggleStatus(userId, "active");
-    } else if (type === "activate") {
-      await handleToggleStatus(userId, "suspended");
+    } catch (err: any) {
+      toast.error(err.message || "Failed to delete user account");
+      setDeleteModal((prev) => (prev ? { ...prev, isSubmitting: false } : null));
     }
   };
 
@@ -340,11 +424,12 @@ export default function UserManagementPage() {
           {(["student", "aspirant", "expert"] as const).map((tab) => {
             const isActive = activeTab === tab;
             const tabLabel = tab === "student" ? "Students" : tab === "aspirant" ? "Aspirants" : "Experts";
+            const tabCount = userStats[tab] ?? 0;
             return (
               <button
                 key={tab}
                 onClick={() => handleTabChange(tab)}
-                className={`relative px-4 py-1.5 rounded-lg text-xs font-semibold uppercase tracking-wider select-none cursor-pointer transition-all duration-200 ${
+                className={`relative px-3.5 py-1.5 rounded-lg text-xs font-semibold uppercase tracking-wider select-none cursor-pointer transition-all duration-200 flex items-center gap-1.5 ${
                   isActive
                     ? "text-indigo-600 dark:text-white z-10"
                     : "text-slate-500 dark:text-slate-400 hover:text-text-primary dark:hover:text-slate-200"
@@ -357,7 +442,16 @@ export default function UserManagementPage() {
                     transition={{ type: "spring", stiffness: 380, damping: 30 }}
                   />
                 )}
-                {tabLabel}
+                <span>{tabLabel}</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold transition-colors ${
+                    isActive
+                      ? "bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700/50"
+                      : "bg-slate-200/80 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-300/40 dark:border-slate-700/30"
+                  }`}
+                >
+                  {tabCount}
+                </span>
               </button>
             );
           })}
@@ -610,21 +704,44 @@ export default function UserManagementPage() {
               ))}
             </div>
           ) : isError ? (
-            /* Error State */
+            /* Error State with Category Recognition */
             <div className="flex flex-col items-center justify-center p-12 text-center h-full min-h-[300px]">
-              <div className="w-16 h-16 rounded-full bg-rose-500/10 text-rose-500 flex items-center justify-center mb-4">
-                <AlertTriangle className="w-8 h-8" />
+              <div className={`w-16 h-16 rounded-full flex items-center justify-center mb-4 ${
+                errorCode === "AUTH_UNAUTHORIZED" || errorCode === "AUTH_FORBIDDEN"
+                  ? "bg-amber-500/10 text-amber-500"
+                  : "bg-rose-500/10 text-rose-500"
+              }`}>
+                {errorCode === "AUTH_UNAUTHORIZED" || errorCode === "AUTH_FORBIDDEN" ? (
+                  <ShieldAlert className="w-8 h-8" />
+                ) : (
+                  <AlertTriangle className="w-8 h-8" />
+                )}
               </div>
-              <h3 className="text-sm font-bold text-text-primary dark:text-white">Unable to load users</h3>
-              <p className="text-xs text-text-secondary dark:text-slate-400 mt-1 max-w-[280px]">
-                An error occurred while connecting to the database. Check your internet connection and try again.
+              <h3 className="text-sm font-bold text-text-primary dark:text-white">
+                {errorCode === "AUTH_UNAUTHORIZED"
+                  ? "Authentication Required"
+                  : errorCode === "AUTH_FORBIDDEN"
+                  ? "Administrator Privileges Required"
+                  : "Unable to load users"}
+              </h3>
+              <p className="text-xs text-text-secondary dark:text-slate-400 mt-1 max-w-[360px]">
+                {errorMessage ||
+                  (errorCode === "AUTH_FORBIDDEN"
+                    ? "Your account does not have permission to view or manage users. Sign in with an authorized admin account."
+                    : "An error occurred while connecting to the database. Please try again.")}
               </p>
-              <button
-                onClick={fetchUsers}
-                className="mt-4 px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-xl shadow-md shadow-rose-500/10 transition-all cursor-pointer"
-              >
-                Retry Connection
-              </button>
+              {errorCode !== "AUTH_FORBIDDEN" && (
+                <button
+                  onClick={() => {
+                    fetchStats();
+                    fetchUsers();
+                  }}
+                  className="mt-4 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl shadow-md shadow-indigo-500/10 transition-all cursor-pointer flex items-center gap-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Retry Connection
+                </button>
+              )}
             </div>
           ) : users.length === 0 ? (
             /* Empty State */
@@ -826,43 +943,49 @@ export default function UserManagementPage() {
                           <Edit2 className="w-3.5 h-3.5" />
                         </button>
 
-                        {/* Suspend/Activate */}
-                        {user.account_status === "active" ? (
-                          <button
-                            onClick={() => setConfirmModal({
+                        {/* Account Access Control (Suspend, Block, Reactivate) */}
+                        <button
+                          onClick={() =>
+                            setStatusModal({
                               isOpen: true,
-                              type: "suspend",
-                              userId: user.id,
-                              userName: user.profile?.display_name || user.email
-                            })}
-                            title="Suspend Account"
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-amber-500 hover:bg-slate-100 dark:hover:bg-slate-800/60 transition-all cursor-pointer"
-                          >
+                              user,
+                              targetStatus: user.account_status === "active" ? "suspended" : "active",
+                              reason: "",
+                              isSubmitting: false,
+                            })
+                          }
+                          title={`Account Access Control (Current: ${user.account_status})`}
+                          className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+                            user.account_status === "active"
+                              ? "text-slate-500 hover:text-amber-500 hover:bg-slate-100 dark:hover:bg-slate-800/60"
+                              : user.account_status === "suspended"
+                              ? "text-amber-500 hover:text-emerald-500 hover:bg-amber-500/10"
+                              : user.account_status === "blocked"
+                              ? "text-rose-500 hover:text-emerald-500 hover:bg-rose-500/10"
+                              : "text-blue-500 hover:text-emerald-500 hover:bg-blue-500/10"
+                          }`}
+                        >
+                          {user.account_status === "active" ? (
+                            <ShieldAlert className="w-3.5 h-3.5" />
+                          ) : user.account_status === "suspended" ? (
                             <AlertTriangle className="w-3.5 h-3.5" />
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() => setConfirmModal({
-                              isOpen: true,
-                              type: "activate",
-                              userId: user.id,
-                              userName: user.profile?.display_name || user.email
-                            })}
-                            title="Activate Account"
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-emerald-500 hover:bg-slate-100 dark:hover:bg-slate-800/60 transition-all cursor-pointer"
-                          >
+                          ) : user.account_status === "blocked" ? (
+                            <Ban className="w-3.5 h-3.5" />
+                          ) : (
                             <CheckCircle className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                          )}
+                        </button>
 
                         {/* Delete User */}
                         <button
-                          onClick={() => setConfirmModal({
-                            isOpen: true,
-                            type: "delete",
-                            userId: user.id,
-                            userName: user.profile?.display_name || user.email
-                          })}
+                          onClick={() =>
+                            setDeleteModal({
+                              isOpen: true,
+                              user,
+                              confirmationInput: "",
+                              isSubmitting: false,
+                            })
+                          }
                           title="Delete User"
                           className="p-1.5 rounded-lg text-slate-500 hover:text-rose-500 hover:bg-slate-100 dark:hover:bg-slate-800/60 transition-all cursor-pointer"
                         >
@@ -946,13 +1069,13 @@ export default function UserManagementPage() {
               activeModal.type === "bulk"
                 ? "Import operations running queue."
                 : activeModal.type === "view"
-                ? "Detailed user and role profile properties."
+                ? "Complete user, academic, location, and account verification record."
                 : activeModal.type === "edit"
-                ? "Update user credentials and profile details."
-                : `Create a new registered ${activeTab} user.`
+                ? "Update user profile details and role-specific taxonomy associations."
+                : `Create a new registered ${activeTab} user with passwordless credentials.`
             }
             isDirty={isFormDirty}
-            widthClass={activeModal.type === "bulk" ? "max-w-md" : "max-w-xl"}
+            widthClass={activeModal.type === "bulk" ? "max-w-md" : "max-w-2xl"}
           >
             {activeModal.type === "bulk" && (
               <BulkQueueModal onClose={() => setActiveModal(null)} />
@@ -983,53 +1106,201 @@ export default function UserManagementPage() {
         )}
       </AnimatePresence>
 
-      {/* --- CONFIRMATION DIALOG MODAL --- */}
+      {/* --- ACCOUNT STATUS ACCESS CONTROL MODAL --- */}
       <AnimatePresence>
-        {confirmModal?.isOpen && (
+        {statusModal?.isOpen && (
           <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
-            {/* Backdrop */}
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 0.5 }}
               exit={{ opacity: 0 }}
-              onClick={() => setConfirmModal(null)}
+              onClick={() => setStatusModal(null)}
               className="absolute inset-0 bg-black/60 backdrop-blur-xs"
             />
-
-            {/* Modal Box */}
             <motion.div
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
-              className="relative w-full max-w-sm bg-white dark:bg-slate-950 border border-border dark:border-slate-800 rounded-2xl p-6 shadow-2xl space-y-4 z-10 text-center"
+              className="relative w-full max-w-md bg-white dark:bg-slate-950 border border-border dark:border-slate-800 rounded-2xl p-5 shadow-2xl space-y-4 z-10 text-left"
             >
-              <div className="mx-auto w-12 h-12 rounded-full bg-rose-500/10 text-rose-500 flex items-center justify-center select-none">
-                <ShieldAlert className="w-6 h-6 text-rose-500" />
-              </div>
-
-              <div className="space-y-2">
-                <h3 className="text-sm font-bold text-text-primary dark:text-white capitalize">
-                  {confirmModal.type} Account
-                </h3>
-                <p className="text-xs text-text-secondary dark:text-slate-400">
-                  Are you sure you want to <strong>{confirmModal.type}</strong> the user{" "}
-                  <strong>{confirmModal.userName}</strong>? This changes access rights immediately.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-3 pt-2">
-                <Button
-                  variant="outline"
-                  onClick={() => setConfirmModal(null)}
-                  className="flex-1 font-semibold select-none cursor-pointer"
+              <div className="flex items-center justify-between pb-3 border-b border-border/60 dark:border-slate-800/60">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-indigo-500/10 text-indigo-500 flex items-center justify-center">
+                    <Shield className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">Account Access Control</h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Manage account access, suspension, or restrictions</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setStatusModal(null)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
                 >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Target User Info */}
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-border/60 dark:border-slate-800/60 text-xs space-y-1">
+                <div className="font-semibold text-slate-900 dark:text-white">
+                  {statusModal.user.profile?.display_name || statusModal.user.email}
+                </div>
+                <div className="text-slate-500 text-[11px] font-mono">{statusModal.user.email}</div>
+                <div className="flex items-center gap-2 pt-1 text-[11px]">
+                  <span className="text-slate-400 font-medium">Current Status:</span>
+                  {getStatusBadge(statusModal.user.account_status)}
+                </div>
+              </div>
+
+              {/* Status Choice */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Target Action</label>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setStatusModal({ ...statusModal, targetStatus: "active" })}
+                    className={`p-2.5 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1 transition-all cursor-pointer ${
+                      statusModal.targetStatus === "active"
+                        ? "border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold"
+                        : "border-border dark:border-slate-800 text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-900"
+                    }`}
+                  >
+                    <CheckCircle className="w-4 h-4 text-emerald-500" />
+                    <span>Reactivate</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStatusModal({ ...statusModal, targetStatus: "suspended" })}
+                    className={`p-2.5 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1 transition-all cursor-pointer ${
+                      statusModal.targetStatus === "suspended"
+                        ? "border-amber-500 bg-amber-500/10 text-amber-600 dark:text-amber-400 font-bold"
+                        : "border-border dark:border-slate-800 text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-900"
+                    }`}
+                  >
+                    <AlertTriangle className="w-4 h-4 text-amber-500" />
+                    <span>Suspend</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStatusModal({ ...statusModal, targetStatus: "blocked" })}
+                    className={`p-2.5 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1 transition-all cursor-pointer ${
+                      statusModal.targetStatus === "blocked"
+                        ? "border-rose-500 bg-rose-500/10 text-rose-600 dark:text-rose-400 font-bold"
+                        : "border-border dark:border-slate-800 text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-900"
+                    }`}
+                  >
+                    <Ban className="w-4 h-4 text-rose-500" />
+                    <span>Block</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Reason Input */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  Reason for Status Change <span className="text-slate-400 font-normal">(Audit log record)</span>
+                </label>
+                <textarea
+                  rows={2}
+                  value={statusModal.reason}
+                  onChange={(e) => setStatusModal({ ...statusModal, reason: e.target.value })}
+                  placeholder="e.g. Terms of service violation, administrative review..."
+                  className="w-full text-xs p-2.5 rounded-xl border border-border dark:border-slate-800 bg-transparent text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                />
+              </div>
+
+              {/* Consequence Note */}
+              <p className="text-[11px] text-slate-400 dark:text-slate-500 leading-relaxed">
+                {statusModal.targetStatus === "active"
+                  ? "Restores the user's active status. The user will be able to log in and access authorized resources."
+                  : "Immediately revokes all active browser sessions and blocks subsequent API authentication for this user."}
+              </p>
+
+              {/* Action Buttons */}
+              <div className="flex items-center gap-2.5 pt-2">
+                <Button variant="outline" size="sm" onClick={() => setStatusModal(null)} className="flex-1 font-semibold text-xs cursor-pointer">
                   Cancel
                 </Button>
                 <Button
-                  onClick={executeConfirmAction}
-                  className="flex-1 bg-rose-600 hover:bg-rose-700 text-white font-semibold select-none cursor-pointer"
+                  size="sm"
+                  onClick={executeStatusChange}
+                  disabled={statusModal.isSubmitting}
+                  className={`flex-1 font-semibold text-xs text-white cursor-pointer ${
+                    statusModal.targetStatus === "blocked"
+                      ? "bg-rose-600 hover:bg-rose-700"
+                      : statusModal.targetStatus === "suspended"
+                      ? "bg-amber-600 hover:bg-amber-700"
+                      : "bg-emerald-600 hover:bg-emerald-700"
+                  }`}
                 >
-                  Confirm
+                  {statusModal.isSubmitting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    `Confirm ${statusModal.targetStatus === "active" ? "Reactivate" : statusModal.targetStatus === "suspended" ? "Suspension" : "Block"}`
+                  )}
+                </Button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* --- DELETE USER CONFIRMATION MODAL --- */}
+      <AnimatePresence>
+        {deleteModal?.isOpen && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 0.5 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setDeleteModal(null)}
+              className="absolute inset-0 bg-black/60 backdrop-blur-xs"
+            />
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="relative w-full max-w-sm bg-white dark:bg-slate-950 border border-border dark:border-slate-800 rounded-2xl p-5 shadow-2xl space-y-4 z-10 text-center"
+            >
+              <div className="mx-auto w-12 h-12 rounded-full bg-rose-500/10 text-rose-500 flex items-center justify-center select-none">
+                <Trash2 className="w-6 h-6 text-rose-500" />
+              </div>
+
+              <div className="space-y-1.5">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">Delete User Account</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Are you sure you want to delete <strong className="text-slate-900 dark:text-white">{deleteModal.user.profile?.display_name || deleteModal.user.email}</strong>?
+                </p>
+                <p className="text-[11px] text-rose-600 dark:text-rose-400 bg-rose-500/10 p-2.5 rounded-xl border border-rose-500/20 text-left leading-relaxed">
+                  <strong>Warning:</strong> This deactivates the user account, immediately revokes all active sessions, and excludes the user from all platform rosters.
+                </p>
+              </div>
+
+              <div className="text-left space-y-1.5">
+                <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                  Type <span className="font-mono font-bold text-slate-900 dark:text-white select-all">{deleteModal.user.email}</span> to confirm:
+                </label>
+                <input
+                  type="text"
+                  value={deleteModal.confirmationInput}
+                  onChange={(e) => setDeleteModal({ ...deleteModal, confirmationInput: e.target.value })}
+                  placeholder="Enter email to confirm"
+                  className="w-full text-xs p-2.5 rounded-xl border border-border dark:border-slate-800 bg-transparent text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-rose-500"
+                />
+              </div>
+
+              <div className="flex items-center gap-2.5 pt-1">
+                <Button variant="outline" size="sm" onClick={() => setDeleteModal(null)} className="flex-1 font-semibold text-xs cursor-pointer">
+                  Cancel
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={executeDeleteUser}
+                  disabled={deleteModal.isSubmitting || deleteModal.confirmationInput.trim().toLowerCase() !== deleteModal.user.email.toLowerCase()}
+                  className="flex-1 bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white font-semibold text-xs cursor-pointer"
+                >
+                  {deleteModal.isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Delete Account"}
                 </Button>
               </div>
             </motion.div>

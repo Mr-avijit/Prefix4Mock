@@ -9,25 +9,25 @@ export function OnboardingFooterPills() {
       icon: Monitor,
       title: "Responsive Design",
       desc: "Works perfectly on desktop, tablet & mobile",
-      iconBg: "bg-blue-50 text-blue-600",
+      iconBg: "bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400",
     },
     {
       icon: Zap,
       title: "Fast & Smooth",
       desc: "Real-time validation & auto-save",
-      iconBg: "bg-amber-50 text-amber-600",
+      iconBg: "bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400",
     },
     {
       icon: ShieldCheck,
       title: "Secure & Verified",
       desc: "Connected to trusted database",
-      iconBg: "bg-emerald-50 text-emerald-600",
+      iconBg: "bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400",
     },
     {
       icon: Layers,
       title: "Modern Experience",
       desc: "Clean, intuitive & user-friendly onboarding",
-      iconBg: "bg-purple-50 text-purple-600",
+      iconBg: "bg-purple-50 dark:bg-purple-950/50 text-purple-600 dark:text-purple-400",
     },
   ];
 
@@ -39,16 +39,16 @@ export function OnboardingFooterPills() {
           return (
             <div
               key={idx}
-              className="bg-white/80 hover:bg-white rounded-2xl border border-[#E7E9F2] p-4 flex items-center gap-3.5 shadow-2xs hover:shadow-xs transition-all text-left"
+              className="bg-white/80 hover:bg-white dark:bg-[#0B0F19]/80 dark:hover:bg-[#0B0F19] rounded-2xl border border-[#E7E9F2] dark:border-slate-800 p-4 flex items-center gap-3.5 shadow-2xs hover:shadow-xs transition-all text-left"
             >
               <div className={`w-10 h-10 rounded-xl ${feat.iconBg} flex items-center justify-center shrink-0`}>
                 <Icon className="w-5 h-5" />
               </div>
               <div className="min-w-0">
-                <h4 className="text-xs font-bold text-[#151B36] tracking-tight truncate">
+                <h4 className="text-xs font-bold text-[#151B36] dark:text-slate-100 tracking-tight truncate">
                   {feat.title}
                 </h4>
-                <p className="text-[11px] text-[#68718B] truncate mt-0.5">
+                <p className="text-[11px] text-[#68718B] dark:text-slate-400 truncate mt-0.5">
                   {feat.desc}
                 </p>
               </div>
@@ -56,7 +56,7 @@ export function OnboardingFooterPills() {
           );
         })}
       </div>
-      <div className="text-center text-xs text-[#8E95A9] mt-6">
+      <div className="text-center text-xs text-[#8E95A9] dark:text-slate-500 mt-6">
         © {new Date().getFullYear()} Prefix4Mock Platform. Academic & Enterprise Mock Test Platform. All rights reserved.
       </div>
     </div>

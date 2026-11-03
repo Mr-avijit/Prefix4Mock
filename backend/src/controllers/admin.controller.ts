@@ -7,6 +7,7 @@ import { MockAnalyticsService } from "../services/mock-analytics.service";
 import { SchoolService } from "../services/school.service";
 import { CouponService } from "../services/coupon.service";
 import { SubscriptionService } from "../services/subscription.service";
+import { AdminUsersService } from "../services/admin-users.service";
 import { AuthenticatedRequest } from "../types";
 import { sendSuccess, sendError } from "../utils/response";
 import { logger } from "../utils/logger";
@@ -825,6 +826,132 @@ export class AdminController {
     } catch (err: any) {
       logger.error("[AdminController.approveUser] Error:", err.message || err);
       sendError(res, "Failed to update user approval status", 500);
+    }
+  }
+
+  // ── User Management ──
+
+  static async getUsers(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const role = (req.query.role as "student" | "aspirant" | "expert") || "student";
+      const search = (req.query.search as string) || "";
+      const page = parseInt((req.query.page as string) || "1", 10);
+      const limit = parseInt((req.query.limit as string) || "10", 10);
+      const sort = req.query.sort as string;
+      const order = req.query.order as "asc" | "desc";
+
+      const filters = {
+        account_status: req.query.account_status as string,
+        gender: req.query.gender as string,
+        class_id: req.query.class_id as string,
+        board_id: req.query.board_id as string,
+        target_exam_id: req.query.target_exam_id as string,
+        preparation_level: req.query.preparation_level as string,
+        verification_status: req.query.verification_status as string,
+      };
+
+      const result = await AdminUsersService.getUsersList({
+        role,
+        search,
+        page,
+        limit,
+        filters,
+        sort,
+        order,
+      });
+
+      sendSuccess(res, result, "Users loaded successfully");
+    } catch (err: any) {
+      logger.error("[AdminController.getUsers] Error:", err.message || err);
+      sendError(res, err.message || "Failed to load users", 500);
+    }
+  }
+
+  static async getUserStats(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const stats = await AdminUsersService.getUserStats();
+      sendSuccess(res, stats, "User statistics loaded successfully");
+    } catch (err: any) {
+      logger.error("[AdminController.getUserStats] Error:", err.message || err);
+      sendError(res, err.message || "Failed to load user statistics", 500);
+    }
+  }
+
+  static async getUserFilterOptions(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const options = await AdminUsersService.getFilterOptions();
+      sendSuccess(res, options, "Filter options loaded successfully");
+    } catch (err: any) {
+      logger.error("[AdminController.getUserFilterOptions] Error:", err.message || err);
+      sendError(res, err.message || "Failed to load filter options", 500);
+    }
+  }
+
+  static async getUserById(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { id } = req.params;
+      const user = await AdminUsersService.getUserById(id);
+      if (!user) {
+        sendError(res, "User not found", 404);
+        return;
+      }
+      sendSuccess(res, { user }, "User profile retrieved successfully");
+    } catch (err: any) {
+      logger.error("[AdminController.getUserById] Error:", err.message || err);
+      sendError(res, err.message || "Failed to get user", 500);
+    }
+  }
+
+  static async createUser(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const body = req.body;
+      if (!body.email) {
+        sendError(res, "Email address is required", 400);
+        return;
+      }
+      const result = await AdminUsersService.createUser(body, req.user?.id);
+      sendSuccess(res, result, "User created successfully", 201);
+    } catch (err: any) {
+      logger.error("[AdminController.createUser] Error:", err.message || err);
+      sendError(res, err.message || "Failed to create user", 400);
+    }
+  }
+
+  static async updateUser(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { id } = req.params;
+      await AdminUsersService.updateUser(id, req.body, req.user?.id);
+      sendSuccess(res, { success: true }, "User updated successfully");
+    } catch (err: any) {
+      logger.error("[AdminController.updateUser] Error:", err.message || err);
+      sendError(res, err.message || "Failed to update user", 400);
+    }
+  }
+
+  static async updateUserStatus(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { id } = req.params;
+      const { status, reason } = req.body;
+      if (!status) {
+        sendError(res, "Status is required", 400);
+        return;
+      }
+      await AdminUsersService.updateUserStatus(id, status, reason, req.user?.id);
+      sendSuccess(res, { success: true }, `User status updated to ${status}`);
+    } catch (err: any) {
+      logger.error("[AdminController.updateUserStatus] Error:", err.message || err);
+      sendError(res, err.message || "Failed to update user status", 400);
+    }
+  }
+
+  static async deleteUser(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { id } = req.params;
+      await AdminUsersService.deleteUser(id, req.user?.id);
+      sendSuccess(res, { success: true }, "User successfully deleted");
+    } catch (err: any) {
+      logger.error("[AdminController.deleteUser] Error:", err.message || err);
+      sendError(res, err.message || "Failed to delete user", 400);
     }
   }
 }

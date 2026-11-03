@@ -25,19 +25,19 @@ export function OnboardingSidebar({
   return (
     <aside className="w-full lg:w-[350px] xl:w-[380px] shrink-0 space-y-4">
       {/* Main Sidebar Card */}
-      <div className="bg-white rounded-3xl border border-[#E7E9F2] p-6 xl:p-7 shadow-xs space-y-5 text-left">
+      <div className="bg-white dark:bg-[#0B0F19] rounded-3xl border border-[#E7E9F2] dark:border-slate-800 p-6 xl:p-7 shadow-xs space-y-5 text-left transition-colors">
         {/* Top Tag Pill */}
-        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F0EEFF] border border-[#DDD6FE] text-[#6547F5] text-[11px] font-bold tracking-wide">
+        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F0EEFF] dark:bg-indigo-950/60 border border-[#DDD6FE] dark:border-indigo-800/80 text-[#6547F5] dark:text-indigo-400 text-[11px] font-bold tracking-wide">
           <Rocket className="w-3.5 h-3.5" />
           <span>Account Onboarding</span>
         </div>
 
         {/* Headings */}
         <div>
-          <h2 className="text-2xl xl:text-[26px] font-black text-[#151B36] tracking-tight leading-tight">
+          <h2 className="text-2xl xl:text-[26px] font-black text-[#151B36] dark:text-white tracking-tight leading-tight">
             {roleTitle}
           </h2>
-          <p className="text-xs sm:text-[13px] text-[#68718B] mt-2 leading-relaxed">
+          <p className="text-xs sm:text-[13px] text-[#68718B] dark:text-slate-400 mt-2 leading-relaxed">
             Complete a few quick steps to personalize your learning experience and unlock your dashboard.
           </p>
         </div>
@@ -46,7 +46,7 @@ export function OnboardingSidebar({
         <div className="py-2 flex items-center justify-center select-none">
           <div className="relative w-44 h-36 flex items-center justify-center">
             {/* Ambient soft glow */}
-            <div className="absolute inset-0 bg-gradient-to-tr from-[#6547F5]/15 to-[#8B5CF6]/10 rounded-full blur-2xl" />
+            <div className="absolute inset-0 bg-gradient-to-tr from-[#6547F5]/15 to-[#8B5CF6]/10 dark:from-indigo-600/10 dark:to-purple-600/10 rounded-full blur-2xl" />
 
             {/* Rendered 3D Book & Cap Stack SVG */}
             <svg
@@ -133,19 +133,19 @@ export function OnboardingSidebar({
         </div>
 
         {/* Stepper Navigation List */}
-        <div className="space-y-2 pt-1 border-t border-[#E7E9F2]/70">
+        <div className="space-y-2 pt-1 border-t border-[#E7E9F2]/70 dark:border-slate-800/70">
           {/* Step 1 Item */}
           {step > 1 ? (
             <div className="flex items-center gap-3 p-2.5 rounded-xl text-left">
-              <div className="w-6 h-6 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#16A36A] flex items-center justify-center shrink-0">
+              <div className="w-6 h-6 rounded-full bg-[#ECFDF5] dark:bg-emerald-950/40 border border-[#A7F3D0] dark:border-emerald-800/60 text-[#16A36A] dark:text-emerald-400 flex items-center justify-center shrink-0">
                 <Check className="w-3.5 h-3.5 stroke-[2.5]" />
               </div>
-              <span className="text-xs sm:text-sm font-semibold text-[#151B36]">
+              <span className="text-xs sm:text-sm font-semibold text-[#151B36] dark:text-slate-200">
                 Confirm Identity
               </span>
             </div>
           ) : (
-            <div className="bg-[#F5F3FF] border border-[#DDD6FE] text-[#6547F5] p-2.5 rounded-xl flex items-center justify-between shadow-xs">
+            <div className="bg-[#F5F3FF] dark:bg-indigo-950/50 border border-[#DDD6FE] dark:border-indigo-800/80 text-[#6547F5] dark:text-indigo-300 p-2.5 rounded-xl flex items-center justify-between shadow-xs">
               <div className="flex items-center gap-3">
                 <div className="w-6 h-6 rounded-full bg-[#6547F5] text-white flex items-center justify-center text-xs font-bold shrink-0">
                   1
@@ -154,13 +154,13 @@ export function OnboardingSidebar({
                   Confirm Identity
                 </span>
               </div>
-              <ChevronRight className="w-4 h-4 text-[#6547F5]" />
+              <ChevronRight className="w-4 h-4 text-[#6547F5] dark:text-indigo-300" />
             </div>
           )}
 
           {/* Step 2 Item */}
           {step === 2 ? (
-            <div className="bg-[#F5F3FF] border border-[#DDD6FE] text-[#6547F5] p-2.5 rounded-xl flex items-center justify-between shadow-xs">
+            <div className="bg-[#F5F3FF] dark:bg-indigo-950/50 border border-[#DDD6FE] dark:border-indigo-800/80 text-[#6547F5] dark:text-indigo-300 p-2.5 rounded-xl flex items-center justify-between shadow-xs">
               <div className="flex items-center gap-3">
                 <div className="w-6 h-6 rounded-full bg-[#6547F5] text-white flex items-center justify-center text-xs font-bold shrink-0 shadow-sm shadow-[#6547F5]/30">
                   2
@@ -169,23 +169,23 @@ export function OnboardingSidebar({
                   Profile Details
                 </span>
               </div>
-              <ChevronRight className="w-4 h-4 text-[#6547F5]" />
+              <ChevronRight className="w-4 h-4 text-[#6547F5] dark:text-indigo-300" />
             </div>
           ) : step > 2 ? (
             <div className="flex items-center gap-3 p-2.5 rounded-xl text-left">
-              <div className="w-6 h-6 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#16A36A] flex items-center justify-center shrink-0">
+              <div className="w-6 h-6 rounded-full bg-[#ECFDF5] dark:bg-emerald-950/40 border border-[#A7F3D0] dark:border-emerald-800/60 text-[#16A36A] dark:text-emerald-400 flex items-center justify-center shrink-0">
                 <Check className="w-3.5 h-3.5 stroke-[2.5]" />
               </div>
-              <span className="text-xs sm:text-sm font-semibold text-[#151B36]">
+              <span className="text-xs sm:text-sm font-semibold text-[#151B36] dark:text-slate-200">
                 Profile Details
               </span>
             </div>
           ) : (
             <div className="flex items-center gap-3 p-2.5 rounded-xl text-left opacity-60">
-              <div className="w-6 h-6 rounded-full border border-[#E7E9F2] text-[#8E95A9] flex items-center justify-center text-xs font-semibold shrink-0">
+              <div className="w-6 h-6 rounded-full border border-[#E7E9F2] dark:border-slate-800 text-[#8E95A9] dark:text-slate-500 flex items-center justify-center text-xs font-semibold shrink-0">
                 2
               </div>
-              <span className="text-xs sm:text-sm font-medium text-[#8E95A9]">
+              <span className="text-xs sm:text-sm font-medium text-[#8E95A9] dark:text-slate-500">
                 Profile Details
               </span>
             </div>
@@ -193,7 +193,7 @@ export function OnboardingSidebar({
 
           {/* Step 3 Item */}
           {step === 3 ? (
-            <div className="bg-[#F5F3FF] border border-[#DDD6FE] text-[#6547F5] p-2.5 rounded-xl flex items-center justify-between shadow-xs">
+            <div className="bg-[#F5F3FF] dark:bg-indigo-950/50 border border-[#DDD6FE] dark:border-indigo-800/80 text-[#6547F5] dark:text-indigo-300 p-2.5 rounded-xl flex items-center justify-between shadow-xs">
               <div className="flex items-center gap-3">
                 <div className="w-6 h-6 rounded-full bg-[#6547F5] text-white flex items-center justify-center text-xs font-bold shrink-0 shadow-sm shadow-[#6547F5]/30">
                   3
@@ -202,14 +202,14 @@ export function OnboardingSidebar({
                   Launch Dashboard
                 </span>
               </div>
-              <ChevronRight className="w-4 h-4 text-[#6547F5]" />
+              <ChevronRight className="w-4 h-4 text-[#6547F5] dark:text-indigo-300" />
             </div>
           ) : (
             <div className="flex items-center gap-3 p-2.5 rounded-xl text-left opacity-60">
-              <div className="w-6 h-6 rounded-full border border-[#E7E9F2] text-[#8E95A9] flex items-center justify-center text-xs font-semibold shrink-0">
+              <div className="w-6 h-6 rounded-full border border-[#E7E9F2] dark:border-slate-800 text-[#8E95A9] dark:text-slate-500 flex items-center justify-center text-xs font-semibold shrink-0">
                 3
               </div>
-              <span className="text-xs sm:text-sm font-medium text-[#8E95A9]">
+              <span className="text-xs sm:text-sm font-medium text-[#8E95A9] dark:text-slate-500">
                 Launch Dashboard
               </span>
             </div>
@@ -217,20 +217,20 @@ export function OnboardingSidebar({
         </div>
 
         {/* Support / Help Card */}
-        <div className="p-4 rounded-2xl bg-[#F8F9FE] border border-[#E7E9F2] flex items-center justify-between gap-3">
+        <div className="p-4 rounded-2xl bg-[#F8F9FE] dark:bg-slate-900/60 border border-[#E7E9F2] dark:border-slate-800 flex items-center justify-between gap-3 transition-colors">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-[#F0EEFF] text-[#6547F5] flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-[#F0EEFF] dark:bg-indigo-950/60 text-[#6547F5] dark:text-indigo-400 flex items-center justify-center shrink-0">
               <Headphones className="w-4 h-4" />
             </div>
             <div className="text-left">
-              <div className="text-xs font-bold text-[#151B36]">Need Help?</div>
-              <div className="text-[11px] text-[#68718B]">Our support team is here to guide you.</div>
+              <div className="text-xs font-bold text-[#151B36] dark:text-white">Need Help?</div>
+              <div className="text-[11px] text-[#68718B] dark:text-slate-400">Our support team is here to guide you.</div>
             </div>
           </div>
           <button
             type="button"
             onClick={handleSupportClick}
-            className="text-xs font-semibold text-[#6547F5] hover:text-[#5A3EE0] bg-white border border-[#E7E9F2] hover:border-[#6547F5]/50 px-2.5 py-1.5 rounded-lg shadow-2xs whitespace-nowrap transition-all flex items-center gap-1 cursor-pointer"
+            className="text-xs font-semibold text-[#6547F5] dark:text-indigo-400 hover:text-[#5A3EE0] dark:hover:text-indigo-300 bg-white dark:bg-slate-900 border border-[#E7E9F2] dark:border-slate-700 hover:border-[#6547F5]/50 dark:hover:border-indigo-600 px-2.5 py-1.5 rounded-lg shadow-2xs whitespace-nowrap transition-all flex items-center gap-1 cursor-pointer"
           >
             <span>Get Support</span>
             <ArrowRight className="w-3 h-3" />
