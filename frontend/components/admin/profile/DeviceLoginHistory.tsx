@@ -12,18 +12,48 @@ export interface SessionRecord {
   created_at: string;
   last_seen_at: string;
   is_current: boolean;
+  is_last_used?: boolean;
   status: string;
 }
 
 interface DeviceLoginHistoryProps {
   sessions: SessionRecord[];
   isLoading: boolean;
+  onRevokeSession?: (sessionId: string) => Promise<void>;
+  onLogoutOtherDevices?: () => Promise<void>;
 }
 
 export default function DeviceLoginHistory({
   sessions,
   isLoading,
+  onRevokeSession,
+  onLogoutOtherDevices,
 }: DeviceLoginHistoryProps) {
+  const [revokingId, setRevokingId] = React.useState<string | null>(null);
+  const [isRevokingOthers, setIsRevokingOthers] = React.useState(false);
+
+  const otherSessionsCount = sessions.filter((s) => !s.is_current).length;
+
+  const handleRevoke = async (id: string) => {
+    if (!onRevokeSession) return;
+    setRevokingId(id);
+    try {
+      await onRevokeSession(id);
+    } finally {
+      setRevokingId(null);
+    }
+  };
+
+  const handleLogoutOthers = async () => {
+    if (!onLogoutOtherDevices) return;
+    if (!window.confirm("Are you sure you want to log out of all other devices?")) return;
+    setIsRevokingOthers(true);
+    try {
+      await onLogoutOtherDevices();
+    } finally {
+      setIsRevokingOthers(false);
+    }
+  };
   const formatDate = (dateStr: string) => {
     if (!dateStr) return "Recent activity";
     try {
@@ -53,16 +83,26 @@ export default function DeviceLoginHistory({
 
   return (
     <div className="rounded-2xl bg-white/70 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800/80 shadow-md backdrop-blur-xl p-6 sm:p-7 lg:p-8 transition-all h-fit">
-      <div className="flex items-center justify-between pb-5 border-b border-slate-200/60 dark:border-slate-800/60">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-200/60 dark:border-slate-800/60">
         <div>
           <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
             <ShieldCheck size={18} className="text-indigo-500" />
             <span>Device & Login History</span>
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Active and historical sessions logged for your administrator account.
+            Active and historical sessions logged for your account.
           </p>
         </div>
+        {otherSessionsCount > 0 && onLogoutOtherDevices && (
+          <button
+            type="button"
+            onClick={handleLogoutOthers}
+            disabled={isRevokingOthers}
+            className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/20 transition-all cursor-pointer self-start sm:self-auto disabled:opacity-50"
+          >
+            {isRevokingOthers ? "Revoking..." : "Log Out All Other Devices"}
+          </button>
+        )}
       </div>
 
       <div className="pt-6">
@@ -104,12 +144,17 @@ export default function DeviceLoginHistory({
                         <h4 className="text-sm font-bold text-slate-900 dark:text-white">
                           {session.device}
                         </h4>
-                        {session.is_current && (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:bg-emerald-400/10 dark:text-emerald-400 border border-emerald-500/20">
+                        {session.is_current ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:bg-emerald-400/10 dark:text-emerald-400 border border-emerald-500/20 shadow-sm shrink-0">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
-                            🟢 THIS DEVICE
+                            THIS DEVICE
                           </span>
-                        )}
+                        ) : session.is_last_used ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/10 text-blue-600 dark:bg-blue-400/10 dark:text-blue-400 border border-blue-500/20 shadow-sm shrink-0">
+                            <Clock size={11} className="text-blue-500" />
+                            LAST USED
+                          </span>
+                        ) : null}
                       </div>
 
                       <p className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-1">
@@ -130,6 +175,16 @@ export default function DeviceLoginHistory({
                       </div>
                     </div>
                   </div>
+                  {!session.is_current && onRevokeSession && (
+                    <button
+                      type="button"
+                      onClick={() => handleRevoke(session.id)}
+                      disabled={revokingId === session.id}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 border border-rose-500/20 transition-all shrink-0 cursor-pointer disabled:opacity-50"
+                    >
+                      {revokingId === session.id ? "Revoking..." : "Revoke"}
+                    </button>
+                  )}
                 </div>
               </div>
             ))}

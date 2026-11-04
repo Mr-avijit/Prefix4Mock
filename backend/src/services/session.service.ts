@@ -2,6 +2,7 @@ import jwt from "jsonwebtoken";
 import crypto from "crypto";
 import { Response, Request } from "express";
 import { query } from "../config/db";
+import { prisma } from "../config/prisma";
 import { config } from "../config/env";
 import { AuthenticatedUser, UserRole } from "../types";
 import { logger } from "../utils/logger";
@@ -41,10 +42,79 @@ export interface RefreshResult {
   refreshExpiresAt?: Date;
 }
 
+export interface DeviceMetadata {
+  deviceLabel: string;
+  browserName: string;
+  osName: string;
+}
+
+export function parseDeviceMetadata(userAgent?: string | null): DeviceMetadata {
+  if (!userAgent || typeof userAgent !== "string") {
+    return {
+      deviceLabel: "Unknown Device",
+      browserName: "Web Browser",
+      osName: "Unknown OS",
+    };
+  }
+
+  let browserName = "Web Browser";
+  let osName = "Unknown OS";
+  let deviceLabel = "Desktop Device";
+
+  // Browser detection
+  if (userAgent.includes("Edg/")) {
+    browserName = "Edge";
+  } else if (userAgent.includes("Chrome/") && !userAgent.includes("Chromium/")) {
+    browserName = "Chrome";
+  } else if (userAgent.includes("Firefox/")) {
+    browserName = "Firefox";
+  } else if (userAgent.includes("Safari/") && !userAgent.includes("Chrome/")) {
+    browserName = "Safari";
+  } else if (userAgent.includes("OPR/") || userAgent.includes("Opera/")) {
+    browserName = "Opera";
+  }
+
+  // OS & Device detection
+  if (userAgent.includes("iPhone")) {
+    osName = "iOS";
+    deviceLabel = "iPhone";
+  } else if (userAgent.includes("iPad")) {
+    osName = "iPadOS";
+    deviceLabel = "iPad";
+  } else if (userAgent.includes("Android")) {
+    osName = "Android";
+    deviceLabel = userAgent.includes("Mobile") ? "Android Phone" : "Android Tablet";
+  } else if (userAgent.includes("Mac OS X") || userAgent.includes("Macintosh")) {
+    osName = "macOS";
+    deviceLabel = "Mac";
+  } else if (userAgent.includes("Windows NT 10.0") || userAgent.includes("Windows NT 11.0") || userAgent.includes("Windows")) {
+    osName = "Windows";
+    deviceLabel = "Windows PC";
+  } else if (userAgent.includes("Linux") || userAgent.includes("X11")) {
+    osName = "Linux";
+    deviceLabel = "Linux PC";
+  }
+
+  return { deviceLabel, browserName, osName };
+}
+
+interface RotationGraceCacheEntry {
+  accessToken: string;
+  refreshToken: string;
+  sessionId: string;
+  user: AuthenticatedUser;
+  expiresAt: Date;
+  refreshExpiresAt: Date;
+  rotatedAt: number;
+}
+
 export class SessionService {
   private static ACCESS_TOKEN_DURATION_MINUTES = 15;
   private static REFRESH_TOKEN_DURATION_DAYS = 7;
   private static ABSOLUTE_SESSION_DAYS = 30;
+
+  // 60-second in-memory grace cache for concurrent refresh race-conditions
+  private static recentRotationCache = new Map<string, RotationGraceCacheEntry>();
 
   public static ACCESS_COOKIE_NAME = "app_access_token";
   public static COOKIE_NAME = "app_session"; // Backward compatibility cookie alias
@@ -118,33 +188,30 @@ export class SessionService {
       userAgent = req.headers["user-agent"] || null;
     }
 
-    // 2. Insert into public.user_sessions directly via pg.Pool
-    const { rows: sessionRows } = await query<{ id: string }>(
-      `INSERT INTO public.user_sessions (
-         user_id, session_token_hash, refresh_token_hash, family_id,
-         ip_address, user_agent, expires_at, refresh_expires_at, absolute_expires_at,
-         last_rotated_at, created_at, last_seen_at, is_revoked
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW(), NOW(), false)
-       RETURNING id`,
-      [
-        user.id,
-        refreshHash,
-        refreshHash,
-        familyId,
-        ipAddress,
-        userAgent,
-        refreshExpiresAt.toISOString(),
-        refreshExpiresAt.toISOString(),
-        absoluteExpiresAt.toISOString(),
-      ]
-    );
+    const { deviceLabel, browserName, osName } = parseDeviceMetadata(userAgent);
 
-    if (!sessionRows || sessionRows.length === 0) {
-      logger.error("[SessionService] Failed to persist session in DB via pg.Pool");
-      throw new Error("Failed to create application session.");
-    }
+    // 2. Insert into public.user_sessions directly via Prisma
+    const createdSession = await prisma.user_sessions.create({
+      data: {
+        user_id: user.id,
+        session_token_hash: refreshHash,
+        refresh_token_hash: refreshHash,
+        family_id: familyId,
+        ip_address: ipAddress || undefined,
+        user_agent: userAgent || undefined,
+        device_label: deviceLabel,
+        browser_name: browserName,
+        os_name: osName,
+        expires_at: refreshExpiresAt,
+        refresh_expires_at: refreshExpiresAt,
+        absolute_expires_at: absoluteExpiresAt,
+        last_rotated_at: new Date(),
+        is_revoked: false,
+      },
+      select: { id: true },
+    });
 
-    const sessionId = sessionRows[0].id;
+    const sessionId = createdSession.id;
 
     // 3. Issue signed JWT Access Token
     const { token: accessToken } = this.createAccessToken(user, sessionId);
@@ -162,7 +229,8 @@ export class SessionService {
 
   /**
    * Rotates a Refresh Token atomically with reuse detection.
-   * If token reuse is detected, revokes the entire token family.
+   * Includes a 60-second in-memory and database grace period to safely
+   * handle concurrent refresh race-conditions without false-positive reuse revocation.
    */
   static async rotateRefreshToken(
     rawRefreshToken: string,
@@ -173,11 +241,35 @@ export class SessionService {
     }
 
     const oldHash = this.hashRefreshToken(rawRefreshToken.trim());
+    const now = Date.now();
+
+    // 1. Check in-memory 60-second grace cache for concurrent duplicate refresh requests
+    const cached = this.recentRotationCache.get(oldHash);
+    if (cached && (now - cached.rotatedAt) < 60_000) {
+      logger.info(`[SessionService] Serving concurrent refresh from 60s grace cache for session ${cached.sessionId}`);
+      return {
+        success: true,
+        accessToken: cached.accessToken,
+        refreshToken: cached.refreshToken,
+        sessionId: cached.sessionId,
+        user: cached.user,
+        expiresAt: cached.expiresAt,
+        refreshExpiresAt: cached.refreshExpiresAt,
+      };
+    }
+
+    // Prune stale cache entries older than 2 minutes
+    for (const [key, entry] of this.recentRotationCache.entries()) {
+      if (now - entry.rotatedAt > 120_000) {
+        this.recentRotationCache.delete(key);
+      }
+    }
+
     const newRefreshToken = crypto.randomBytes(32).toString("hex");
     const newHash = this.hashRefreshToken(newRefreshToken);
 
     const newRefreshExpiresAt = new Date(
-      Date.now() + this.REFRESH_TOKEN_DURATION_DAYS * 24 * 60 * 60 * 1000
+      now + this.REFRESH_TOKEN_DURATION_DAYS * 24 * 60 * 60 * 1000
     );
 
     let ipAddress: string | null = null;
@@ -188,10 +280,21 @@ export class SessionService {
       userAgent = req.headers["user-agent"] || null;
     }
 
-    // Call atomic PostgreSQL function directly via pg.Pool
+    const { deviceLabel, browserName, osName } = parseDeviceMetadata(userAgent);
+
+    // Call atomic PostgreSQL function with 60-second concurrency grace period
     const { rows } = await query(
-      `SELECT * FROM public.rotate_refresh_token($1, $2, $3, $4, $5)`,
-      [oldHash, newHash, newRefreshExpiresAt.toISOString(), ipAddress, userAgent]
+      `SELECT * FROM public.rotate_refresh_token($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [
+        oldHash,
+        newHash,
+        newRefreshExpiresAt.toISOString(),
+        ipAddress,
+        userAgent,
+        deviceLabel,
+        browserName,
+        osName,
+      ]
     );
 
     if (!rows || rows.length === 0) {
@@ -201,9 +304,38 @@ export class SessionService {
 
     const result = rows[0];
 
+    // Handle benign concurrent refresh within 60s grace period
+    if (result.out_status === "grace_period_replay") {
+      logger.info(
+        `[SessionService] Database recognized concurrent refresh within 60s grace window for session ${result.out_session_id}`
+      );
+      const user: AuthenticatedUser = {
+        id: result.out_user_id,
+        email: result.out_email,
+        role: result.out_role as UserRole,
+        accountStatus: result.out_account_status,
+        onboardingCompleted: result.out_onboarding_completed,
+      };
+
+      const { token: newAccessToken, expiresAt: accessExpiresAt } = this.createAccessToken(
+        user,
+        result.out_session_id
+      );
+
+      return {
+        success: true,
+        accessToken: newAccessToken,
+        refreshToken: newRefreshToken,
+        sessionId: result.out_session_id,
+        user,
+        expiresAt: accessExpiresAt,
+        refreshExpiresAt: newRefreshExpiresAt,
+      };
+    }
+
     if (result.out_status === "reuse_detected") {
       logger.warn(
-        `[SessionService] CRITICAL: Refresh token reuse detected for family ${result.out_family_id}! All sessions revoked.`
+        `[SessionService] CRITICAL: Genuine refresh token reuse detected for family ${result.out_family_id}! Session family revoked.`
       );
       return { success: false, error: "token_reuse_detected" };
     }
@@ -225,7 +357,7 @@ export class SessionService {
       result.out_session_id
     );
 
-    return {
+    const refreshResult: RefreshResult = {
       success: true,
       accessToken: newAccessToken,
       refreshToken: newRefreshToken,
@@ -234,6 +366,19 @@ export class SessionService {
       expiresAt: accessExpiresAt,
       refreshExpiresAt: newRefreshExpiresAt,
     };
+
+    // Store in 60s grace cache to absorb immediate concurrent requests
+    this.recentRotationCache.set(oldHash, {
+      accessToken: newAccessToken,
+      refreshToken: newRefreshToken,
+      sessionId: result.out_session_id,
+      user,
+      expiresAt: accessExpiresAt,
+      refreshExpiresAt: newRefreshExpiresAt,
+      rotatedAt: now,
+    });
+
+    return refreshResult;
   }
 
   /**
@@ -276,48 +421,58 @@ export class SessionService {
         return null;
       }
 
-      // 2. Validate session in public.user_sessions directly via pg.Pool
-      const { rows: sessionRows } = await query(
-        `SELECT id, revoked_at, is_revoked, expires_at
-         FROM public.user_sessions
-         WHERE id = $1 AND user_id = $2
-         LIMIT 1`,
-        [decoded.sid, decoded.sub]
-      );
+      // 2. Validate session in public.user_sessions directly via Prisma
+      const sessionRow = await prisma.user_sessions.findUnique({
+        where: { id: decoded.sid },
+        select: {
+          user_id: true,
+          revoked_at: true,
+          is_revoked: true,
+          expires_at: true,
+        },
+      });
 
-      if (!sessionRows || sessionRows.length === 0) {
-        return null;
-      }
-
-      const sessionRow = sessionRows[0];
       if (
+        !sessionRow ||
+        sessionRow.user_id !== decoded.sub ||
         sessionRow.revoked_at ||
         sessionRow.is_revoked === true ||
-        new Date(sessionRow.expires_at) <= new Date()
+        sessionRow.expires_at <= new Date()
       ) {
         return null;
       }
 
-      // 3. Resolve fresh role, account status, and profile directly from DB via pg.Pool
-      const [userRes, roleRes, profileRes] = await Promise.all([
-        query(`SELECT account_status FROM public.users WHERE id = $1 LIMIT 1`, [decoded.sub]),
-        query(
-          `SELECT r.code FROM public.user_roles ur JOIN public.roles r ON ur.role_id = r.id WHERE ur.user_id = $1 LIMIT 1`,
-          [decoded.sub]
-        ),
-        query(`SELECT onboarding_completed FROM public.user_profiles WHERE user_id = $1 LIMIT 1`, [decoded.sub]),
+      // 3. Resolve fresh role, account status, and profile directly from DB via Prisma
+      const [userRecord, roleRecord, profileRecord] = await Promise.all([
+        prisma.public_users.findUnique({
+          where: { id: decoded.sub },
+          select: { account_status: true },
+        }),
+        prisma.user_roles.findFirst({
+          where: { user_id: decoded.sub },
+          include: { roles: true },
+        }),
+        prisma.user_profiles.findFirst({
+          where: { user_id: decoded.sub },
+          select: { onboarding_completed: true },
+        }),
       ]);
 
-      const accountStatus = userRes.rows[0]?.account_status || decoded.accountStatus || "active";
+      const accountStatus = userRecord?.account_status || decoded.accountStatus || "active";
       if (accountStatus === "suspended" || accountStatus === "blocked" || accountStatus === "rejected") {
         return null;
       }
 
-      const role: UserRole = (roleRes.rows[0]?.code as UserRole) || decoded.role || "student";
-      const onboardingCompleted = profileRes.rows[0]?.onboarding_completed ?? decoded.onboardingCompleted ?? false;
+      const role: UserRole = (roleRecord?.roles?.code as UserRole) || decoded.role || "student";
+      const onboardingCompleted = profileRecord?.onboarding_completed ?? decoded.onboardingCompleted ?? false;
 
-      // Touch last_seen_at asynchronously
-      query(`UPDATE public.user_sessions SET last_seen_at = NOW() WHERE id = $1`, [decoded.sid]).catch(() => {});
+      // Touch last_seen_at asynchronously via Prisma (updateMany prevents P2025 error if session was cleaned up)
+      prisma.user_sessions
+        .updateMany({
+          where: { id: decoded.sid },
+          data: { last_seen_at: new Date() },
+        })
+        .catch(() => {});
 
       return {
         id: decoded.sub,
@@ -414,48 +569,52 @@ export class SessionService {
   }
 
   /**
-   * Revokes a session in the database.
+   * Revokes a session in the database with an explicit audit reason via Prisma.
    */
-  static async revokeSession(sessionId: string): Promise<void> {
+  static async revokeSession(sessionId: string, reason: string = "user_logout"): Promise<void> {
     try {
-      await query(
-        `UPDATE public.user_sessions
-         SET revoked_at = NOW(), is_revoked = true
-         WHERE id = $1`,
-        [sessionId]
-      );
+      await prisma.user_sessions.update({
+        where: { id: sessionId },
+        data: {
+          revoked_at: new Date(),
+          is_revoked: true,
+          revocation_reason: reason,
+        },
+      });
     } catch (err: any) {
       logger.error("[SessionService] revokeSession error:", err.message);
     }
   }
 
   /**
-   * Revokes all active sessions for a user, optionally keeping a specific session active.
+   * Revokes all active sessions for a user, optionally keeping a specific session active via Prisma.
    */
-  static async revokeAllUserSessions(userId: string, exceptSessionId?: string): Promise<void> {
+  static async revokeAllUserSessions(
+    userId: string,
+    exceptSessionId?: string,
+    reason: string = "user_logout_all"
+  ): Promise<void> {
     try {
-      if (exceptSessionId) {
-        await query(
-          `UPDATE public.user_sessions
-           SET revoked_at = NOW(), is_revoked = true
-           WHERE user_id = $1 AND revoked_at IS NULL AND id != $2`,
-          [userId, exceptSessionId]
-        );
-      } else {
-        await query(
-          `UPDATE public.user_sessions
-           SET revoked_at = NOW(), is_revoked = true
-           WHERE user_id = $1 AND revoked_at IS NULL`,
-          [userId]
-        );
-      }
+      await prisma.user_sessions.updateMany({
+        where: {
+          user_id: userId,
+          revoked_at: null,
+          is_revoked: false,
+          ...(exceptSessionId ? { id: { not: exceptSessionId } } : {}),
+        },
+        data: {
+          revoked_at: new Date(),
+          is_revoked: true,
+          revocation_reason: reason,
+        },
+      });
     } catch (err: any) {
       logger.error("[SessionService] revokeAllUserSessions error:", err.message);
     }
   }
 
   /**
-   * Lists all active sessions for a user.
+   * Lists all active sessions for a user with rich device & browser metadata via Prisma.
    */
   static async getUserSessions(
     userId: string,
@@ -465,6 +624,9 @@ export class SessionService {
       id: string;
       ipAddress: string | null;
       userAgent: string | null;
+      deviceLabel: string;
+      browserName: string;
+      osName: string;
       createdAt: string;
       lastSeenAt: string;
       expiresAt: string;
@@ -472,26 +634,43 @@ export class SessionService {
     }>
   > {
     try {
-      const { rows } = await query(
-        `SELECT id, ip_address, user_agent, created_at, last_seen_at, expires_at
-         FROM public.user_sessions
-         WHERE user_id = $1
-           AND revoked_at IS NULL
-           AND is_revoked = false
-           AND expires_at > NOW()
-         ORDER BY last_seen_at DESC`,
-        [userId]
-      );
+      const sessions = await prisma.user_sessions.findMany({
+        where: {
+          user_id: userId,
+          revoked_at: null,
+          is_revoked: false,
+          expires_at: { gt: new Date() },
+        },
+        select: {
+          id: true,
+          ip_address: true,
+          user_agent: true,
+          device_label: true,
+          browser_name: true,
+          os_name: true,
+          created_at: true,
+          last_seen_at: true,
+          expires_at: true,
+        },
+        orderBy: { last_seen_at: "desc" },
+        take: 25,
+      });
 
-      return (rows || []).map((row: any) => ({
-        id: row.id,
-        ipAddress: row.ip_address,
-        userAgent: row.user_agent,
-        createdAt: row.created_at,
-        lastSeenAt: row.last_seen_at,
-        expiresAt: row.expires_at,
-        isCurrent: row.id === currentSessionId,
-      }));
+      return sessions.map((row) => {
+        const meta = parseDeviceMetadata(row.user_agent);
+        return {
+          id: row.id,
+          ipAddress: row.ip_address,
+          userAgent: row.user_agent,
+          deviceLabel: row.device_label || meta.deviceLabel,
+          browserName: row.browser_name || meta.browserName,
+          osName: row.os_name || meta.osName,
+          createdAt: row.created_at.toISOString(),
+          lastSeenAt: row.last_seen_at.toISOString(),
+          expiresAt: row.expires_at.toISOString(),
+          isCurrent: row.id === currentSessionId,
+        };
+      });
     } catch (err: any) {
       logger.error("[SessionService] getUserSessions error:", err.message);
       return [];

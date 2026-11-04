@@ -47,6 +47,7 @@ adminRouter.put("/content/schools/:id", AdminController.updateSchool);
 // Coupons
 adminRouter.get("/coupons", AdminController.getCoupons);
 adminRouter.post("/coupons", AdminController.createCoupon);
+adminRouter.get("/coupons/metadata", AdminController.getCouponMetadata);
 adminRouter.get("/coupons/overview", AdminController.getCouponOverview);
 adminRouter.get("/coupons/analytics", AdminController.getCouponAnalytics);
 adminRouter.get("/coupons/:id", AdminController.getCouponById);
@@ -60,6 +61,13 @@ adminRouter.put("/subscription/settings", AdminController.updateSubscriptionSett
 adminRouter.get("/subscription/plans", AdminController.getSubscriptionPlans);
 adminRouter.get("/subscription/subscribers", AdminController.getSubscribers);
 adminRouter.post("/subscription/subscribers/suspend", AdminController.suspendSubscriber);
+adminRouter.post("/subscription/subscribers/cancel", AdminController.cancelSubscriber);
+adminRouter.post("/subscription/subscribers/extend", AdminController.extendSubscriber);
+adminRouter.post("/subscription/subscribers/reactivate", AdminController.reactivateSubscriber);
+adminRouter.get("/subscription/billing", AdminController.getBilling);
+adminRouter.post("/subscription/billing", AdminController.refundBillingInvoice);
+adminRouter.post("/subscription/billing/refund", AdminController.refundBillingInvoice);
+adminRouter.get("/subscription/payments", AdminController.getPayments);
 
 // Taxonomy & Uploads & Drivers
 adminRouter.get("/taxonomy/options", AdminController.getTaxonomyOptions);

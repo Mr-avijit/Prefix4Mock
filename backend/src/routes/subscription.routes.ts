@@ -15,3 +15,4 @@ subscriptionRouter.post("/cancel-autorenew", requireAuth, SubscriptionController
 subscriptionRouter.get("/billing-address", requireAuth, SubscriptionController.getBillingAddress);
 subscriptionRouter.post("/billing-address", requireAuth, SubscriptionController.saveBillingAddress);
 subscriptionRouter.get("/invoices/:id/pdf", requireAuth, SubscriptionController.generateInvoicePdf);
+subscriptionRouter.put("/auto-renew", requireAuth, SubscriptionController.toggleAutoRenew);

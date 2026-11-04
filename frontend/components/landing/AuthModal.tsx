@@ -900,6 +900,11 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
     setLoadingText("Connecting to Google...");
     setInlineError("");
     try {
+      try {
+        localStorage.setItem(LAST_AUTH_METHOD_KEY, "google");
+        localStorage.setItem(LEGACY_LAST_AUTH_KEY, "google");
+        setLastUsedMethod("google");
+      } catch (_) {}
       const targetNext = mode === "signup" ? "/?auth=signup" : "/";
       window.location.href = API_ENDPOINTS.auth.google(targetNext);
     } catch {
@@ -1158,13 +1163,13 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
               </div>
 
               {/* Google OAuth Button */}
-              <div className="relative w-full">
+              <div className="relative w-full pt-1">
                 {lastUsedMethod === "google" && (
                   <span
-                    className="absolute -top-2.5 right-3 z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-blue-600/20 text-blue-300 dark:text-blue-200 border border-blue-500/40 backdrop-blur-md shadow-[0_0_10px_rgba(59,130,246,0.25)] pointer-events-none animate-in fade-in zoom-in-95 duration-200"
+                    className="absolute -top-1.5 right-2.5 z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-blue-500/15 dark:bg-blue-600/25 text-blue-700 dark:text-blue-200 border border-blue-500/30 dark:border-blue-500/40 backdrop-blur-md shadow-sm pointer-events-none animate-in fade-in zoom-in-95 duration-200"
                     aria-label="Last used authentication method: Google"
                   >
-                    <Clock className="w-2.5 h-2.5 text-blue-400 shrink-0" />
+                    <Clock className="w-2.5 h-2.5 text-blue-600 dark:text-blue-400 shrink-0" />
                     <span>Last used</span>
                   </span>
                 )}
@@ -1206,14 +1211,14 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
               </div>
 
               {/* Method Selection Buttons: Email OTP & Phone OTP */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full pt-1">
                 <div className="relative w-full">
                   {lastUsedMethod === "email_otp" && (
                     <span
-                      className="absolute -top-2.5 right-3 z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-blue-600/20 text-blue-300 dark:text-blue-200 border border-blue-500/40 backdrop-blur-md shadow-[0_0_10px_rgba(59,130,246,0.25)] pointer-events-none animate-in fade-in zoom-in-95 duration-200"
+                      className="absolute -top-2 right-2 z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-blue-500/15 dark:bg-blue-600/25 text-blue-700 dark:text-blue-200 border border-blue-500/30 dark:border-blue-500/40 backdrop-blur-md shadow-sm pointer-events-none animate-in fade-in zoom-in-95 duration-200"
                       aria-label="Last used authentication method: Email OTP"
                     >
-                      <Clock className="w-2.5 h-2.5 text-blue-400 shrink-0" />
+                      <Clock className="w-2.5 h-2.5 text-blue-600 dark:text-blue-400 shrink-0" />
                       <span>Last used</span>
                     </span>
                   )}
@@ -1229,7 +1234,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
                     }}
                     className="w-full p-3 bg-background/60 hover:bg-card border border-border hover:border-blue-500/40 rounded-xl text-xs font-semibold text-foreground dark:hover:text-white transition-all flex items-center justify-center gap-2 group cursor-pointer shadow-sm hover:shadow"
                   >
-                    <MailIcon ref={emailToggleRef} size={16} className="text-blue-400 shrink-0" />
+                    <MailIcon ref={emailToggleRef} size={16} className="text-blue-500 dark:text-blue-400 shrink-0" />
                     <span>{flowMode === "signin" ? "Email OTP" : "Email Verification"}</span>
                   </button>
                 </div>
@@ -1237,10 +1242,10 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
                 <div className="relative w-full">
                   {lastUsedMethod === "phone_otp" && (
                     <span
-                      className="absolute -top-2.5 right-3 z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-blue-600/20 text-blue-300 dark:text-blue-200 border border-blue-500/40 backdrop-blur-md shadow-[0_0_10px_rgba(59,130,246,0.25)] pointer-events-none animate-in fade-in zoom-in-95 duration-200"
+                      className="absolute -top-2 right-2 z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-blue-500/15 dark:bg-blue-600/25 text-blue-700 dark:text-blue-200 border border-blue-500/30 dark:border-blue-500/40 backdrop-blur-md shadow-sm pointer-events-none animate-in fade-in zoom-in-95 duration-200"
                       aria-label="Last used authentication method: Phone OTP"
                     >
-                      <Clock className="w-2.5 h-2.5 text-blue-400 shrink-0" />
+                      <Clock className="w-2.5 h-2.5 text-blue-600 dark:text-blue-400 shrink-0" />
                       <span>Last used</span>
                     </span>
                   )}

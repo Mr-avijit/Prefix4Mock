@@ -1023,9 +1023,9 @@ export class AdminUsersService {
       if (nextStatus === "suspended" || nextStatus === "blocked") {
         await client.query(
           `UPDATE public.user_sessions 
-           SET is_revoked = true, revoked_at = NOW() 
+           SET is_revoked = true, revoked_at = NOW(), revocation_reason = $2 
            WHERE user_id = $1 AND is_revoked = false`,
-          [userId]
+          [userId, `admin_${nextStatus}`]
         );
       }
 
@@ -1117,9 +1117,9 @@ export class AdminUsersService {
       if (status === "suspended" || status === "blocked" || status === "rejected") {
         await client.query(
           `UPDATE public.user_sessions 
-           SET is_revoked = true, revoked_at = NOW() 
+           SET is_revoked = true, revoked_at = NOW(), revocation_reason = $2 
            WHERE user_id = $1 AND is_revoked = false`,
-          [userId]
+          [userId, `admin_${status}`]
         );
       }
 
@@ -1198,7 +1198,7 @@ export class AdminUsersService {
       // Revoke all sessions immediately
       await client.query(
         `UPDATE public.user_sessions 
-         SET is_revoked = true, revoked_at = NOW() 
+         SET is_revoked = true, revoked_at = NOW(), revocation_reason = 'admin_deleted' 
          WHERE user_id = $1 AND is_revoked = false`,
         [userId]
       );

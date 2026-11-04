@@ -16,7 +16,8 @@ import {
   Trophy,
   Megaphone,
   MoreHorizontal,
-  Library
+  Library,
+  HelpCircle
 } from "lucide-react";
 
 export type UserRole = "student" | "aspirant" | "expert" | "admin";
@@ -195,8 +196,8 @@ export const dashboardNavigation: DashboardNavItem[] = [
   },
   {
     label: "Question Bank",
-    href: "/expert/question-bank",
-    icon: FolderKanban,
+    href: "/expert/questions",
+    icon: HelpCircle,
     roles: ["expert"],
     section: "main"
   },

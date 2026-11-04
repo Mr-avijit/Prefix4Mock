@@ -10,6 +10,7 @@
     "test": "tsx src/tests/auth.test.ts && tsx src/tests/google-flow.test.ts && tsx src/tests/jwt-refresh-lifecycle.test.ts && tsx src/tests/onboarding.test.ts && tsx src/tests/auth-otp-draft.test.ts && tsx src/tests/admin-users.test.ts"
   },
   "dependencies": {
+    "@prisma/client": "^6.19.3",
     "@supabase/supabase-js": "^2.49.1",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
@@ -33,6 +34,7 @@
     "@types/morgan": "^1.9.9",
     "@types/node": "^20.17.19",
     "@types/pg": "^8.23.1",
+    "prisma": "^6.19.3",
     "tsx": "^4.23.15",
     "typescript": "^5.7.3"
   }

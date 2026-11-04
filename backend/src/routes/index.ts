@@ -11,6 +11,10 @@ import { profileRouter } from "./profile.routes";
 import { cronRouter } from "./cron.routes";
 import { taxonomyRouter } from "./taxonomy.routes";
 import { schoolsRouter } from "./schools.routes";
+import { announcementRouter } from "./announcement.routes";
+import { supportRouter } from "./support.routes";
+import { questionRouter } from "./question.routes";
+import { rankingsRouter } from "./rankings.routes";
 
 export const apiRouter = Router();
 
@@ -26,3 +30,7 @@ apiRouter.use("/profile", profileRouter);
 apiRouter.use("/cron", cronRouter);
 apiRouter.use("/taxonomy", taxonomyRouter);
 apiRouter.use("/schools", schoolsRouter);
+apiRouter.use("/announcements", announcementRouter);
+apiRouter.use("/support", supportRouter);
+apiRouter.use("/questions", questionRouter);
+apiRouter.use("/rankings", rankingsRouter);

@@ -1,51 +1,41 @@
-// app/api/admin/upload/route.ts
-import { NextRequest, NextResponse } from 'next/server';
-import { createAdminClient } from '@/lib/supabase/server';
+import { NextRequest, NextResponse } from "next/server";
+import { getCanonicalBackendOrigin } from "@/lib/api-config";
+import { cookies } from "next/headers";
 
-export async function POST(req: NextRequest) {
+export async function POST(request: NextRequest) {
   try {
-    const supabase = createAdminClient();
-    const formData = await req.formData();
-    const file = formData.get('file') as File;
+    const cookieStore = await cookies();
+    const token =
+      request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ||
+      cookieStore.get("app_access_token")?.value ||
+      cookieStore.get("app_session")?.value ||
+      "";
 
+    const formData = await request.formData();
+    const file = formData.get("file") as File | null;
     if (!file) {
-      return NextResponse.json({ error: 'No file uploaded' }, { status: 400 });
+      return NextResponse.json({ error: "No file uploaded" }, { status: 400 });
     }
 
-    const fileExt = file.name.split('.').pop();
-    const fileName = `${Date.now()}_${Math.random().toString(36).substring(2, 9)}.${fileExt}`;
-    const filePath = `questions/${fileName}`;
+    const arrayBuffer = await file.arrayBuffer();
+    const base64Data = Buffer.from(arrayBuffer).toString("base64");
+    const mimeType = file.type || "image/png";
+    const fileName = file.name || "media.png";
 
-    const buffer = Buffer.from(await file.arrayBuffer());
-
-    // Upload to Supabase Storage bucket
-    const { data, error } = await supabase.storage
-      .from('question-media')
-      .upload(filePath, buffer, {
-        contentType: file.type,
-        upsert: true,
-      });
-
-    if (error) {
-      console.error('[API /admin/upload POST] Storage Error:', error);
-      // Fallback: If bucket does not exist, return a data URL or error
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
-
-    const { data: publicUrlData } = supabase.storage
-      .from('question-media')
-      .getPublicUrl(filePath);
-
-    return NextResponse.json({
-      success: true,
-      url: publicUrlData.publicUrl,
-      storageKey: filePath,
+    const backendOrigin = getCanonicalBackendOrigin();
+    const res = await fetch(`${backendOrigin}/api/admin/upload`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+        Cookie: `app_session=${token}`,
+      },
+      body: JSON.stringify({ base64Data, mimeType, fileName }),
     });
+
+    const data = await res.json().catch(() => ({}));
+    return NextResponse.json(data?.data || data, { status: res.status });
   } catch (err: any) {
-    console.error('[API /admin/upload POST] Error:', err);
-    return NextResponse.json(
-      { error: err.message || 'Image upload failed' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: err.message || "Failed to upload media" }, { status: 500 });
   }
 }

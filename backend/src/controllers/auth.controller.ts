@@ -1,7 +1,9 @@
 import { Request, Response } from "express";
 import crypto from "crypto";
+import jwt from "jsonwebtoken";
 import { z } from "zod";
 import { query, getDbPool } from "../config/db";
+import { prisma } from "../config/prisma";
 import { EmailService } from "../services/email.service";
 import { GoogleAuthService } from "../services/google-auth.service";
 import { SessionService } from "../services/session.service";
@@ -552,6 +554,23 @@ export class AuthController {
         role_name: r.role_name,
       }));
 
+      // Resolve authentic identity provider for Last Used auth method
+      let authMethod: "google" | "email_otp" | "phone_otp" = "email_otp";
+      try {
+        const identity = await prisma.user_identities.findFirst({
+          where: { user_id: req.user.id },
+          orderBy: { updated_at: "desc" },
+          select: { provider: true },
+        });
+        if (identity?.provider === "google") {
+          authMethod = "google";
+        } else if (identity?.provider === "phone") {
+          authMethod = "phone_otp";
+        } else {
+          authMethod = "email_otp";
+        }
+      } catch (_) {}
+
       sendSuccess(
         res,
         {
@@ -559,6 +578,7 @@ export class AuthController {
           profile: profileRes.rows[0] || null,
           roles: parsedRoles,
           authType: req.authType,
+          authMethod,
           sessionId: req.sessionId,
           token: req.token,
         },
@@ -723,7 +743,7 @@ export class AuthController {
         return;
       }
 
-      await SessionService.revokeSession(targetSessionId);
+      await SessionService.revokeSession(targetSessionId, "user_revoked_session");
 
       // If user revoked their own current session, clear auth cookies
       if (req.sessionId === targetSessionId) {
@@ -739,16 +759,48 @@ export class AuthController {
 
   /**
    * POST /api/auth/logout
-   * Invalidates current session in database and clears session cookies.
+   * Invalidates ONLY the current device's session in database and clears session cookies.
+   * Other active sessions (MacBook, Android, iPad, etc.) remain intact.
    */
   static async logout(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
-      if (req.sessionId) {
-        await SessionService.revokeSession(req.sessionId);
-      } else if (req.user?.id) {
-        await SessionService.revokeAllUserSessions(req.user.id);
+      let targetSessionId = req.sessionId;
+
+      // If req.sessionId was not set (e.g. access token was expired), resolve from refresh cookie or decoded token
+      if (!targetSessionId) {
+        const rawRefreshToken =
+          (req.cookies && req.cookies[SessionService.REFRESH_COOKIE_NAME]) ||
+          req.body?.refreshToken;
+        if (rawRefreshToken && typeof rawRefreshToken === "string") {
+          const hash = SessionService.hashRefreshToken(rawRefreshToken.trim());
+          const { rows } = await query<{ id: string }>(
+            `SELECT id FROM public.user_sessions WHERE refresh_token_hash = $1 OR rotated_from_hash = $1 LIMIT 1`,
+            [hash]
+          );
+          if (rows.length > 0) {
+            targetSessionId = rows[0].id;
+          }
+        }
       }
 
+      if (!targetSessionId) {
+        const token = req.token || (req.cookies && (req.cookies[SessionService.ACCESS_COOKIE_NAME] || req.cookies[SessionService.COOKIE_NAME]));
+        if (token && typeof token === "string") {
+          try {
+            const decoded = jwt.decode(token) as any;
+            if (decoded && decoded.sid) {
+              targetSessionId = decoded.sid;
+            }
+          } catch (_) {}
+        }
+      }
+
+      if (targetSessionId) {
+        await SessionService.revokeSession(targetSessionId, "user_logout");
+      }
+
+      // CRITICAL: Normal logout must NEVER call revokeAllUserSessions.
+      // Other device sessions remain active.
       SessionService.clearAuthCookies(res);
       sendSuccess(res, null, "Logged out successfully.");
     } catch (err: any) {
@@ -769,7 +821,7 @@ export class AuthController {
         return;
       }
 
-      await SessionService.revokeAllUserSessions(req.user.id);
+      await SessionService.revokeAllUserSessions(req.user.id, undefined, "user_logout_all");
       SessionService.clearAuthCookies(res);
 
       sendSuccess(res, null, "Logged out from all devices successfully.");

@@ -1,5 +1,6 @@
 import { Response } from "express";
 import { getAdminClient } from "../config/supabase";
+import { prisma } from "../config/prisma";
 import { query } from "../config/db";
 import { MockService } from "../services/mock.service";
 import { ControlRoomService } from "../services/control-room.service";
@@ -173,44 +174,63 @@ export class AdminController {
 
   static async getQuestions(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
-      const adminClient = getAdminClient();
       const search = (req.query.search as string) || "";
       const page = parseInt((req.query.page as string) || "1", 10);
       const limit = parseInt((req.query.limit as string) || "20", 10);
       const from = (page - 1) * limit;
-      const to = from + limit - 1;
 
-      let query = adminClient
-        .from("questions")
-        .select(`
-          id,
-          question_code,
-          statement,
-          statement_html,
-          explanation,
-          question_type,
-          marks,
-          negative_marks,
-          status,
-          created_at,
-          created_by,
-          language:languages(id, name, code),
-          difficulty:difficulties(id, name, code),
-          options:question_options(id, option_key, option_text, option_html, is_correct, sort_order)
-        `, { count: "exact" })
-        .eq("is_active", true)
-        .order("created_at", { ascending: false });
-
+      const where: any = { is_active: true };
       if (search) {
-        query = query.or(`statement.ilike.%${search}%,question_code.ilike.%${search}%`);
+        where.OR = [
+          { statement: { contains: search, mode: "insensitive" } },
+          { question_code: { contains: search, mode: "insensitive" } },
+        ];
       }
 
-      query = query.range(from, to);
-      const { data, count, error } = await query;
-      if (error) throw new Error(error.message);
+      const [questions, count] = await Promise.all([
+        prisma.questions.findMany({
+          where,
+          include: {
+            languages: { select: { id: true, name: true, code: true } },
+            difficulties: { select: { id: true, name: true, code: true } },
+            question_options: {
+              select: {
+                id: true,
+                option_key: true,
+                option_text: true,
+                option_html: true,
+                is_correct: true,
+                sort_order: true,
+              },
+              orderBy: { sort_order: "asc" },
+            },
+          },
+          orderBy: { created_at: "desc" },
+          skip: from,
+          take: limit,
+        }),
+        prisma.questions.count({ where }),
+      ]);
+
+      const formattedQuestions = questions.map((q) => ({
+        id: q.id,
+        question_code: q.question_code,
+        statement: q.statement,
+        statement_html: q.statement_html,
+        explanation: q.explanation,
+        question_type: q.question_type,
+        marks: Number(q.marks),
+        negative_marks: Number(q.negative_marks),
+        status: q.status,
+        created_at: q.created_at,
+        created_by: q.created_by,
+        language: q.languages,
+        difficulty: q.difficulties,
+        options: q.question_options,
+      }));
 
       sendSuccess(res, {
-        questions: data || [],
+        questions: formattedQuestions,
         total: count || 0,
         page,
         limit,
@@ -390,41 +410,69 @@ export class AdminController {
     }
   }
 
+  static async getCouponMetadata(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const [plans, coupons] = await Promise.all([
+        prisma.subscription_plans.findMany({
+          where: { status: "active" as any },
+          select: { id: true, name: true, code: true, price: true, duration_days: true },
+          orderBy: { price: "asc" },
+        }),
+        prisma.coupons.findMany({
+          where: { is_deleted: false, status: "active" as any },
+          select: { id: true, code: true, starts_at: true, ends_at: true },
+          orderBy: { code: "asc" },
+        }),
+      ]);
+
+      sendSuccess(res, {
+        plans: plans || [],
+        coupons: coupons || [],
+      });
+    } catch (err: any) {
+      logger.error("[AdminController.getCouponMetadata] Error:", err.message || err);
+      sendError(res, err.message || "Failed to load coupon metadata", 500);
+    }
+  }
+
   // ── Subscriptions Overview & Operations ──
 
   static async getSubscriptionOverview(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
-      const adminClient = getAdminClient();
       const now = new Date();
-      const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
+      const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
 
       const [
-        { count: activePlansCount },
-        { count: totalSubscribers },
-        { count: activeSubscriptions },
-        { count: expiredSubscriptions },
-        { count: pendingRenewals },
+        activePlansCount,
+        totalSubscribers,
+        activeSubscriptions,
+        expiredSubscriptions,
+        pendingRenewals,
+        revData,
+        auditLogs,
       ] = await Promise.all([
-        adminClient.from("subscription_plans").select("id", { count: "exact", head: true }).eq("status", "active"),
-        adminClient.from("user_subscriptions").select("id", { count: "exact", head: true }),
-        adminClient.from("user_subscriptions").select("id", { count: "exact", head: true }).eq("status", "active"),
-        adminClient.from("user_subscriptions").select("id", { count: "exact", head: true }).eq("status", "expired"),
-        adminClient.from("user_subscriptions").select("id", { count: "exact", head: true }).in("status", ["renewal_pending", "grace_period"]),
+        prisma.subscription_plans.count({ where: { status: "active" } }),
+        prisma.user_subscriptions.count(),
+        prisma.user_subscriptions.count({ where: { status: "active" as any } }),
+        prisma.user_subscriptions.count({ where: { status: "expired" as any } }),
+        prisma.user_subscriptions.count({
+          where: { status: { in: ["renewal_pending" as any, "grace_period" as any] } },
+        }),
+        prisma.payments.findMany({
+          where: {
+            status: { in: ["paid" as any, "authorized" as any] },
+            created_at: { gte: thirtyDaysAgo },
+          },
+          select: { amount: true },
+        }),
+        prisma.subscription_audit_logs.findMany({
+          select: { id: true, user_id: true, subscription_id: true, action: true, details: true, created_at: true },
+          orderBy: { created_at: "desc" },
+          take: 8,
+        }),
       ]);
 
-      const { data: revData } = await adminClient
-        .from("payments")
-        .select("amount")
-        .in("status", ["paid", "success"])
-        .gte("created_at", thirtyDaysAgo);
-
-      const monthlyRevenue = (revData || []).reduce((acc, row) => acc + Number(row.amount), 0);
-
-      const { data: auditLogs } = await adminClient
-        .from("subscription_audit_logs")
-        .select("id, user_id, subscription_id, action, details, created_at")
-        .order("created_at", { ascending: false })
-        .limit(8);
+      const monthlyRevenue = revData.reduce((acc, row) => acc + Number(row.amount), 0);
 
       sendSuccess(res, {
         kpis: {
@@ -465,13 +513,9 @@ export class AdminController {
 
   static async getSubscriptionPlans(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
-      const adminClient = getAdminClient();
-      const { data: plans, error } = await adminClient
-        .from("subscription_plans")
-        .select("*")
-        .order("sort_order", { ascending: true });
-
-      if (error) throw new Error(error.message);
+      const plans = await prisma.subscription_plans.findMany({
+        orderBy: { display_order: "asc" },
+      });
       sendSuccess(res, { plans: plans || [] });
     } catch (err: any) {
       logger.error("[AdminController.getSubscriptionPlans] Error:", err.message || err);
@@ -481,40 +525,52 @@ export class AdminController {
 
   static async getSubscribers(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
-      const adminClient = getAdminClient();
       const page = parseInt((req.query.page as string) || "1", 10);
       const limit = parseInt((req.query.limit as string) || "10", 10);
       const status = (req.query.status as string) || "all";
       const from = (page - 1) * limit;
-      const to = from + limit - 1;
 
-      let query = adminClient
-        .from("user_subscriptions")
-        .select(`
-          id,
-          user_id,
-          plan_id,
-          status,
-          starts_at,
-          ends_at,
-          auto_renew,
-          created_at,
-          plan:subscription_plans(name, price, currency),
-          user:users(id, email),
-          profile:user_profiles(display_name, first_name, last_name)
-        `, { count: "exact" })
-        .order("created_at", { ascending: false });
-
+      const where: any = {};
       if (status !== "all") {
-        query = query.eq("status", status);
+        where.status = status as any;
       }
 
-      query = query.range(from, to);
-      const { data, count, error } = await query;
-      if (error) throw new Error(error.message);
+      const [subscribers, count] = await Promise.all([
+        prisma.user_subscriptions.findMany({
+          where,
+          include: {
+            subscription_plans: { select: { name: true, price: true, currency: true } },
+            users: {
+              select: {
+                id: true,
+                email: true,
+                user_profiles: { select: { display_name: true, first_name: true, last_name: true } },
+              },
+            },
+          },
+          orderBy: { created_at: "desc" },
+          skip: from,
+          take: limit,
+        }),
+        prisma.user_subscriptions.count({ where }),
+      ]);
+
+      const formattedSubscribers = subscribers.map((s) => ({
+        id: s.id,
+        user_id: s.user_id,
+        plan_id: s.plan_id,
+        status: s.status,
+        starts_at: s.starts_at,
+        ends_at: s.ends_at,
+        auto_renew: s.auto_renew,
+        created_at: s.created_at,
+        plan: s.subscription_plans,
+        user: { id: s.users.id, email: s.users.email },
+        profile: s.users.user_profiles?.[0] || null,
+      }));
 
       sendSuccess(res, {
-        subscribers: data || [],
+        subscribers: formattedSubscribers,
         total: count || 0,
         page,
         limit,
@@ -534,28 +590,31 @@ export class AdminController {
         return;
       }
 
-      const adminClient = getAdminClient();
-      const { data: sub, error: fetchErr } = await adminClient
-        .from("user_subscriptions")
-        .select("id, status, user_id")
-        .eq("id", subscriptionId)
-        .single();
+      const sub = await prisma.user_subscriptions.findUnique({
+        where: { id: subscriptionId },
+        select: { id: true, status: true, user_id: true },
+      });
 
-      if (fetchErr || !sub) {
+      if (!sub) {
         sendError(res, "Subscription not found", 404);
         return;
       }
 
-      await adminClient.from("user_subscriptions").update({
-        status: "suspended",
-        updated_at: new Date().toISOString(),
-      }).eq("id", subscriptionId);
+      await prisma.user_subscriptions.update({
+        where: { id: subscriptionId },
+        data: {
+          status: "suspended" as any,
+          updated_at: new Date(),
+        },
+      });
 
-      await adminClient.from("subscription_audit_logs").insert({
-        user_id: sub.user_id,
-        subscription_id: subscriptionId,
-        action: "SUSPENDED",
-        details: { reason, suspended_by: req.user!.id },
+      await prisma.subscription_audit_logs.create({
+        data: {
+          user_id: sub.user_id,
+          subscription_id: subscriptionId,
+          action: "SUSPENDED",
+          details: JSON.stringify({ reason, suspended_by: req.user!.id }),
+        },
       });
 
       sendSuccess(res, null, "Subscription suspended successfully");
@@ -565,25 +624,438 @@ export class AdminController {
     }
   }
 
+  static async cancelSubscriber(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { subscriptionId, reason = "Admin action", cancelType = "immediate" } = req.body;
+      if (!subscriptionId) {
+        sendError(res, "subscriptionId is required", 400);
+        return;
+      }
+
+      const sub = await prisma.user_subscriptions.findUnique({
+        where: { id: subscriptionId },
+      });
+
+      if (!sub) {
+        sendError(res, "Subscription not found", 404);
+        return;
+      }
+
+      const cancellableStatuses = ["active", "grace_period", "renewal_pending", "suspended"];
+      if (sub.status === "cancelled") {
+        sendError(res, "Subscription is already cancelled", 400);
+        return;
+      }
+      if (!cancellableStatuses.includes(sub.status)) {
+        sendError(res, `Cannot cancel subscription with status '${sub.status}'`, 400);
+        return;
+      }
+
+      const now = new Date();
+      const newStatus = cancelType === "period_end" ? "cancel_at_period_end" : "cancelled";
+
+      await prisma.user_subscriptions.update({
+        where: { id: subscriptionId },
+        data: {
+          status: newStatus as any,
+          auto_renew: false,
+          cancelled_at: cancelType === "immediate" ? now : undefined,
+          cancelled_reason: reason,
+          updated_at: now,
+        },
+      });
+
+      try {
+        await prisma.razorpay_subscriptions.updateMany({
+          where: { subscription_id: subscriptionId },
+          data: {
+            cancel_at_period_end: cancelType === "period_end",
+            auto_renew_enabled: false,
+            auto_renew_status: "cancelled",
+            updated_at: now,
+          },
+        });
+      } catch (_) {}
+
+      await prisma.subscription_audit_logs.create({
+        data: {
+          user_id: sub.user_id,
+          admin_user_id: req.user!.id,
+          subscription_id: subscriptionId,
+          action: "admin_cancel",
+          previous_state: { status: sub.status, ends_at: sub.ends_at },
+          new_state: { status: newStatus, cancelled_at: now.toISOString(), reason },
+          details: `Subscription ${cancelType === "period_end" ? "scheduled for cancellation at period end" : "immediately cancelled"} by Admin (${req.user!.id}). Reason: ${reason}`,
+        },
+      });
+
+      sendSuccess(res, {
+        cancelType,
+        newStatus,
+        message: cancelType === "period_end"
+          ? "Subscription will be cancelled at the end of the billing period."
+          : "Subscription cancelled immediately.",
+      });
+    } catch (err: any) {
+      logger.error("[AdminController.cancelSubscriber] Error:", err.message || err);
+      sendError(res, err.message || "Failed to cancel subscription", 500);
+    }
+  }
+
+  static async extendSubscriber(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const EXTENSION_DAYS_MAP: Record<string, number> = {
+        "1m": 30,
+        "3m": 90,
+        "6m": 183,
+        "12m": 365,
+      };
+
+      const { subscriptionId, extensionType, days: legacyDays, reason = "Admin extension" } = req.body;
+      if (!subscriptionId) {
+        sendError(res, "subscriptionId is required", 400);
+        return;
+      }
+
+      let daysToAdd = 0;
+      if (extensionType && EXTENSION_DAYS_MAP[extensionType]) {
+        daysToAdd = EXTENSION_DAYS_MAP[extensionType];
+      } else if (typeof legacyDays === "number" && legacyDays > 0) {
+        daysToAdd = legacyDays;
+      } else {
+        sendError(res, "Provide extensionType (1m/3m/6m/12m) or positive days", 400);
+        return;
+      }
+
+      const sub = await prisma.user_subscriptions.findUnique({
+        where: { id: subscriptionId },
+      });
+
+      if (!sub) {
+        sendError(res, "Subscription not found", 404);
+        return;
+      }
+
+      const currentEndsAt = new Date(sub.ends_at);
+      const baseDate = currentEndsAt > new Date() ? currentEndsAt : new Date();
+      const newEndsAt = new Date(baseDate.getTime() + daysToAdd * 24 * 60 * 60 * 1000);
+
+      await prisma.user_subscriptions.update({
+        where: { id: subscriptionId },
+        data: {
+          ends_at: newEndsAt,
+          status: "active" as any,
+          updated_at: new Date(),
+        },
+      });
+
+      await prisma.subscription_audit_logs.create({
+        data: {
+          user_id: sub.user_id,
+          admin_user_id: req.user!.id,
+          subscription_id: subscriptionId,
+          action: "admin_extend",
+          previous_state: { ends_at: sub.ends_at, status: sub.status },
+          new_state: { ends_at: newEndsAt.toISOString(), daysAdded: daysToAdd, reason },
+          details: `Subscription extended by ${daysToAdd} days by Admin (${req.user!.id}). Reason: ${reason}`,
+        },
+      });
+
+      sendSuccess(res, {
+        newEndsAt: newEndsAt.toISOString(),
+        daysAdded: daysToAdd,
+      }, "Subscription extended successfully");
+    } catch (err: any) {
+      logger.error("[AdminController.extendSubscriber] Error:", err.message || err);
+      sendError(res, err.message || "Failed to extend subscription", 500);
+    }
+  }
+
+  static async reactivateSubscriber(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { subscriptionId, reason = "Admin reactivation" } = req.body;
+      if (!subscriptionId) {
+        sendError(res, "subscriptionId is required", 400);
+        return;
+      }
+
+      const sub = await prisma.user_subscriptions.findUnique({
+        where: { id: subscriptionId },
+      });
+
+      if (!sub) {
+        sendError(res, "Subscription not found", 404);
+        return;
+      }
+
+      if (sub.status !== "suspended") {
+        sendError(res, `Cannot reactivate subscription with status '${sub.status}'`, 400);
+        return;
+      }
+
+      const now = new Date();
+      let newEndsAt = new Date(sub.ends_at);
+      if (newEndsAt <= now) {
+        newEndsAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+      }
+
+      await prisma.user_subscriptions.update({
+        where: { id: subscriptionId },
+        data: {
+          status: "active" as any,
+          ends_at: newEndsAt,
+          updated_at: now,
+        },
+      });
+
+      await prisma.subscription_audit_logs.create({
+        data: {
+          user_id: sub.user_id,
+          admin_user_id: req.user!.id,
+          subscription_id: subscriptionId,
+          action: "admin_reactivate",
+          previous_state: { status: sub.status, ends_at: sub.ends_at },
+          new_state: { status: "active", ends_at: newEndsAt.toISOString(), reason },
+          details: `Subscription reactivated by Admin (${req.user!.id}). Reason: ${reason}`,
+        },
+      });
+
+      sendSuccess(res, {
+        status: "active",
+        endsAt: newEndsAt.toISOString(),
+      }, "Subscription reactivated successfully");
+    } catch (err: any) {
+      logger.error("[AdminController.reactivateSubscriber] Error:", err.message || err);
+      sendError(res, err.message || "Failed to reactivate subscription", 500);
+    }
+  }
+
+  static async getBilling(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const invoices = await prisma.billing_invoices.findMany({
+        orderBy: { invoice_date: "desc" },
+      });
+
+      const userIds = Array.from(new Set(invoices.map((i) => i.user_id)));
+      const users = await prisma.public_users.findMany({
+        where: { id: { in: userIds } },
+        select: {
+          id: true,
+          email: true,
+          user_profiles: {
+            select: { display_name: true, first_name: true, last_name: true },
+          },
+        },
+      });
+
+      const userMap = new Map(
+        users.map((u) => {
+          const prof = u.user_profiles?.[0];
+          const name = prof?.display_name || `${prof?.first_name || ""} ${prof?.last_name || ""}`.trim() || "User";
+          return [u.id, { full_name: name, email: u.email }];
+        })
+      );
+
+      const formattedInvoices = invoices.map((inv) => {
+        const u = userMap.get(inv.user_id) || { full_name: "Unknown User", email: "unknown@user.com" };
+        return {
+          id: inv.id,
+          invoice_id: inv.invoice_id,
+          full_name: u.full_name,
+          email: u.email,
+          plan_name: inv.plan_name,
+          amount: Number(inv.amount),
+          gst: Number(inv.gst),
+          discount: Number(inv.discount || 0),
+          status: inv.status,
+          invoice_date: inv.invoice_date,
+        };
+      });
+
+      sendSuccess(res, formattedInvoices);
+    } catch (err: any) {
+      logger.error("[AdminController.getBilling] Error:", err.message || err);
+      sendError(res, err.message || "Failed to load billing invoices", 500);
+    }
+  }
+
+  static async refundBillingInvoice(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { invoiceId, reason } = req.body;
+      if (!invoiceId) {
+        sendError(res, "invoiceId is required", 400);
+        return;
+      }
+
+      const invoice = await prisma.billing_invoices.findUnique({
+        where: { invoice_id: invoiceId },
+        include: { payments: true },
+      });
+
+      if (!invoice) {
+        sendError(res, "Invoice not found", 404);
+        return;
+      }
+
+      if (invoice.status === "refunded") {
+        sendError(res, "Invoice has already been refunded", 400);
+        return;
+      }
+
+      const pRecord = invoice.payments;
+      const idempotencyKey = `ref_${invoiceId}_${Date.now()}`;
+      const now = new Date();
+
+      if (pRecord) {
+        await prisma.payment_refunds.create({
+          data: {
+            payment_id: pRecord.id,
+            razorpay_payment_id: pRecord.gateway_payment_id || "manual_bypass",
+            razorpay_refund_id: `ref_${Date.now()}`,
+            amount: invoice.final_amount,
+            status: "processed",
+            idempotency_key: idempotencyKey,
+            reason: reason || "Admin refund request",
+            created_by: req.user!.id,
+          },
+        });
+
+        await prisma.payments.update({
+          where: { id: pRecord.id },
+          data: { status: "refunded" as any, updated_at: now },
+        });
+      }
+
+      await prisma.billing_invoices.update({
+        where: { id: invoice.id },
+        data: { status: "refunded" as any, updated_at: now },
+      });
+
+      if (invoice.subscription_id) {
+        await prisma.user_subscriptions.update({
+          where: { id: invoice.subscription_id },
+          data: {
+            status: "cancelled" as any,
+            cancelled_at: now,
+            updated_at: now,
+          },
+        });
+      }
+
+      await prisma.subscription_audit_logs.create({
+        data: {
+          user_id: invoice.user_id,
+          admin_user_id: req.user!.id,
+          subscription_id: invoice.subscription_id,
+          action: "admin_refund",
+          details: `Invoice ${invoiceId} refunded by Admin (${req.user!.id}). Reason: ${reason || "None"}`,
+        },
+      });
+
+      sendSuccess(res, { refunded: true }, "Refund processed successfully");
+    } catch (err: any) {
+      logger.error("[AdminController.refundBillingInvoice] Error:", err.message || err);
+      sendError(res, err.message || "Failed to process refund", 500);
+    }
+  }
+
+  static async getPayments(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const payments = await prisma.payments.findMany({
+        include: {
+          user_subscriptions: {
+            select: {
+              plan_id: true,
+              duration_type: true,
+              subscription_plans: { select: { name: true } },
+            },
+          },
+        },
+        orderBy: { created_at: "desc" },
+      });
+
+      const userIds = Array.from(new Set(payments.map((p) => p.user_id)));
+      const users = await prisma.public_users.findMany({
+        where: { id: { in: userIds } },
+        select: {
+          id: true,
+          email: true,
+          user_profiles: {
+            select: { display_name: true, first_name: true, last_name: true },
+          },
+        },
+      });
+
+      const userMap = new Map(
+        users.map((u) => {
+          const prof = u.user_profiles?.[0];
+          const name = prof?.display_name || `${prof?.first_name || ""} ${prof?.last_name || ""}`.trim() || "User";
+          return [u.id, { full_name: name, email: u.email }];
+        })
+      );
+
+      const formattedPayments = payments.map((p) => {
+        const u = userMap.get(p.user_id) || { full_name: "Unknown User", email: "unknown@user.com" };
+        const sub = p.user_subscriptions;
+        const planName = sub?.subscription_plans?.name || "Manual Adjustment";
+        const durationType = sub?.duration_type || "N/A";
+
+        return {
+          id: p.id,
+          transaction_id: p.gateway_payment_id || `trx_${p.id.slice(0, 8).toUpperCase()}`,
+          invoice_id: p.gateway_payment_id ? `PRFX-PAY-${p.id.slice(0, 4).toUpperCase()}` : "None",
+          full_name: u.full_name,
+          email: u.email,
+          plan_name: planName,
+          duration_type: durationType,
+          amount: Number(p.amount),
+          gateway: p.gateway,
+          status: p.status,
+          created_at: p.created_at,
+        };
+      });
+
+      sendSuccess(res, formattedPayments);
+    } catch (err: any) {
+      logger.error("[AdminController.getPayments] Error:", err.message || err);
+      sendError(res, err.message || "Failed to load payments", 500);
+    }
+  }
+
   // ── Taxonomy Options & Uploads ──
 
   static async getTaxonomyOptions(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
-      const adminClient = getAdminClient();
-      const [
-        { data: languages },
-        { data: difficulties },
-        { data: classes },
-        { data: subjects },
-        { data: exams },
-        { data: categories },
-      ] = await Promise.all([
-        adminClient.from("languages").select("id, name, code").eq("status", "active").order("name"),
-        adminClient.from("difficulties").select("id, name, code").order("weight"),
-        adminClient.from("classes").select("id, name, code").eq("status", "active").order("sort_order"),
-        adminClient.from("subjects").select("id, name, code").eq("status", "active").order("name"),
-        adminClient.from("exams").select("id, name, code, exam_type").eq("status", "active").order("name"),
-        adminClient.from("exam_categories").select("id, exam_id, name, code").eq("status", "active").order("name"),
+      const [languages, difficulties, classes, subjects, exams, categories] = await Promise.all([
+        prisma.languages.findMany({
+          where: { status: "active" as any },
+          select: { id: true, name: true, code: true },
+          orderBy: { name: "asc" },
+        }),
+        prisma.difficulties.findMany({
+          select: { id: true, name: true, code: true },
+          orderBy: { weight: "asc" },
+        }),
+        prisma.classes.findMany({
+          where: { status: "active" as any },
+          select: { id: true, name: true, code: true },
+          orderBy: { sort_order: "asc" },
+        }),
+        prisma.subjects.findMany({
+          where: { status: "active" as any },
+          select: { id: true, name: true, code: true },
+          orderBy: { name: "asc" },
+        }),
+        prisma.exams.findMany({
+          where: { status: "active" as any },
+          select: { id: true, name: true, code: true, exam_type: true },
+          orderBy: { name: "asc" },
+        }),
+        prisma.exam_categories.findMany({
+          where: { status: "active" as any },
+          select: { id: true, exam_id: true, name: true, code: true },
+          orderBy: { name: "asc" },
+        }),
       ]);
 
       sendSuccess(res, {

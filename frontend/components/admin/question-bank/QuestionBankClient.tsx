@@ -320,10 +320,12 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
       <div className="flex flex-col gap-1 pb-4 shrink-0">
         <h1 className="text-xl font-bold text-text-primary dark:text-white tracking-tight flex items-center gap-2">
           <BookOpen className="w-5 h-5 text-indigo-500" />
-          Question Bank
+          {role === "expert" ? "My Question Bank" : "Question Bank"}
         </h1>
         <p className="text-xs text-text-secondary dark:text-slate-400">
-          Search, filter, and author academic and competitive mock questions. 140px high cards are linked directly to Supabase.
+          {role === "expert"
+            ? "Author, review, and manage your academic and competitive mock questions."
+            : "Search, filter, and author academic and competitive mock questions. 140px high cards are linked directly to Supabase."}
         </p>
       </div>
 
@@ -333,7 +335,7 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
         <div className="p-3.5 border border-slate-200/85 dark:border-slate-800/85 bg-white dark:bg-[#162032] rounded-xl flex items-center justify-between shadow-sm relative group overflow-hidden">
           <div className="space-y-1">
             <span className="text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider block">
-              Questions
+              {role === "expert" ? "My Total Questions" : "Questions"}
             </span>
             <span className="text-lg sm:text-xl font-black tracking-tight text-slate-850 dark:text-white leading-none block">
               {stats.total}
@@ -363,7 +365,7 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
         <div className="p-3.5 border border-slate-200/85 dark:border-slate-800/85 bg-white dark:bg-[#162032] rounded-xl flex items-center justify-between shadow-sm relative group overflow-hidden">
           <div className="space-y-1">
             <span className="text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider block">
-              Pending
+              {role === "expert" ? "Pending Review" : "Pending"}
             </span>
             <span className="text-lg sm:text-xl font-black tracking-tight text-slate-850 dark:text-white leading-none block">
               {stats.pending}
@@ -374,11 +376,11 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
           </div>
         </div>
 
-        {/* KPI Card 4: Suspended */}
+        {/* KPI Card 4: Suspended / Needs Revision */}
         <div className="p-3.5 border border-slate-200/85 dark:border-slate-800/85 bg-white dark:bg-[#162032] rounded-xl flex items-center justify-between shadow-sm relative group overflow-hidden">
           <div className="space-y-1">
             <span className="text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider block">
-              Suspend
+              {role === "expert" ? "Needs Revision" : "Suspend"}
             </span>
             <span className="text-lg sm:text-xl font-black tracking-tight text-slate-850 dark:text-white leading-none block">
               {stats.suspended}
@@ -397,10 +399,11 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
         <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-1">
           {[
             { key: "all", label: "All" },
-            { key: "available", label: "Available" },
+            { key: "available", label: role === "expert" ? "Approved" : "Available" },
             { key: "in_review", label: "In Review" },
+            ...(role === "expert" ? [{ key: "rejected", label: "Needs Revision" }] : []),
             { key: "draft", label: "Drafts" },
-            { key: "archived", label: "Archived" }
+            ...(role === "admin" ? [{ key: "archived", label: "Archived" }] : [])
           ].map(f => {
             const isActive = (selectedFilters.availability || "all") === f.key;
             return (
@@ -451,7 +454,7 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
 
           {/* Builder Tool */}
           <button
-            onClick={() => router.push("/admin/question-bank/bulk-entry")}
+            onClick={() => router.push(role === "expert" ? "/expert/question-bank/bulk-entry" : "/admin/question-bank/bulk-entry")}
             className="flex-1 md:flex-none bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30 px-3.5 py-2 rounded-xl font-bold text-[10px] sm:text-xs flex items-center justify-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 transition-all shadow-sm h-9 active:scale-95 cursor-pointer"
             title="Open Builder Tool"
           >
@@ -698,59 +701,83 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
             {questions.map((q, idx) => {
               const serialNo = "#" + String((currentPage - 1) * pageSize + idx + 1).padStart(3, "0");
               const isOwner = q.created_by === "system" || q.author_role === "You"; // for permissions
+              const parsedStmt = (() => {
+                if (!q.statement) return { text: "(Image-only question)", image: "" };
+                const tr = q.statement.trim();
+                if (tr.startsWith("{") && tr.endsWith("}")) {
+                  try {
+                    const parsed = JSON.parse(tr);
+                    return { text: parsed.text || "", image: parsed.image || "" };
+                  } catch {}
+                }
+                return { text: q.statement, image: "" };
+              })();
 
-              // Selected style (hover glow)
               return (
                 <div
                   key={q.id}
-                  className="group relative flex flex-col justify-between h-[140px] p-3.5 border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-950 rounded-xl hover:border-indigo-500/50 hover:shadow-md hover:shadow-indigo-500/5 hover:scale-[1.005] transition-all duration-200 box-border overflow-hidden select-text cursor-default"
+                  className="group relative flex flex-col justify-between h-[150px] p-3.5 border border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0c1424] rounded-xl hover:border-indigo-500/50 hover:shadow-lg hover:shadow-indigo-500/5 transition-all duration-200 box-border overflow-hidden select-text cursor-default"
                 >
-                  {/* Card Header: Serial, Subject, Language, Action Buttons */}
+                  {/* Card Header: Serial, Session Type, Audience, Subject, Language, Action Buttons */}
                   <div className="flex items-center justify-between gap-2 shrink-0">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="text-[9px] font-black tracking-wider text-indigo-500 bg-indigo-500/10 px-2 py-0.5 rounded border border-indigo-550/20 shrink-0">
+                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                      <span className="text-[9px] font-black tracking-wider text-indigo-500 dark:text-indigo-300 bg-indigo-500/10 px-2 py-0.5 rounded border border-indigo-500/20 shrink-0">
                         {serialNo}
                       </span>
+
+                      {/* Session Type Badge */}
+                      <span className="px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 text-[8.5px] font-bold border border-indigo-500/25 shrink-0 capitalize">
+                        {q.session_type === "mock" ? "Mock" : "Quiz"}
+                      </span>
+
+                      {/* Audience / Class / Exam badge */}
+                      {(q.class_name || q.exam_name || q.exam_category_name) && (
+                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 text-[8.5px] font-bold truncate max-w-[85px] border border-transparent dark:border-white/[0.06]">
+                          {q.class_name ? `Class ${q.class_name}` : (q.exam_name || q.exam_category_name)}
+                        </span>
+                      )}
+
                       {q.subject_name && (
-                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-350 text-[9.5px] font-bold truncate max-w-[90px]">
+                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 text-[8.5px] font-bold truncate max-w-[85px] border border-transparent dark:border-white/[0.06]">
                           {q.subject_name}
                         </span>
                       )}
+
                       {q.language_name && (
-                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-900 text-slate-450 dark:text-slate-500 text-[9px] shrink-0 font-semibold">
+                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/[0.04] text-slate-500 dark:text-slate-400 text-[8.5px] shrink-0 font-semibold border border-transparent dark:border-white/[0.06]">
                           {q.language_name}
                         </span>
                       )}
                     </div>
 
                     {/* Top-Right action options */}
-                    <div className="flex items-center gap-0.5 opacity-85 group-hover:opacity-100 transition-opacity">
+                    <div className="flex items-center gap-0.5 shrink-0">
                       {/* View Details */}
                       <button
                         onClick={() => setActiveModal({ type: "view", question: q })}
                         title="View Details"
-                        className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition-colors cursor-pointer"
+                        className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.08] text-slate-400 hover:text-white transition-colors cursor-pointer"
                       >
                         <Eye className="w-3.5 h-3.5" />
                       </button>
 
-                      {/* Edit (only owner or admin) */}
-                      {(role === "admin" || isOwner) && (
+                      {/* Edit (Admin or Owner if not approved) */}
+                      {(role === "admin" || (isOwner && q.status !== "approved")) && (
                         <button
                           onClick={() => setActiveModal({ type: "edit", question: q })}
                           title="Edit Question"
-                          className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-blue-500 dark:hover:text-blue-400 transition-colors cursor-pointer"
+                          className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.08] text-slate-400 hover:text-indigo-400 transition-colors cursor-pointer"
                         >
                           <Edit2 className="w-3.5 h-3.5" />
                         </button>
                       )}
 
-                      {/* Delete (Admin only) */}
-                      {role === "admin" && (
+                      {/* Delete (Admin or Owner if not approved) */}
+                      {(role === "admin" || (isOwner && q.status !== "approved")) && (
                         <button
                           onClick={() => setDeleteConfirmQId(q.id)}
                           title="Delete Question"
-                          className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-rose-500 dark:hover:text-rose-450 transition-colors cursor-pointer"
+                          className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.08] text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -759,25 +786,25 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
                   </div>
 
                   {/* Card Body: Question Statement (truncated) */}
-                  <div className="flex-1 my-2 overflow-hidden flex items-center min-w-0">
+                  <div className="flex-1 my-1.5 overflow-hidden flex items-center min-w-0">
                     <p
                       onClick={() => setActiveModal({ type: "view", question: q })}
                       title="Click to view full statement details"
-                      className="text-[12px] font-semibold leading-normal text-slate-700 dark:text-slate-300 hover:text-indigo-650 cursor-pointer transition-colors line-clamp-2 w-full break-words select-text"
+                      className="text-[12px] font-semibold leading-normal text-slate-700 dark:text-slate-200 hover:text-indigo-500 dark:hover:text-indigo-400 cursor-pointer transition-colors line-clamp-2 w-full break-words select-text"
                     >
-                      {q.statement || "(Image-only question content)"}
+                      {parsedStmt.text || (parsedStmt.image ? "(Image Diagram Question)" : "(Question content)")}
                     </p>
                   </div>
 
                   {/* Card Footer: Difficulty, status, author name & relative time */}
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-900/60 mt-auto shrink-0 select-none">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-white/[0.06] mt-auto shrink-0 select-none">
                     <div className="flex items-center gap-1.5">
                       {getDifficultyBadge(q.difficulty_name || "Medium")}
                       {getStatusBadge(q.status)}
                     </div>
 
                     {/* Author Metadata */}
-                    <div className="flex items-center gap-1 text-[9px] text-slate-450 dark:text-slate-500 min-w-0">
+                    <div className="flex items-center gap-1 text-[9px] text-slate-400 dark:text-slate-500 min-w-0">
                       <span className="font-bold text-slate-600 dark:text-slate-350 truncate max-w-[70px]">
                         {q.author_name}
                       </span>
@@ -869,50 +896,74 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
 
       {/* --- CONFIRMATION DELETE DIALOG --- */}
       <AnimatePresence>
-        {deleteConfirmQId && (
-          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
-            {/* Backdrop */}
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 0.5 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setDeleteConfirmQId(null)}
-              className="absolute inset-0 bg-black/60 backdrop-blur-xs"
-            />
-            {/* Box */}
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="relative w-full max-w-sm bg-white dark:bg-slate-950 border border-border dark:border-slate-800 rounded-2xl p-6 shadow-2xl space-y-4 z-10 text-center"
-            >
-              <div className="mx-auto w-12 h-12 rounded-full bg-rose-505/10 text-rose-500 flex items-center justify-center">
-                <AlertTriangle className="w-6 h-6 text-rose-500" />
-              </div>
-              <div className="space-y-2">
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">Delete Question</h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                  Are you sure you want to delete this question? This action will remove it permanently and cannot be undone.
-                </p>
-              </div>
-              <div className="flex items-center gap-3 pt-2">
-                <Button
-                  variant="outline"
-                  onClick={() => setDeleteConfirmQId(null)}
-                  className="flex-1 font-semibold cursor-pointer"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  onClick={() => handleDelete(deleteConfirmQId)}
-                  className="flex-1 bg-rose-600 hover:bg-rose-700 text-white font-semibold cursor-pointer"
-                >
-                  Delete
-                </Button>
-              </div>
-            </motion.div>
-          </div>
-        )}
+        {deleteConfirmQId && (() => {
+          const qToDelete = questions.find(q => q.id === deleteConfirmQId);
+          const snippet = (() => {
+            if (!qToDelete?.statement) return "Question";
+            const tr = qToDelete.statement.trim();
+            if (tr.startsWith("{") && tr.endsWith("}")) {
+              try {
+                const parsed = JSON.parse(tr);
+                return parsed.text || "Image question";
+              } catch {}
+            }
+            return qToDelete.statement;
+          })();
+
+          return (
+            <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+              {/* Backdrop */}
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setDeleteConfirmQId(null)}
+                className="absolute inset-0 bg-black/75 backdrop-blur-xs"
+              />
+              {/* Box */}
+              <motion.div
+                initial={{ scale: 0.95, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                exit={{ scale: 0.95, opacity: 0 }}
+                className="relative w-full max-w-sm bg-[#0f172a] border border-white/[0.1] rounded-2xl p-6 shadow-2xl space-y-4 z-10 text-center text-white"
+              >
+                <div className="mx-auto w-12 h-12 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center">
+                  <AlertTriangle className="w-6 h-6" />
+                </div>
+                <div className="space-y-2">
+                  <h3 className="text-sm font-bold text-white">Delete Question?</h3>
+                  <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.06] text-left">
+                    <span className="text-[10px] font-mono text-indigo-400 font-bold block">
+                      {qToDelete?.question_code || deleteConfirmQId.slice(0, 8)}
+                    </span>
+                    <p className="text-xs text-slate-300 font-medium line-clamp-2 mt-0.5">
+                      {snippet}
+                    </p>
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                    This action permanently deletes this question and all associated option records from the database.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setDeleteConfirmQId(null)}
+                    className="flex-1 h-9 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] text-xs font-bold text-slate-300 cursor-pointer border border-white/[0.08]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(deleteConfirmQId)}
+                    className="flex-1 h-9 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-md shadow-rose-500/20 cursor-pointer transition-all"
+                  >
+                    Delete Question
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          );
+        })()}
       </AnimatePresence>
 
       {/* --- ADD SUB & CAT (TAXONOMY) MODAL --- */}

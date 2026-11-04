@@ -73,6 +73,15 @@ export interface Question {
   exam_id?: string;
   exam_name?: string;
 
+  // Extended taxonomy & session properties
+  session_type?: "quiz" | "mock" | string;
+  question_target?: "student" | "aspirant" | string;
+  class_id?: string | null;
+  class_name?: string | null;
+  exam_category_id?: string | null;
+  exam_category_name?: string | null;
+  media?: any[];
+
   // Statistics
   times_used?: number;
   times_correct?: number;

@@ -73,6 +73,35 @@ export default function AdminProfileClient() {
     await refreshSession();
   };
 
+  const handleRevokeSession = async (sessionId: string) => {
+    try {
+      const res = await fetch(`/api/profile/sessions?id=${sessionId}`, { method: "DELETE" });
+      if (res.ok) {
+        toast.success("Device session revoked.");
+        fetchSessions();
+      } else {
+        toast.error("Failed to revoke session.");
+      }
+    } catch {
+      toast.error("Network error revoking session.");
+    }
+  };
+
+  const handleLogoutOtherDevices = async () => {
+    try {
+      const otherSessions = sessions.filter((s) => !s.is_current);
+      await Promise.all(
+        otherSessions.map((s) =>
+          fetch(`/api/profile/sessions?id=${s.id}`, { method: "DELETE" })
+        )
+      );
+      toast.success("Logged out from all other devices.");
+      fetchSessions();
+    } catch {
+      toast.error("Failed to log out other devices.");
+    }
+  };
+
   return (
     <div className="p-4 sm:p-6 lg:p-8 space-y-5 max-w-7xl mx-auto pb-6 sm:pb-8">
       {/* Page Header (Hierarchy: Title 28–30px, Subtitle 14–15px with proper margin) */}
@@ -133,6 +162,8 @@ export default function AdminProfileClient() {
               <DeviceLoginHistory
                 sessions={sessions}
                 isLoading={isSessionsLoading}
+                onRevokeSession={handleRevokeSession}
+                onLogoutOtherDevices={handleLogoutOtherDevices}
               />
             </section>
           )}

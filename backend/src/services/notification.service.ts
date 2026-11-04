@@ -1,5 +1,5 @@
 // src/services/notification.service.ts
-import { getAdminClient } from "../config/supabase";
+import { prisma } from "../config/prisma";
 import { EmailService } from "./email.service";
 import { logger } from "../utils/logger";
 import { maskEmail } from "../utils/redactor";
@@ -24,24 +24,19 @@ export class NotificationService {
   }
 
   /**
-   * Sends an account approval email and records the event in public.notifications.
+   * Sends an account approval email and records the event in public.notifications via Prisma.
    * Employs stateful database checks to enforce single-delivery guarantees.
    */
   static async sendApprovalEmail(userId: string, email: string): Promise<{ success: boolean; alreadySent?: boolean }> {
-    const adminClient = getAdminClient();
-
     try {
       // 1. Deduplication check: Check if an approval notification was already recorded
-      const { data: existingNotification, error: checkError } = await adminClient
-        .from("notifications")
-        .select("id")
-        .eq("user_id", userId)
-        .eq("type", "account_approved")
-        .maybeSingle();
-
-      if (checkError) {
-        console.error(`[NotificationService.sendApprovalEmail] Deduplication check failed for user ${userId}:`, checkError.message);
-      }
+      const existingNotification = await prisma.notifications.findFirst({
+        where: {
+          user_id: userId,
+          type: "account_approved",
+        },
+        select: { id: true },
+      });
 
       if (existingNotification) {
         logger.info(`[NotificationService.sendApprovalEmail] Approval email already sent previously to ${maskEmail(email)}. Skipping.`);
@@ -66,9 +61,8 @@ export class NotificationService {
         </div>
       `;
 
-      const { error: insertError } = await adminClient
-        .from("notifications")
-        .insert({
+      await prisma.notifications.create({
+        data: {
           user_id: userId,
           type: "account_approved",
           title: subject,
@@ -77,12 +71,9 @@ export class NotificationService {
           data: {
             recipient: email,
             app_url: appUrl,
-          }
-        });
-
-      if (insertError) {
-        throw new Error(`Failed to record approval notification: ${insertError.message}`);
-      }
+          },
+        },
+      });
 
       // 3. Dispatch real or simulated email
       await this.sendEmailDirect({
@@ -108,20 +99,15 @@ export class NotificationService {
     email: string,
     schoolName: string
   ): Promise<{ success: boolean; alreadySent?: boolean }> {
-    const adminClient = getAdminClient();
-
     try {
       // 1. Deduplication check: Check if an onboarding completion notification was already recorded
-      const { data: existingNotification, error: checkError } = await adminClient
-        .from("notifications")
-        .select("id")
-        .eq("user_id", userId)
-        .eq("type", "onboarding_completed")
-        .maybeSingle();
-
-      if (checkError) {
-        console.error(`[NotificationService.sendOnboardingCompletionEmail] Deduplication check failed for user ${userId}:`, checkError.message);
-      }
+      const existingNotification = await prisma.notifications.findFirst({
+        where: {
+          user_id: userId,
+          type: "onboarding_completed",
+        },
+        select: { id: true },
+      });
 
       if (existingNotification) {
         logger.info(`[NotificationService.sendOnboardingCompletionEmail] Onboarding completion email already sent previously to ${maskEmail(email)}. Skipping.`);
@@ -144,9 +130,8 @@ export class NotificationService {
         </div>
       `;
 
-      const { error: insertError } = await adminClient
-        .from("notifications")
-        .insert({
+      await prisma.notifications.create({
+        data: {
           user_id: userId,
           type: "onboarding_completed",
           title: subject,
@@ -155,12 +140,9 @@ export class NotificationService {
           data: {
             recipient: email,
             school_name: schoolName,
-          }
-        });
-
-      if (insertError) {
-        throw new Error(`Failed to record onboarding notification: ${insertError.message}`);
-      }
+          },
+        },
+      });
 
       // 3. Dispatch real or simulated email
       await this.sendEmailDirect({
@@ -185,20 +167,15 @@ export class NotificationService {
     email: string,
     roleCode: string
   ): Promise<{ success: boolean; alreadySent?: boolean }> {
-    const adminClient = getAdminClient();
-
     try {
       // 1. Deduplication check
-      const { data: existingNotification, error: checkError } = await adminClient
-        .from("notifications")
-        .select("id")
-        .eq("user_id", userId)
-        .eq("type", "onboarding_completed")
-        .maybeSingle();
-
-      if (checkError) {
-        console.error(`[NotificationService.sendGenericOnboardingCompletionEmail] Deduplication check failed for user ${userId}:`, checkError.message);
-      }
+      const existingNotification = await prisma.notifications.findFirst({
+        where: {
+          user_id: userId,
+          type: "onboarding_completed",
+        },
+        select: { id: true },
+      });
 
       if (existingNotification) {
         logger.info(`[NotificationService.sendGenericOnboardingCompletionEmail] Onboarding completion email already sent previously to ${maskEmail(email)}. Skipping.`);
@@ -222,9 +199,8 @@ export class NotificationService {
         </div>
       `;
 
-      const { error: insertError } = await adminClient
-        .from("notifications")
-        .insert({
+      await prisma.notifications.create({
+        data: {
           user_id: userId,
           type: "onboarding_completed",
           title: subject,
@@ -233,12 +209,9 @@ export class NotificationService {
           data: {
             recipient: email,
             role_code: roleCode,
-          }
-        });
-
-      if (insertError) {
-        throw new Error(`Failed to record onboarding notification: ${insertError.message}`);
-      }
+          },
+        },
+      });
 
       // 3. Dispatch
       await this.sendEmailDirect({

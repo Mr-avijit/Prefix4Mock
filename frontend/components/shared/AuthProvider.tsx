@@ -118,6 +118,27 @@ function getAccountAccessState({
 
 // ─── Provider ─────────────────────────────────────────────────────────────────
 
+let activeRefreshPromise: Promise<boolean> | null = null;
+async function safeClientRefresh(): Promise<boolean> {
+  if (!activeRefreshPromise) {
+    activeRefreshPromise = (async () => {
+      try {
+        const refreshRes = await fetch(API_ENDPOINTS.auth.refresh(), {
+          method: "POST",
+          credentials: "include",
+          signal: AbortSignal.timeout(10000),
+        });
+        return refreshRes.ok;
+      } catch (_) {
+        return false;
+      } finally {
+        activeRefreshPromise = null;
+      }
+    })();
+  }
+  return activeRefreshPromise;
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
@@ -168,15 +189,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         signal: AbortSignal.timeout(10000),
       });
 
-      // If access token expired (401), attempt transparent refresh rotation using HttpOnly refresh cookie
+      // If access token expired (401), attempt transparent refresh rotation using HttpOnly refresh cookie (deduplicated)
       if (res.status === 401) {
         try {
-          const refreshRes = await fetch(API_ENDPOINTS.auth.refresh(), {
-            method: "POST",
-            credentials: "include",
-            signal: AbortSignal.timeout(10000),
-          });
-          if (refreshRes.ok) {
+          const ok = await safeClientRefresh();
+          if (ok) {
             // New HttpOnly cookies are now attached by the browser
             res = await fetch(API_ENDPOINTS.auth.session(), {
               method: "GET",
@@ -217,12 +234,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
           setIsRegistered(true);
           setAccountStatus(data.user.accountStatus);
-          const detectedMethod = data.authType === "app_session" ? "google" : "email_otp";
-          setLastAuthMethod(detectedMethod);
-          try {
-            localStorage.setItem("prefix4mock:last-used-auth-method", detectedMethod);
-            localStorage.setItem("prefix4mock-last-auth-method", detectedMethod);
-          } catch (_) {}
+          const resolvedMethod = data.authMethod;
+          if (resolvedMethod) {
+            setLastAuthMethod(resolvedMethod);
+            try {
+              localStorage.setItem("prefix4mock:last-used-auth-method", resolvedMethod);
+              localStorage.setItem("prefix4mock-last-auth-method", resolvedMethod);
+            } catch (_) {}
+          } else {
+            try {
+              const stored =
+                localStorage.getItem("prefix4mock:last-used-auth-method") ||
+                localStorage.getItem("prefix4mock-last-auth-method");
+              if (stored) {
+                setLastAuthMethod(stored);
+              }
+            } catch (_) {}
+          }
           return true;
         }
       }

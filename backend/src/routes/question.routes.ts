@@ -1,0 +1,32 @@
+import { Router } from "express";
+import { QuestionController } from "../controllers/question.controller";
+import { requireAuth } from "../middleware/auth.middleware";
+import { requireRole } from "../middleware/role.middleware";
+
+export const questionRouter = Router();
+
+// Enforce authentication for all question and taxonomy operations
+questionRouter.use(requireAuth);
+
+// Question queries (Experts and Admins)
+questionRouter.get("/", requireRole(["expert", "admin"]), QuestionController.getQuestions);
+questionRouter.get("/metadata", requireRole(["expert", "admin"]), QuestionController.getQuestionMetadata);
+questionRouter.get("/stats", requireRole(["expert", "admin"]), QuestionController.getQuestionStats);
+
+// Question modifications
+questionRouter.post("/", requireRole(["expert", "admin"]), QuestionController.createQuestion);
+questionRouter.put("/:id", requireRole(["expert", "admin"]), QuestionController.updateQuestion);
+questionRouter.delete("/:id", requireRole(["expert", "admin"]), QuestionController.deleteQuestion);
+questionRouter.patch("/:id/status", requireRole(["admin"]), QuestionController.updateQuestionStatus);
+questionRouter.patch("/batch/status", requireRole(["admin"]), QuestionController.updateMultipleQuestionsStatus);
+
+// Taxonomy helpers managed by question screen
+questionRouter.post("/taxonomy/subject", requireRole(["admin"]), QuestionController.createSubject);
+questionRouter.post("/taxonomy/topic", requireRole(["admin"]), QuestionController.createTopic);
+questionRouter.post("/taxonomy/class", requireRole(["admin"]), QuestionController.createClass);
+questionRouter.put("/taxonomy/class/:id", requireRole(["admin"]), QuestionController.updateClass);
+questionRouter.delete("/taxonomy/class/:id", requireRole(["admin"]), QuestionController.deleteClass);
+questionRouter.post("/taxonomy/exam-category", requireRole(["admin"]), QuestionController.createExamCategory);
+questionRouter.put("/taxonomy/exam-category/:id", requireRole(["admin"]), QuestionController.updateExamCategory);
+questionRouter.delete("/taxonomy/exam-category/:id", requireRole(["admin"]), QuestionController.deleteExamCategory);
+

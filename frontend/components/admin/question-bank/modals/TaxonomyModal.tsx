@@ -7,15 +7,17 @@ import {
   Edit2, 
   Trash2, 
   Search, 
-  FolderClosed, 
+  Eye,
   Save, 
-  ArrowRight,
   PlusCircle,
-  Tag,
-  AlertTriangle,
   History,
   FolderTree,
-  Loader2
+  Loader2,
+  AlertTriangle,
+  GraduationCap,
+  Target,
+  CheckCircle2,
+  Info
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import toast from "react-hot-toast";
@@ -40,35 +42,54 @@ interface TaxonomyModalProps {
   };
 }
 
+interface TaxonomyItem {
+  id: string;
+  name: string;
+  code: string;
+  status?: string;
+  created_at?: string;
+  exam_id?: string;
+  exams?: { id: string; name: string; code: string } | null;
+}
+
 export default function TaxonomyModal({
   isOpen,
   onClose,
   onRefreshMetadata,
   metadata
 }: TaxonomyModalProps) {
-  // --- States ---
+  // Mode selector: Class (Students) vs Category (Aspirants)
   const [itemType, setItemType] = useState<"class" | "category">("class");
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
-  const [examId, setExamId] = useState(""); // Needed for Category (Aspirants)
-  
+  const [examId, setExamId] = useState("");
+
   const [searchQuery, setSearchQuery] = useState("");
   const [editId, setEditId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isListLoading, setIsListLoading] = useState(false);
 
+  // View modal state
+  const [viewItem, setViewItem] = useState<{
+    item: TaxonomyItem;
+    type: "class" | "category";
+  } | null>(null);
+
+  // Delete confirmation dialog state
+  const [deleteConfirmItem, setDeleteConfirmItem] = useState<{
+    id: string;
+    name: string;
+    code: string;
+    type: "class" | "category";
+  } | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
   // Lists fetched from DB
-  const [dbClasses, setDbClasses] = useState<Array<{ id: string; name: string; code: string }>>([]);
-  const [dbExamCategories, setDbExamCategories] = useState<Array<{ id: string; name: string; code: string; exam_id: string }>>([]);
+  const [dbClasses, setDbClasses] = useState<TaxonomyItem[]>([]);
+  const [dbExamCategories, setDbExamCategories] = useState<TaxonomyItem[]>([]);
 
-  // Session tracking for "Recently Added" items (shows green badges)
+  // Session tracking for "Recently Added" items (IDs)
   const [recentItems, setRecentItems] = useState<Set<string>>(new Set());
-
-  // Subject Slider Panel States
-  const [sliderOpen, setSliderOpen] = useState(false);
-  const [sliderItem, setSliderItem] = useState<{ id: string; name: string; type: "class" | "category" } | null>(null);
-  const [linkedSubjects, setLinkedSubjects] = useState<Array<{ id: string; name: string }>>([]);
-  const [selectedSubjectId, setSelectedSubjectId] = useState("");
 
   // Load existing classes & categories from database
   const loadTaxonomyLists = async () => {
@@ -77,12 +98,10 @@ export default function TaxonomyModal({
       const res = await getQuestionMetadata();
       if (res.success) {
         setDbClasses(res.classes || []);
-        // Need to cast or fetch exam_categories directly.
-        // If metadata doesn't contain exam_categories, fallback to custom list or read it
-        setDbExamCategories((res as any).examCategories || res.exams || []);
+        setDbExamCategories((res as any).examCategories || []);
       }
     } catch (err) {
-      console.error(err);
+      console.error("[TaxonomyModal] Failed to load taxonomy:", err);
     } finally {
       setIsListLoading(false);
     }
@@ -94,29 +113,7 @@ export default function TaxonomyModal({
     }
   }, [isOpen]);
 
-  // Read linked subjects from Local Storage on slider open
-  useEffect(() => {
-    if (sliderItem) {
-      const key = `linked_subjects_${sliderItem.type}_${sliderItem.id}`;
-      const saved = localStorage.getItem(key);
-      if (saved) {
-        try {
-          const parsedIds: string[] = JSON.parse(saved);
-          const matched = parsedIds.map(id => {
-            const sub = metadata.subjects.find(s => s.id === id);
-            return sub ? { id: sub.id, name: sub.name } : null;
-          }).filter(Boolean) as Array<{ id: string; name: string }>;
-          setLinkedSubjects(matched);
-        } catch {
-          setLinkedSubjects([]);
-        }
-      } else {
-        setLinkedSubjects([]);
-      }
-    }
-  }, [sliderItem, metadata.subjects]);
-
-  // Generate suggested Code based on Name
+  // Generate suggested Code based on Name if adding new item
   useEffect(() => {
     if (name && !editId) {
       const clean = name.trim().toUpperCase().replace(/[^A-Z0-9]/g, "-").slice(0, 10);
@@ -124,7 +121,7 @@ export default function TaxonomyModal({
     }
   }, [name, editId]);
 
-  // --- CRUD HANDLERS ---
+  // Form Submit (Create or Update)
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !code.trim()) {
@@ -142,16 +139,21 @@ export default function TaxonomyModal({
         if (editId) {
           const res = await updateClass(editId, name.trim(), code.trim());
           if (res.success) {
-            toast.success("Class updated successfully!");
+            toast.success("Class updated successfully in database!");
             setEditId(null);
+            setName("");
+            setCode("");
           } else {
             toast.error(res.error || "Failed to update Class.");
           }
         } else {
           const res = await createClass(name.trim(), code.trim());
-          if (res.success && res.class) {
+          if (res.success && (res.class || (res as any).data?.class)) {
+            const created = res.class || (res as any).data?.class;
             toast.success("Class created successfully!");
-            setRecentItems(prev => new Set(prev).add(res.class.id));
+            setRecentItems(prev => new Set(prev).add(created.id));
+            setName("");
+            setCode("");
           } else {
             toast.error(res.error || "Failed to create Class.");
           }
@@ -161,36 +163,39 @@ export default function TaxonomyModal({
         if (editId) {
           const res = await updateExamCategory(editId, name.trim(), code.trim(), examId);
           if (res.success) {
-            toast.success("Category updated successfully!");
+            toast.success("Category updated successfully in database!");
             setEditId(null);
+            setName("");
+            setCode("");
+            setExamId("");
           } else {
             toast.error(res.error || "Failed to update Category.");
           }
         } else {
           const res = await createExamCategory(name.trim(), code.trim(), examId);
-          if (res.success && res.examCategory) {
-            toast.success("Category created successfully!");
-            setRecentItems(prev => new Set(prev).add(res.examCategory.id));
+          if (res.success && (res.examCategory || (res as any).data?.examCategory)) {
+            const created = res.examCategory || (res as any).data?.examCategory;
+            toast.success("Exam Category created successfully!");
+            setRecentItems(prev => new Set(prev).add(created.id));
+            setName("");
+            setCode("");
+            setExamId("");
           } else {
             toast.error(res.error || "Failed to create Category.");
           }
         }
       }
 
-      // Reset Form fields
-      setName("");
-      setCode("");
-      setExamId("");
-      loadTaxonomyLists();
-      onRefreshMetadata(); // Refresh dropdowns in main view
+      await loadTaxonomyLists();
+      await onRefreshMetadata();
     } catch (err: any) {
-      toast.error(err.message || "Something went wrong.");
+      toast.error(err.message || "An unexpected error occurred.");
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const handleEditInit = (item: any) => {
+  const handleEditInit = (item: TaxonomyItem) => {
     setEditId(item.id);
     setName(item.name.toUpperCase());
     setCode(item.code.toUpperCase());
@@ -206,93 +211,40 @@ export default function TaxonomyModal({
     setExamId("");
   };
 
-  const handleDeleteTaxonomy = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this taxonomy item? All linked question mappings might be affected.")) {
-      return;
-    }
-
+  const handleConfirmDelete = async () => {
+    if (!deleteConfirmItem) return;
+    setIsDeleting(true);
     try {
-      if (itemType === "class") {
-        const res = await deleteClass(id);
+      if (deleteConfirmItem.type === "class") {
+        const res = await deleteClass(deleteConfirmItem.id);
         if (res.success) {
-          toast.success("Class successfully deleted.");
-          loadTaxonomyLists();
-          onRefreshMetadata();
+          toast.success(res.message || "Class successfully processed.");
+          await loadTaxonomyLists();
+          await onRefreshMetadata();
         } else {
           toast.error(res.error || "Failed to delete class.");
         }
       } else {
-        const res = await deleteExamCategory(id);
+        const res = await deleteExamCategory(deleteConfirmItem.id);
         if (res.success) {
-          toast.success("Category successfully deleted.");
-          loadTaxonomyLists();
-          onRefreshMetadata();
+          toast.success(res.message || "Category successfully processed.");
+          await loadTaxonomyLists();
+          await onRefreshMetadata();
         } else {
           toast.error(res.error || "Failed to delete Category.");
         }
       }
-    } catch (err) {
-      toast.error("Failed to delete item.");
+    } catch (err: any) {
+      toast.error(err.message || "Failed to delete item.");
+    } finally {
+      setIsDeleting(false);
+      setDeleteConfirmItem(null);
     }
-  };
-
-  // --- SUBJECT LINKER SLIDER HANDLERS ---
-  const handleOpenSubjectSlider = (item: any) => {
-    setSliderItem({
-      id: item.id,
-      name: item.name,
-      type: itemType
-    });
-    setSliderOpen(true);
-    setSelectedSubjectId("");
-  };
-
-  const handleLinkSubject = () => {
-    if (!selectedSubjectId) return;
-    const isAlreadyLinked = linkedSubjects.some(s => s.id === selectedSubjectId);
-    if (isAlreadyLinked) {
-      toast.error("Subject is already linked.");
-      return;
-    }
-
-    const matched = metadata.subjects.find(s => s.id === selectedSubjectId);
-    if (matched) {
-      setLinkedSubjects(prev => [...prev, { id: matched.id, name: matched.name }]);
-    }
-    setSelectedSubjectId("");
-  };
-
-  const handleUnlinkSubject = (index: number) => {
-    setLinkedSubjects(prev => prev.filter((_, i) => i !== index));
-  };
-
-  const handleSaveLinkedSubjects = () => {
-    if (!sliderItem) return;
-    const key = `linked_subjects_${sliderItem.type}_${sliderItem.id}`;
-    const subjectIds = linkedSubjects.map(s => s.id);
-    localStorage.setItem(key, JSON.stringify(subjectIds));
-    toast.success("Linked subjects updated successfully!");
-    
-    // Trigger list reload to show updated subject badges
-    loadTaxonomyLists();
-  };
-
-  const getSavedSubjectsListCount = (itemId: string, type: "class" | "category") => {
-    const key = `linked_subjects_${type}_${itemId}`;
-    const saved = localStorage.getItem(key);
-    if (saved) {
-      try {
-        const ids: string[] = JSON.parse(saved);
-        return ids.map(id => metadata.subjects.find(s => s.id === id)?.name).filter(Boolean) as string[];
-      } catch {
-        return [];
-      }
-    }
-    return [];
   };
 
   // Search filter list
-  const filteredList = (itemType === "class" ? dbClasses : dbExamCategories).filter(item =>
+  const currentList = itemType === "class" ? dbClasses : dbExamCategories;
+  const filteredList = currentList.filter(item =>
     item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
     item.code.toLowerCase().includes(searchQuery.toLowerCase())
   );
@@ -307,7 +259,7 @@ export default function TaxonomyModal({
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         onClick={onClose}
-        className="fixed inset-0 bg-slate-955/70 backdrop-blur-xs transition-opacity duration-200"
+        className="fixed inset-0 bg-slate-950/75 backdrop-blur-md transition-opacity duration-200"
       />
 
       {/* Modal Split-Layout Panel */}
@@ -315,56 +267,66 @@ export default function TaxonomyModal({
         initial={{ opacity: 0, scale: 0.96, y: 15 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: 15 }}
-        className="relative w-full max-w-5xl h-[calc(100vh-40px)] bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl p-0 flex flex-col shadow-2xl z-10 overflow-hidden"
+        className="relative w-full max-w-5xl h-[calc(100vh-40px)] max-h-[820px] bg-slate-900/95 dark:bg-[#0c1322]/95 backdrop-blur-xl border border-white/10 dark:border-white/[0.08] rounded-2xl flex flex-col shadow-[0_32px_64px_rgba(0,0,0,0.6)] z-10 overflow-hidden text-slate-100"
       >
-        
-        {/* Split Container */}
-        <div className="flex-1 flex flex-col md:flex-row min-h-0 relative">
+        {/* Header Bar */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-white/[0.08] bg-white/[0.02] shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-indigo-500/15 border border-indigo-500/25 rounded-xl text-indigo-400">
+              <FolderTree size={20} />
+            </div>
+            <div>
+              <h3 className="text-sm sm:text-base font-bold text-white tracking-tight flex items-center gap-2">
+                Taxonomy Management
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+                  Database Connected
+                </span>
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Configure academic Classes for Students and competitive Categories for Aspirants.
+              </p>
+            </div>
+          </div>
+
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded-lg hover:bg-white/[0.08] text-slate-400 hover:text-white transition-all cursor-pointer"
+            title="Close"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        {/* Split Container: Left = Form, Right = List */}
+        <div className="flex-1 flex flex-col md:flex-row min-h-0 relative overflow-hidden">
           
           {/* ================= LEFT SECTION: FORM ================= */}
-          <div className="w-full md:w-5/12 p-5 sm:p-6 border-r border-slate-100 dark:border-slate-900/60 flex flex-col justify-between overflow-y-auto no-scrollbar shrink-0">
-            
-            {/* Header info */}
-            <div className="space-y-4">
-              <div className="flex items-center gap-3">
-                <div className="p-2 bg-indigo-500/10 rounded-xl text-indigo-550 dark:text-indigo-400">
-                  <FolderTree size={20} />
-                </div>
-                <div>
-                  <h3 className="text-sm sm:text-base font-bold dark:text-white leading-tight">
-                    Add Taxonomy
-                  </h3>
-                  <p className="text-[10px] sm:text-xs text-slate-400 dark:text-slate-500">
-                    Create new classes or competitive category groups.
-                  </p>
-                </div>
-              </div>
-
-              {/* Form Toggles */}
-              <div className="space-y-1.5 pt-2">
-                <label className="block text-[10px] font-black text-slate-450 dark:text-slate-500 uppercase tracking-wider select-none">
-                  Item Type
+          <div className="w-full md:w-5/12 p-5 sm:p-6 border-b md:border-b-0 md:border-r border-white/[0.08] flex flex-col justify-between overflow-y-auto no-scrollbar shrink-0 bg-white/[0.01]">
+            <form onSubmit={handleSubmit} className="space-y-4">
+              
+              {/* Mode Toggle: Class (Students) vs Category (Aspirants) */}
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-black text-slate-400 uppercase tracking-wider">
+                  Select Mode
                 </label>
-                <div className="relative grid grid-cols-2 p-1 bg-slate-100 dark:bg-slate-900/60 rounded-xl z-0 border border-slate-200/40 dark:border-slate-800/40">
-                  {/* Sliding Overlay Indicator */}
-                  <motion.div
-                    className="absolute top-1 bottom-1 w-[calc(50%-4px)] bg-white dark:bg-slate-950 rounded-lg shadow-sm z-0 border dark:border-slate-800"
-                    animate={{ x: itemType === "class" ? 0 : "100%" }}
-                    transition={{ type: "spring", stiffness: 350, damping: 30 }}
-                  />
-
+                <div className="relative grid grid-cols-2 p-1 bg-white/[0.04] rounded-xl border border-white/[0.08]">
                   <button
                     type="button"
                     onClick={() => {
                       setItemType("class");
                       handleCancelEdit();
                     }}
-                    className={`relative z-10 flex flex-col items-center justify-center py-1.5 rounded-lg cursor-pointer ${
-                      itemType === "class" ? "text-indigo-600 dark:text-indigo-400 font-extrabold" : "text-slate-450 font-bold"
+                    className={`relative z-10 flex items-center justify-center gap-2 py-2 rounded-lg cursor-pointer transition-all ${
+                      itemType === "class"
+                        ? "bg-indigo-600 text-white font-bold shadow-md shadow-indigo-500/20"
+                        : "text-slate-400 hover:text-slate-200 font-semibold"
                     }`}
                   >
-                    <span className="text-[11px] uppercase tracking-wide">Class</span>
-                    <span className="text-[7.5px] opacity-80 block font-semibold leading-none">For Students</span>
+                    <GraduationCap size={15} />
+                    <div className="text-left leading-tight">
+                      <span className="text-xs block">Class</span>
+                      <span className="text-[8px] opacity-75 block">Students</span>
+                    </div>
                   </button>
 
                   <button
@@ -373,34 +335,55 @@ export default function TaxonomyModal({
                       setItemType("category");
                       handleCancelEdit();
                     }}
-                    className={`relative z-10 flex flex-col items-center justify-center py-1.5 rounded-lg cursor-pointer ${
-                      itemType === "category" ? "text-indigo-600 dark:text-indigo-400 font-extrabold" : "text-slate-450 font-bold"
+                    className={`relative z-10 flex items-center justify-center gap-2 py-2 rounded-lg cursor-pointer transition-all ${
+                      itemType === "category"
+                        ? "bg-indigo-600 text-white font-bold shadow-md shadow-indigo-500/20"
+                        : "text-slate-400 hover:text-slate-200 font-semibold"
                     }`}
                   >
-                    <span className="text-[11px] uppercase tracking-wide">Category</span>
-                    <span className="text-[7.5px] opacity-80 block font-semibold leading-none">For Aspirants</span>
+                    <Target size={15} />
+                    <div className="text-left leading-tight">
+                      <span className="text-xs block">Category</span>
+                      <span className="text-[8px] opacity-75 block">Aspirants</span>
+                    </div>
                   </button>
                 </div>
               </div>
 
+              {/* Editing Banner */}
+              {editId && (
+                <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-between text-amber-300 text-xs">
+                  <span className="font-semibold flex items-center gap-1.5">
+                    <Edit2 size={13} /> Editing {itemType === "class" ? "Class" : "Category"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCancelEdit}
+                    className="text-[10px] text-amber-200 hover:underline uppercase font-bold"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+
               {/* Input: Name */}
               <div className="space-y-1.5">
-                <label className="block text-[10px] font-black text-slate-455 dark:text-slate-500 uppercase tracking-wider">
-                  Name
+                <label className="block text-[10px] font-black text-slate-400 uppercase tracking-wider">
+                  {itemType === "class" ? "Class Name" : "Category Name"}
                 </label>
                 <input
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value.toUpperCase())}
                   required
-                  placeholder={itemType === "class" ? "e.g., CLASS 10" : "e.g., JEE MAIN"}
-                  className="w-full h-9 px-3 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-800 dark:text-white font-bold placeholder:text-slate-400 focus:outline-none focus:border-indigo-500"
+                  placeholder={itemType === "class" ? "e.g., CLASS 10" : "e.g., ENGINEERING"}
+                  className="w-full h-10 px-3 text-xs bg-white/[0.04] border border-white/[0.1] rounded-xl text-white font-bold placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/30 transition-all"
                 />
               </div>
 
               {/* Input: Code */}
               <div className="space-y-1.5">
-                <label className="block text-[10px] font-black text-slate-455 dark:text-slate-500 uppercase tracking-wider">
+                <label className="block text-[10px] font-black text-slate-400 uppercase tracking-wider">
                   Unique Code
                 </label>
                 <input
@@ -408,85 +391,83 @@ export default function TaxonomyModal({
                   value={code}
                   onChange={(e) => setCode(e.target.value.toUpperCase().replace(/\s/g, "-"))}
                   required
-                  placeholder={itemType === "class" ? "e.g., C10" : "e.g., JEE"}
-                  className="w-full h-9 px-3 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-800 dark:text-white font-black placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 uppercase"
+                  placeholder={itemType === "class" ? "e.g., C10" : "e.g., ENG"}
+                  className="w-full h-10 px-3 text-xs bg-white/[0.04] border border-white/[0.1] rounded-xl text-white font-black placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/30 uppercase tracking-wider transition-all"
                 />
               </div>
 
-              {/* Exam Parent mapping (only for Category) */}
+              {/* Target Exam Group (Category Only) */}
               {itemType === "category" && (
                 <div className="space-y-1.5">
-                  <label className="block text-[10px] font-black text-slate-455 dark:text-slate-500 uppercase tracking-wider">
+                  <label className="block text-[10px] font-black text-slate-400 uppercase tracking-wider">
                     Target Exam Group
                   </label>
                   <select
                     value={examId}
                     onChange={(e) => setExamId(e.target.value)}
                     required
-                    className="w-full h-9 px-3 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-800 dark:text-slate-100 focus:outline-none cursor-pointer font-bold"
+                    className="w-full h-10 px-3 text-xs bg-[#121c2e] border border-white/[0.1] rounded-xl text-white focus:outline-none focus:border-indigo-500 cursor-pointer font-bold"
                   >
                     <option value="" disabled>Select Target Exam...</option>
                     {metadata.exams.map((ex) => (
-                      <option key={ex.id} value={ex.id}>{ex.name}</option>
+                      <option key={ex.id} value={ex.id}>{ex.name} ({ex.code})</option>
                     ))}
                   </select>
                 </div>
               )}
-            </div>
 
-            {/* Save Form Actions */}
-            <div className="pt-6 flex gap-2.5">
-              <button
-                type="button"
-                onClick={handleSubmit}
-                disabled={isSubmitting}
-                className="flex-1 h-9 bg-indigo-600 hover:bg-indigo-700 text-white py-1.5 rounded-xl font-bold text-xs shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                {isSubmitting ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : editId ? (
-                  <Save className="w-3.5 h-3.5" />
-                ) : (
-                  <PlusCircle className="w-3.5 h-3.5" />
-                )}
-                {editId ? "Update Item" : "Add Item"}
-              </button>
-              {editId && (
+              {/* Save Form Actions */}
+              <div className="pt-4 flex gap-2.5">
                 <button
-                  type="button"
-                  onClick={handleCancelEdit}
-                  className="px-4 h-9 text-xs font-bold text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 rounded-xl transition-all cursor-pointer border border-transparent hover:border-slate-200 dark:hover:border-slate-700"
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="flex-1 h-10 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs shadow-md shadow-indigo-500/20 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                 >
-                  Cancel
+                  {isSubmitting ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : editId ? (
+                    <Save className="w-4 h-4" />
+                  ) : (
+                    <PlusCircle className="w-4 h-4" />
+                  )}
+                  {editId ? "Update Item" : `Add ${itemType === "class" ? "Class" : "Category"}`}
                 </button>
-              )}
-            </div>
 
+                {editId && (
+                  <button
+                    type="button"
+                    onClick={handleCancelEdit}
+                    className="px-4 h-10 text-xs font-bold text-slate-300 bg-white/[0.06] hover:bg-white/[0.1] rounded-xl transition-all cursor-pointer border border-white/[0.08]"
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+            </form>
+
+            {/* Info footer box */}
+            <div className="pt-4 mt-4 border-t border-white/[0.06] text-[10.5px] text-slate-400 flex items-start gap-2">
+              <Info size={14} className="text-indigo-400 shrink-0 mt-0.5" />
+              <span>
+                Taxonomy items created here are instantly saved in PostgreSQL and appear across student/aspirant question creator dropdowns.
+              </span>
+            </div>
           </div>
 
           {/* ================= RIGHT SECTION: LIST PREVIEW ================= */}
-          <div className="flex-1 p-5 sm:p-6 bg-slate-50/50 dark:bg-slate-900/10 flex flex-col min-h-0 overflow-hidden relative select-text">
+          <div className="flex-1 p-5 sm:p-6 flex flex-col min-h-0 overflow-hidden bg-white/[0.01]">
             
-            {/* Close Button (top right corner of modal layout) */}
-            <button
-              onClick={onClose}
-              className="absolute top-5 right-5 p-1.5 rounded-lg hover:bg-slate-150 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-650 transition-all cursor-pointer z-10"
-              title="Close Modal"
-            >
-              <X size={15} />
-            </button>
-
             {/* Session Recents Panel */}
             <div className="mb-4 shrink-0">
-              <label className="block text-[10px] font-black text-slate-450 dark:text-slate-500 uppercase tracking-wider mb-2 flex items-center gap-1.5 select-none">
-                <History className="w-3.5 h-3.5 text-orange-500" />
-                Recently Added (Session)
+              <label className="block text-[10px] font-black text-slate-400 uppercase tracking-wider mb-2 flex items-center gap-1.5 select-none">
+                <History className="w-3.5 h-3.5 text-emerald-400" />
+                Recently Added (This Session)
               </label>
               
-              <div className="flex flex-wrap gap-2 min-h-[34px] p-2 bg-slate-100/50 dark:bg-slate-950/40 border border-slate-200/40 dark:border-slate-800/40 rounded-xl content-center">
+              <div className="flex flex-wrap gap-2 min-h-[36px] p-2 bg-white/[0.02] border border-white/[0.06] rounded-xl content-center">
                 {recentItems.size === 0 ? (
-                  <span className="text-[10px] text-slate-400 italic font-medium px-2 py-0.5 select-none">
-                    No items added this session.
+                  <span className="text-[10px] text-slate-500 italic font-medium px-2 py-0.5 select-none">
+                    No items added during this session.
                   </span>
                 ) : (
                   Array.from(recentItems).map(id => {
@@ -495,10 +476,10 @@ export default function TaxonomyModal({
                     return (
                       <span
                         key={id}
-                        className="px-2 py-0.5 rounded-lg bg-emerald-500/10 text-emerald-605 dark:text-emerald-400 border border-emerald-500/20 text-[9.5px] font-black tracking-wider flex items-center gap-1.5 animate-in fade-in duration-300 shadow-xs"
+                        className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold tracking-wide flex items-center gap-1.5 shadow-sm"
                       >
-                        {matched.name}
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                        {matched.name} ({matched.code})
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                       </span>
                     );
                   })
@@ -506,224 +487,262 @@ export default function TaxonomyModal({
               </div>
             </div>
 
-            {/* Existing List Wrapper */}
+            {/* Existing List Header */}
             <div className="flex-1 flex flex-col min-h-0">
               <div className="flex items-center justify-between mb-3 shrink-0 gap-3 select-none">
-                <label className="block text-[10px] font-black text-slate-450 dark:text-slate-500 uppercase tracking-wider">
-                  Existing {itemType === "class" ? "Classes" : "Categories"}
-                  <span className="ml-1.5 px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 text-[10px] font-extrabold border border-indigo-550/15">
+                <div className="flex items-center gap-2">
+                  <label className="text-xs font-bold text-white uppercase tracking-wider">
+                    Existing {itemType === "class" ? "Classes" : "Categories"}
+                  </label>
+                  <span className="px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 text-[10.5px] font-bold border border-indigo-500/25">
                     {filteredList.length}
                   </span>
-                </label>
+                </div>
                 
-                {/* Inline Search */}
-                <div className="relative w-36 sm:w-44">
-                  <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 w-3 h-3" />
+                {/* Search */}
+                <div className="relative w-44 sm:w-56">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-3.5 h-3.5" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search list..."
-                    className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg pl-7 pr-2 py-1 text-[10.5px] font-bold text-slate-750 dark:text-white focus:outline-none focus:border-indigo-500"
+                    placeholder="Search name or code..."
+                    className="w-full bg-white/[0.04] border border-white/[0.1] rounded-xl pl-9 pr-3 py-1.5 text-xs font-medium text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 transition-all"
                   />
                 </div>
               </div>
 
               {/* Items Card List Grid */}
-              <div className="flex-1 overflow-y-auto pr-1 flex flex-wrap content-start gap-2.5 no-scrollbar min-h-[200px]">
+              <div className="flex-1 overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 no-scrollbar content-start">
                 {isListLoading ? (
-                  <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 text-xs py-12 gap-2 select-none">
-                    <Loader2 className="w-5 h-5 animate-spin text-indigo-550" />
+                  <div className="col-span-full py-16 flex flex-col items-center justify-center text-slate-400 text-xs gap-2 select-none">
+                    <Loader2 className="w-6 h-6 animate-spin text-indigo-400" />
                     <span>Syncing database taxonomy...</span>
                   </div>
                 ) : filteredList.length === 0 ? (
-                  <div className="w-full text-center py-12 text-slate-400 text-xs italic select-none">
+                  <div className="col-span-full text-center py-16 text-slate-500 text-xs italic select-none">
                     No taxonomy items found.
                   </div>
                 ) : (
-                  filteredList.map((item) => {
-                    const subjects = getSavedSubjectsListCount(item.id, itemType);
-                    
-                    return (
-                      <div
-                        key={item.id}
-                        className="group relative w-[calc(50%-5px)] sm:w-[calc(33.33%-7px)] p-3 border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-950 rounded-xl shadow-xs transition-all duration-200 flex flex-col justify-between min-h-[64px]"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 justify-between">
-                            <span className="text-[11.5px] font-black text-slate-800 dark:text-white truncate block">
-                              {item.name}
-                            </span>
-                            {recentItems.has(item.id) && (
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                            )}
-                          </div>
-                          
-                          {/* Code sub-badge */}
-                          <span className="text-[8.5px] text-slate-455 dark:text-slate-500 font-extrabold uppercase mt-0.5 block leading-none">
-                            Code: {item.code}
+                  filteredList.map((item) => (
+                    <div
+                      key={item.id}
+                      className="group relative p-3.5 border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.06] hover:border-indigo-500/40 rounded-xl shadow-sm transition-all duration-200 flex flex-col justify-between min-h-[80px]"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-1.5 justify-between">
+                          <span className="text-xs font-bold text-white truncate block">
+                            {item.name}
                           </span>
-                        </div>
-
-                        {/* Linked subjects pills preview */}
-                        <div className="flex flex-wrap gap-1 mt-2.5 shrink-0">
-                          {subjects.length > 0 ? (
-                            subjects.slice(0, 2).map((sub, i) => (
-                              <span
-                                key={i}
-                                className="px-1 rounded bg-slate-100 dark:bg-slate-900 border border-transparent text-[8px] font-bold text-slate-550 dark:text-slate-400 truncate max-w-[55px] block capitalize"
-                              >
-                                {sub}
-                              </span>
-                            ))
-                          ) : (
-                            <span className="text-[8.5px] text-slate-400 italic font-semibold select-none">
-                              No subjects linked
-                            </span>
-                          )}
-                          {subjects.length > 2 && (
-                            <span className="text-[8.5px] text-slate-400 font-bold select-none">
-                              +{subjects.length - 2}
-                            </span>
+                          {recentItems.has(item.id) && (
+                            <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" title="Added this session" />
                           )}
                         </div>
-
-                        {/* Hover overlay actions */}
-                        <div className="absolute inset-0 flex items-center justify-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity duration-200 bg-slate-955/20 dark:bg-black/35 backdrop-blur-[1.5px] rounded-xl select-none">
-                          <button
-                            onClick={() => handleOpenSubjectSlider(item)}
-                            title="Add Subject Linkings"
-                            className="p-1 rounded-md bg-blue-50 text-blue-600 hover:bg-blue-100 dark:bg-blue-900/40 dark:text-blue-400 hover:scale-105 transition-all cursor-pointer shadow-sm border border-transparent hover:border-blue-205"
-                          >
-                            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M12 5v14M5 12h14" /></svg>
-                          </button>
-                          
-                          <button
-                            onClick={() => handleEditInit(item)}
-                            title="Edit Name & Code"
-                            className="p-1 rounded-md bg-indigo-55/10 text-indigo-600 hover:bg-indigo-100 dark:bg-indigo-900/40 dark:text-indigo-400 hover:scale-105 transition-all cursor-pointer shadow-sm border border-transparent hover:border-indigo-205"
-                          >
-                            <Edit2 size={13} />
-                          </button>
-
-                          <button
-                            onClick={() => handleDeleteTaxonomy(item.id)}
-                            title="Delete"
-                            className="p-1 rounded-md bg-rose-55/10 text-rose-600 hover:bg-rose-100 dark:bg-rose-900/40 dark:text-rose-400 hover:scale-105 transition-all cursor-pointer shadow-sm border border-transparent hover:border-rose-205"
-                          >
-                            <Trash2 size={13} />
-                          </button>
+                        
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[9px] text-indigo-300 bg-indigo-500/10 px-1.5 py-0.5 rounded border border-indigo-500/20 font-bold uppercase tracking-wider">
+                            {item.code}
+                          </span>
+                          {itemType === "category" && item.exams && (
+                            <span className="text-[9px] text-slate-400 truncate max-w-[120px]">
+                              • {item.exams.name}
+                            </span>
+                          )}
                         </div>
                       </div>
-                    );
-                  })
+
+                      {/* Card Action Buttons (always visible or on hover) */}
+                      <div className="flex items-center justify-end gap-1 pt-2 border-t border-white/[0.04] mt-2">
+                        {/* View action */}
+                        <button
+                          type="button"
+                          onClick={() => setViewItem({ item, type: itemType })}
+                          title="View Details"
+                          className="p-1 rounded-lg hover:bg-white/[0.08] text-slate-400 hover:text-white transition-all cursor-pointer"
+                        >
+                          <Eye size={13} />
+                        </button>
+
+                        {/* Edit action */}
+                        <button
+                          type="button"
+                          onClick={() => handleEditInit(item)}
+                          title="Edit"
+                          className="p-1 rounded-lg hover:bg-indigo-500/20 text-slate-400 hover:text-indigo-400 transition-all cursor-pointer"
+                        >
+                          <Edit2 size={13} />
+                        </button>
+
+                        {/* Delete action */}
+                        <button
+                          type="button"
+                          onClick={() => setDeleteConfirmItem({
+                            id: item.id,
+                            name: item.name,
+                            code: item.code,
+                            type: itemType
+                          })}
+                          title="Delete"
+                          className="p-1 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition-all cursor-pointer"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  ))
                 )}
               </div>
             </div>
-
-            {/* Slider Panel for Adding Subjects (Scoped dynamically) */}
-            <AnimatePresence>
-              {sliderOpen && sliderItem && (
-                <motion.div
-                  initial={{ x: "100%" }}
-                  animate={{ x: 0 }}
-                  exit={{ x: "100%" }}
-                  transition={{ type: "spring", stiffness: 300, damping: 28 }}
-                  className="absolute inset-y-0 right-0 z-20 w-80 bg-white dark:bg-slate-950 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden"
-                >
-                  {/* Slider Header */}
-                  <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-850 flex items-center justify-between bg-slate-55/50 dark:bg-slate-900/50 shrink-0">
-                    <div className="flex items-center gap-2 overflow-hidden select-none">
-                      <Tag size={14} className="text-purple-600" />
-                      <span className="text-xs font-black text-slate-800 dark:text-white truncate">
-                        {sliderItem.name}
-                      </span>
-                    </div>
-                    
-                    <button
-                      onClick={() => setSliderOpen(false)}
-                      className="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-655 dark:hover:text-white transition-colors cursor-pointer"
-                      title="Back"
-                    >
-                      <ArrowRight size={15} />
-                    </button>
-                  </div>
-
-                  {/* Slider Form */}
-                  <div className="p-4 border-b border-slate-100 dark:border-slate-850 space-y-2 shrink-0">
-                    <label className="block text-[10px] font-black text-slate-450 dark:text-slate-550 uppercase tracking-wider select-none">
-                      Link Subject
-                    </label>
-                    <div className="flex gap-2">
-                      <select
-                        value={selectedSubjectId}
-                        onChange={(e) => setSelectedSubjectId(e.target.value)}
-                        className="flex-1 h-8 px-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs text-slate-800 dark:text-slate-100 focus:outline-none cursor-pointer font-bold"
-                      >
-                        <option value="" disabled>Select Subject...</option>
-                        {metadata.subjects.map((sub) => (
-                          <option key={sub.id} value={sub.id}>{sub.name}</option>
-                        ))}
-                      </select>
-                      <button
-                        onClick={handleLinkSubject}
-                        className="w-8 h-8 flex items-center justify-center bg-purple-600 hover:bg-purple-750 text-white rounded-lg transition-colors cursor-pointer shrink-0"
-                      >
-                        <Plus size={15} />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Slider List */}
-                  <div className="flex-1 overflow-y-auto p-4 space-y-3 no-scrollbar content-start">
-                    <label className="block text-[10px] font-black text-slate-450 dark:text-slate-550 uppercase tracking-wider select-none">
-                      Linked Subjects ({linkedSubjects.length})
-                    </label>
-                    
-                    <div className="flex flex-wrap gap-2 content-start">
-                      {linkedSubjects.length === 0 ? (
-                        <div className="w-full text-center py-12 text-slate-400 text-xs italic select-none">
-                          No subjects linked yet.
-                        </div>
-                      ) : (
-                        linkedSubjects.map((sub, index) => (
-                          <div
-                            key={sub.id}
-                            className="group/pill relative px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 text-[10.5px] font-bold text-slate-650 dark:text-slate-350 shadow-xs flex items-center gap-1.5 transition-all select-none"
-                          >
-                            <span className="truncate max-w-[150px] capitalize">{sub.name}</span>
-                            <button
-                              onClick={() => handleUnlinkSubject(index)}
-                              className="p-0.5 rounded-full text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-900/30 transition-all cursor-pointer"
-                            >
-                              <X size={10} />
-                            </button>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Slider Actions Footer */}
-                  <div className="p-4 border-t border-slate-100 dark:border-slate-850 bg-slate-50 dark:bg-slate-900/50 shrink-0 select-none">
-                    <button
-                      onClick={handleSaveLinkedSubjects}
-                      className="w-full py-2 bg-indigo-650 hover:bg-indigo-750 text-white rounded-lg font-bold text-xs shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <Save size={13} />
-                      Save Linkings
-                    </button>
-                  </div>
-
-                </motion.div>
-              )}
-            </AnimatePresence>
 
           </div>
 
         </div>
 
       </motion.div>
+
+      {/* VIEW DETAILS MODAL */}
+      <AnimatePresence>
+        {viewItem && (
+          <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setViewItem(null)}
+              className="absolute inset-0 bg-black/70 backdrop-blur-xs"
+            />
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="relative w-full max-w-md bg-[#0f172a] border border-white/[0.1] rounded-2xl p-6 shadow-2xl space-y-4 z-10 text-white"
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
+                <div className="flex items-center gap-2">
+                  <div className="p-2 bg-indigo-500/15 rounded-xl text-indigo-400">
+                    {viewItem.type === "class" ? <GraduationCap size={18} /> : <Target size={18} />}
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-bold text-white">Taxonomy Details</h4>
+                    <span className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">
+                      {viewItem.type === "class" ? "Student Class" : "Aspirant Exam Category"}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setViewItem(null)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.08]"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="space-y-3 text-xs">
+                <div className="flex justify-between py-1.5 border-b border-white/[0.04]">
+                  <span className="text-slate-400">Name</span>
+                  <span className="font-bold text-white">{viewItem.item.name}</span>
+                </div>
+                <div className="flex justify-between py-1.5 border-b border-white/[0.04]">
+                  <span className="text-slate-400">Unique Code</span>
+                  <span className="font-mono font-bold text-indigo-400 uppercase">{viewItem.item.code}</span>
+                </div>
+                {viewItem.type === "category" && viewItem.item.exams && (
+                  <div className="flex justify-between py-1.5 border-b border-white/[0.04]">
+                    <span className="text-slate-400">Target Exam</span>
+                    <span className="font-bold text-slate-200">{viewItem.item.exams.name}</span>
+                  </div>
+                )}
+                <div className="flex justify-between py-1.5 border-b border-white/[0.04]">
+                  <span className="text-slate-400">Database ID</span>
+                  <span className="font-mono text-[10px] text-slate-400 truncate max-w-[200px]">{viewItem.item.id}</span>
+                </div>
+                <div className="flex justify-between py-1.5">
+                  <span className="text-slate-400">Status</span>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 text-[10px] font-bold uppercase">
+                    {viewItem.item.status || "Active"}
+                  </span>
+                </div>
+              </div>
+
+              <div className="pt-2 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleEditInit(viewItem.item);
+                    setViewItem(null);
+                  }}
+                  className="flex-1 h-9 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                >
+                  <Edit2 size={13} /> Edit Item
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewItem(null)}
+                  className="px-4 h-9 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] text-slate-300 font-bold text-xs cursor-pointer transition-all border border-white/[0.08]"
+                >
+                  Close
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* DELETE CONFIRMATION DIALOG */}
+      <AnimatePresence>
+        {deleteConfirmItem && (
+          <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setDeleteConfirmItem(null)}
+              className="absolute inset-0 bg-black/70 backdrop-blur-xs"
+            />
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="relative w-full max-w-sm bg-[#0f172a] border border-white/[0.1] rounded-2xl p-6 shadow-2xl space-y-4 z-10 text-center text-white"
+            >
+              <div className="mx-auto w-12 h-12 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center">
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+
+              <div className="space-y-1.5">
+                <h4 className="text-sm font-bold text-white">Delete {deleteConfirmItem.type === "class" ? "Class" : "Category"}?</h4>
+                <p className="text-xs text-slate-300 font-semibold">
+                  "{deleteConfirmItem.name}" ({deleteConfirmItem.code})
+                </p>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  If questions or student profiles are linked to this item, it will be safely deactivated to preserve existing records without breaking data integrity.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={() => setDeleteConfirmItem(null)}
+                  className="flex-1 h-9 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] text-slate-300 font-bold text-xs cursor-pointer transition-all border border-white/[0.08]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={handleConfirmDelete}
+                  className="flex-1 h-9 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-md shadow-rose-500/20 cursor-pointer transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
+                >
+                  {isDeleting ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+                  Confirm
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
     </div>
   );
 }

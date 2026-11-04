@@ -487,8 +487,8 @@ export class SubscriptionService {
       if (!couponVal.valid) {
         return { success: false, message: couponVal.message || 'Coupon code validation failed.' };
       }
-      discount = couponVal.data?.discount || 0.00;
-      couponId = couponVal.data?.coupon_id || null;
+      discount = (couponVal as any).pricing?.discount || (couponVal as any).data?.discount || 0.00;
+      couponId = (couponVal as any).pricing?.coupon_id || (couponVal as any).data?.coupon_id || null;
     }
 
     // Authoritative server-side price calculations

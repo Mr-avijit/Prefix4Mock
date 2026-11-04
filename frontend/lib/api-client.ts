@@ -6,9 +6,34 @@ interface RequestOptions extends RequestInit {
 
 class ApiClient {
   private baseUrl: string;
+  private static refreshPromise: Promise<boolean> | null = null;
 
   constructor() {
     this.baseUrl = (PUBLIC_ENV.BACKEND_URL || PUBLIC_ENV.API_BASE_URL).replace(/\/+$/, "").replace(/\/api\/?$/, "");
+  }
+
+  /**
+   * Thread-safe / concurrency-safe refresh mutex.
+   * Competing 401 requests share a single in-flight refresh call.
+   */
+  private static async executeRefresh(baseUrl: string): Promise<boolean> {
+    if (!ApiClient.refreshPromise) {
+      ApiClient.refreshPromise = (async () => {
+        try {
+          const refreshRes = await fetch(`${baseUrl}/api/auth/refresh`, {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+          });
+          return refreshRes.ok;
+        } catch (_) {
+          return false;
+        } finally {
+          ApiClient.refreshPromise = null;
+        }
+      })();
+    }
+    return ApiClient.refreshPromise;
   }
 
   private async getAuthToken(overrideToken?: string): Promise<string | null> {
@@ -36,16 +61,11 @@ class ApiClient {
       headers,
     });
 
-    // Transparent refresh retry on 401 Unauthorized via HttpOnly refresh cookie
+    // Transparent refresh retry on 401 Unauthorized via HttpOnly refresh cookie (safely deduplicated)
     if (res.status === 401 && !endpoint.includes("/auth/refresh") && !endpoint.includes("/auth/logout")) {
       try {
-        const refreshRes = await fetch(`${this.baseUrl}/api/auth/refresh`, {
-          method: "POST",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-        });
-
-        if (refreshRes.ok) {
+        const refreshed = await ApiClient.executeRefresh(this.baseUrl);
+        if (refreshed) {
           // Cookies are automatically updated by the browser via Set-Cookie headers
           res = await fetch(url, {
             credentials: "include",

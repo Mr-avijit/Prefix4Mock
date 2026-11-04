@@ -2,13 +2,13 @@
 
 import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ArrowLeftRight } from "lucide-react";
+import { ArrowLeftRight, X, Sparkles } from "lucide-react";
 import { Question, QuestionType } from "@/types/question";
 import toast from "react-hot-toast";
 
 // Sub-components
 import QuestionParametersPanel from "./question-creator/QuestionParametersPanel";
-import QuestionContentWorkspace from "./question-creator/QuestionContentWorkspace";
+import QuestionContentWorkspace, { ContentMode } from "./question-creator/QuestionContentWorkspace";
 
 interface QuestionModalProps {
   isOpen: boolean;
@@ -23,13 +23,11 @@ interface QuestionModalProps {
     boards: Array<{ id: string; name: string; code: string }>;
     classes: Array<{ id: string; name: string; code: string }>;
     exams: Array<{ id: string; name: string; code: string }>;
-    examCategories: Array<{ id: string; name: string; code: string; exam_id: string }>;
+    examCategories: Array<{ id: string; name: string; code: string; exam_id: string; exams?: any }>;
     subjects: Array<{ id: string; name: string; code: string }>;
     topics: Array<{ id: string; name: string; parent_id: string | null; subject_id: string }>;
   };
 }
-
-type ContentMode = "text" | "image" | "mixed";
 
 // Helper to parse content which might be serialized JSON or plain text
 const parseContent = (val: string | null) => {
@@ -59,7 +57,13 @@ export default function QuestionModal({
   metadata
 }: QuestionModalProps) {
   // --- STATE ---
+  // Step A: Question Session Type
+  const [sessionType, setSessionType] = useState<"quiz" | "mock">("quiz");
+
+  // Step B: Language
   const [languageId, setLanguageId] = useState("");
+
+  // Step C: Audience & Taxonomy
   const [audience, setAudience] = useState<"student" | "aspirant">("student");
   
   // Student Flow
@@ -69,6 +73,13 @@ export default function QuestionModal({
   // Aspirant Flow
   const [examCategoryId, setExamCategoryId] = useState("");
   const [examSubjectId, setExamSubjectId] = useState("");
+
+  // Scoring
+  const [marks, setMarks] = useState(1.00);
+  const [negativeMarks, setNegativeMarks] = useState(0.25);
+
+  // Step D: Collapsible Parameters Panel state
+  const [isParamsCollapsed, setIsParamsCollapsed] = useState(false);
 
   // Content Mode
   const [contentMode, setContentMode] = useState<ContentMode>("text");
@@ -96,29 +107,28 @@ export default function QuestionModal({
   const [explanationText, setExplanationText] = useState("");
   const [explanationImage, setExplanationImage] = useState<string | null>(null);
 
-  // Marks configuration
-  const [marks, setMarks] = useState(1.00);
-  const [negativeMarks, setNegativeMarks] = useState(0.25);
-
   // Validation submission tracker
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
 
-  // --- Reset/Prepopulate State logic ---
+  // --- Reset / Prepopulate State logic ---
   useEffect(() => {
-    setHasAttemptedSubmit(false); // Reset submit state on open/change
+    setHasAttemptedSubmit(false);
+    setIsParamsCollapsed(false);
+
     if (mode === "edit" && question) {
-      setLanguageId(question.language_id);
+      setSessionType((question.session_type as any) === "mock" ? "mock" : "quiz");
+      setLanguageId(question.language_id || "");
       
       // Determine if student or aspirant question
-      if (question.exam_id) {
+      if (question.exam_id || question.exam_category_id) {
         setAudience("aspirant");
-        setExamCategoryId(question.exam_id);
+        setExamCategoryId(question.exam_category_id || question.exam_id || "");
         setExamSubjectId(question.subject_id || "");
         setClassId("");
         setSubjectId("");
       } else {
         setAudience("student");
-        setClassId((question as any).class_id || "");
+        setClassId(question.class_id || "");
         setSubjectId(question.subject_id || "");
         setExamCategoryId("");
         setExamSubjectId("");
@@ -158,15 +168,17 @@ export default function QuestionModal({
         setOptions(mapped);
       }
 
-      // Read Marks
-      setMarks(question.marks);
-      setNegativeMarks(question.negative_marks);
+      // Marks
+      setMarks(question.marks ?? 1.00);
+      setNegativeMarks(question.negative_marks ?? 0.25);
 
     } else {
       // Defaults for create mode
-      setLanguageId("");
+      setSessionType("quiz");
+      // Default to first active language if available
+      setLanguageId(metadata.languages[0]?.id || "");
       setAudience("student");
-      setClassId("");
+      setClassId(metadata.classes[0]?.id || "");
       setSubjectId("");
       setExamCategoryId("");
       setExamSubjectId("");
@@ -184,7 +196,7 @@ export default function QuestionModal({
       setMarks(1.00);
       setNegativeMarks(0.25);
     }
-  }, [mode, question, isOpen]);
+  }, [mode, question, isOpen, metadata.languages, metadata.classes]);
 
   // Adjust default marks when competitive exams category changes
   useEffect(() => {
@@ -200,13 +212,13 @@ export default function QuestionModal({
     }
   }, [examCategoryId, audience, mode, metadata.examCategories]);
 
-  // --- Handlers ---
+  // Option Handlers
   const handleOptionTextChange = (key: string, text: string) => {
     setOptions(prev => prev.map(o => o.option_key === key ? { ...o, option_text: text } : o));
   };
 
-  const handleOptionImageChange = (key: string, base64: string | null) => {
-    setOptions(prev => prev.map(o => o.option_key === key ? { ...o, option_image_url: base64 } : o));
+  const handleOptionImageChange = (key: string, base64OrUrl: string | null) => {
+    setOptions(prev => prev.map(o => o.option_key === key ? { ...o, option_image_url: base64OrUrl } : o));
   };
 
   const handleCorrectOptionSelect = (key: string) => {
@@ -220,9 +232,7 @@ export default function QuestionModal({
   const handleModeSwitchRequest = (targetMode: ContentMode) => {
     if (contentMode === targetMode) return;
 
-    // Check if switching from text/mixed to image (which hides text input content)
     const hasTextContent = questionText.trim() !== "" || options.some(o => o.option_text.trim() !== "");
-    // Check if switching from image/mixed to text (which hides uploaded images)
     const hasImageContent = !!questionImage || options.some(o => !!o.option_image_url);
 
     const willHideText = (targetMode === "image") && hasTextContent;
@@ -242,38 +252,43 @@ export default function QuestionModal({
     }
   };
 
-  // --- Construct Validation Error Maps dynamically ---
+  // Construct Validation Error Map
   const getErrorsMap = (): Record<string, string> => {
     const errs: Record<string, string> = {};
     if (!languageId) errs.languageId = "Language selection is required.";
     
     if (audience === "student") {
-      if (!classId) errs.classId = "Class selection is required.";
+      if (!classId) errs.classId = "Academic Class selection is required.";
       if (!subjectId) errs.subjectId = "Subject mapping is required.";
     } else {
       if (!examCategoryId) errs.examCategoryId = "Exam Category selection is required.";
-      if (!examSubjectId) errs.examSubjectId = "Exam Subject mapping is required.";
+      if (!examSubjectId) errs.examSubjectId = "Subject mapping is required.";
     }
 
     if (contentMode === "text" || contentMode === "mixed") {
-      if (!questionText.trim()) errs.questionText = "Question text statement is required.";
+      if (!questionText.trim()) errs.questionText = "Question statement text is required.";
     }
-    if (contentMode === "image" || contentMode === "mixed") {
-      if (!questionImage) errs.questionImage = "Question image upload is required.";
+    if (contentMode === "image") {
+      if (!questionImage) errs.questionImage = "Question diagram/image upload is required.";
     }
 
     options.forEach(opt => {
       const key = `option_${opt.option_key}`;
-      if (contentMode === "text" || contentMode === "mixed") {
+      if (contentMode === "text") {
         if (!opt.option_text.trim()) errs[key] = `Option ${opt.option_key} text is required.`;
       }
-      if (contentMode === "image" || contentMode === "mixed") {
+      if (contentMode === "image") {
         if (!opt.option_image_url) errs[key] = `Option ${opt.option_key} image is required.`;
+      }
+      if (contentMode === "mixed") {
+        if (!opt.option_text.trim() && !opt.option_image_url) {
+          errs[key] = `Option ${opt.option_key} requires text or image.`;
+        }
       }
     });
 
     const hasCorrect = options.some(o => o.is_correct);
-    if (!hasCorrect) errs.correctAnswer = "Correct answer selection is required.";
+    if (!hasCorrect) errs.correctAnswer = "One correct answer must be selected.";
 
     return errs;
   };
@@ -286,7 +301,7 @@ export default function QuestionModal({
     e.preventDefault();
     setHasAttemptedSubmit(true);
     if (hasErrors) {
-      toast.error("Validation failed. Please fill all required fields.");
+      toast.error("Validation failed. Please resolve all required fields.");
       return;
     }
 
@@ -304,10 +319,11 @@ export default function QuestionModal({
 
     const payload = {
       question_type: "single_choice" as QuestionType,
+      session_type: sessionType,
       statement: serializedStatement,
       explanation: serializedExplanation,
       language_id: languageId,
-      difficulty_id: metadata.difficulties[1]?.id || "", // default to Medium Difficulty UUID
+      difficulty_id: metadata.difficulties[1]?.id || metadata.difficulties[0]?.id || "",
       marks,
       negative_marks: negativeMarks,
       options: options.map(opt => ({
@@ -329,14 +345,14 @@ export default function QuestionModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 select-text">
-      {/* Backdrop with spring blur fade */}
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 select-text">
+      {/* Backdrop */}
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         onClick={onClose}
-        className="fixed inset-0 bg-slate-955/70 backdrop-blur-xs transition-opacity duration-200"
+        className="fixed inset-0 bg-slate-950/75 backdrop-blur-md transition-opacity duration-200"
       />
 
       {/* Main Workspace Dialog */}
@@ -345,15 +361,62 @@ export default function QuestionModal({
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.98, y: 15 }}
         transition={{ type: "spring", stiffness: 350, damping: 25 }}
-        className="relative w-[90vw] max-w-[1400px] h-[90vh] max-h-[90vh] bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl flex flex-col shadow-2xl z-10 overflow-hidden"
+        className="relative w-[95vw] max-w-[1400px] h-[90vh] max-h-[920px] bg-[#0c1322] border border-white/[0.08] rounded-2xl flex flex-col shadow-[0_32px_64px_rgba(0,0,0,0.6)] z-10 overflow-hidden text-slate-100"
       >
-        {/* Single scrollable body — two columns, each scroll independently */}
-        <div className="flex-1 min-h-0 overflow-hidden relative">
-          <div className="h-full grid grid-cols-1 lg:grid-cols-[260px_1fr]">
+        {/* Header bar */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-white/[0.08] bg-white/[0.02] shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-indigo-500/15 border border-indigo-500/25 rounded-xl text-indigo-400">
+              <Sparkles size={18} />
+            </div>
+            <div>
+              <h3 className="text-sm sm:text-base font-bold text-white tracking-tight flex items-center gap-2">
+                {mode === "create" ? "Add New Question" : "Edit Question"}
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/25 capitalize">
+                  {sessionType} Session
+                </span>
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Configure parameters first, then author statement, answer options, and explanation.
+              </p>
+            </div>
+          </div>
 
-            {/* Left sidebar */}
-            <div className="lg:border-r border-slate-100 dark:border-slate-800 overflow-y-auto" style={{ scrollbarWidth: "none" }}>
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded-lg hover:bg-white/[0.08] text-slate-400 hover:text-white transition-all cursor-pointer"
+            title="Close"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        {/* Rejection Alert in Edit Mode */}
+        {mode === "edit" && question?.status === "rejected" && question?.rejection_reason && (
+          <div className="px-6 py-2.5 bg-rose-500/10 border-b border-rose-500/20 flex items-center justify-between gap-3 text-rose-200 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-rose-500/20 text-rose-400 border border-rose-500/30 shrink-0">
+                Revision Feedback
+              </span>
+              <p className="text-xs font-medium truncate">
+                "{question.rejection_reason}"
+              </p>
+            </div>
+            <span className="text-[10px] text-rose-400/80 shrink-0 hidden sm:inline">
+              Saving changes will automatically resubmit for admin approval.
+            </span>
+          </div>
+        )}
+
+        {/* Body — Left parameters panel, Right content workspace */}
+        <div className="flex-1 min-h-0 overflow-hidden relative">
+          <div className="h-full grid grid-cols-1 lg:grid-cols-[300px_1fr]">
+
+            {/* Left sidebar: Question Parameters */}
+            <div className="lg:border-r border-white/[0.08] overflow-y-auto bg-white/[0.01]" style={{ scrollbarWidth: "none" }}>
               <QuestionParametersPanel
+                sessionType={sessionType}
+                setSessionType={setSessionType}
                 languageId={languageId}
                 setLanguageId={setLanguageId}
                 audience={audience}
@@ -373,11 +436,13 @@ export default function QuestionModal({
                 setMarks={setMarks}
                 negativeMarks={negativeMarks}
                 setNegativeMarks={setNegativeMarks}
+                isCollapsed={isParamsCollapsed}
+                setIsCollapsed={setIsParamsCollapsed}
               />
             </div>
 
-            {/* Right workspace */}
-            <div className="overflow-y-auto bg-slate-50/30 dark:bg-slate-950/30" style={{ scrollbarWidth: "thin", scrollbarColor: "rgb(148 163 184 / 0.3) transparent" }}>
+            {/* Right workspace: Question Content Editor */}
+            <div className="overflow-y-auto bg-white/[0.005]" style={{ scrollbarWidth: "thin", scrollbarColor: "rgba(255,255,255,0.1) transparent" }}>
               <QuestionContentWorkspace
                 contentMode={contentMode}
                 setContentMode={handleModeSwitchRequest}
@@ -401,41 +466,48 @@ export default function QuestionModal({
                 isSubmitting={isSubmitting}
                 mode={mode}
                 validationMessage={validationErrorText}
+                showCloseButton={false}
               />
             </div>
 
           </div>
 
-          {/* Mode-switch confirmation overlay */}
+          {/* Mode switch confirmation modal */}
           <AnimatePresence>
             {pendingModeChange && (
-              <div className="absolute inset-0 bg-slate-950/40 dark:bg-slate-950/60 backdrop-blur-sm z-40 flex items-center justify-center p-4">
+              <div className="absolute inset-0 bg-black/75 backdrop-blur-sm z-40 flex items-center justify-center p-4">
                 <motion.div
                   initial={{ opacity: 0, scale: 0.95 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.95 }}
-                  className="w-full max-w-md bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-xl space-y-4"
+                  className="w-full max-w-md bg-[#0f172a] border border-white/[0.1] p-6 rounded-2xl shadow-2xl space-y-4 text-white"
                 >
                   <div className="flex items-center gap-3 select-none">
-                    <div className="w-10 h-10 rounded-full bg-amber-500/10 text-amber-500 flex items-center justify-center shrink-0">
+                    <div className="w-10 h-10 rounded-full bg-amber-500/15 text-amber-400 flex items-center justify-center shrink-0">
                       <ArrowLeftRight className="w-5 h-5" />
                     </div>
                     <div className="space-y-0.5">
-                      <h4 className="text-xs font-black text-slate-800 dark:text-white uppercase tracking-wider">Confirm Mode Switch</h4>
-                      <p className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase">Content warning</p>
+                      <h4 className="text-sm font-bold text-white">Switch Content Format?</h4>
+                      <p className="text-[11px] text-slate-400">Content visibility notice</p>
                     </div>
                   </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed font-medium">
-                    Switching content mode may hide some content already entered. Your data is preserved in draft state and won&apos;t be deleted.
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    Switching between Text Only, Image Only, and Text + Image may hide content previously entered in other fields. Your text and images remain in draft state.
                   </p>
                   <div className="flex items-center justify-end gap-3 pt-2">
-                    <button type="button" onClick={() => setPendingModeChange(null)}
-                      className="px-3.5 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors cursor-pointer">
+                    <button
+                      type="button"
+                      onClick={() => setPendingModeChange(null)}
+                      className="px-4 py-2 bg-white/[0.06] hover:bg-white/[0.1] rounded-xl text-xs font-bold text-slate-300 transition-colors cursor-pointer border border-white/[0.08]"
+                    >
                       Cancel
                     </button>
-                    <button type="button" onClick={confirmModeSwitch}
-                      className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-sm transition-all cursor-pointer">
-                      Continue
+                    <button
+                      type="button"
+                      onClick={confirmModeSwitch}
+                      className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-md shadow-indigo-500/20 transition-all cursor-pointer"
+                    >
+                      Switch Format
                     </button>
                   </div>
                 </motion.div>

@@ -1,11 +1,5 @@
-import React from "react";
-import PageContainer from "@/components/dashboard/layout/PageContainer";
-import QuestionBankClient from "@/components/admin/question-bank/QuestionBankClient";
+import { redirect } from "next/navigation";
 
-export default function ExpertQuestionBankWorkspacePage() {
-  return (
-    <PageContainer>
-      <QuestionBankClient role="expert" />
-    </PageContainer>
-  );
+export default function ExpertQuestionBankRedirectPage() {
+  redirect("/expert/questions");
 }

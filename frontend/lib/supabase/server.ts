@@ -206,7 +206,11 @@ export async function getAuthenticatedUser(): Promise<ServerAuthUser | null> {
           }
         }
 
-        if (isSignatureValid && payload.sub && (!payload.exp || payload.exp * 1000 > Date.now())) {
+        const isNotExpired = !payload.exp || payload.exp * 1000 > Date.now();
+        const hasRefreshToken = Boolean(cookieStore.get("app_refresh_token")?.value);
+
+        // If access token signature is valid and active, or backed by refresh token for SSR rendering
+        if (isSignatureValid && payload.sub && (isNotExpired || hasRefreshToken)) {
           return {
             id: payload.sub,
             email: payload.email || "",
@@ -243,7 +247,7 @@ export async function getAuthenticatedUser(): Promise<ServerAuthUser | null> {
         const json = await res.json();
         const data = json.data;
         if (data?.accessToken && data?.user) {
-          // Update cookieStore with new access token
+          // Update cookieStore with new access token and rotated refresh token
           try {
             cookieStore.set("app_access_token", data.accessToken, {
               httpOnly: true,
@@ -259,6 +263,15 @@ export async function getAuthenticatedUser(): Promise<ServerAuthUser | null> {
               path: "/",
               maxAge: 15 * 60,
             });
+            if (data.refreshToken) {
+              cookieStore.set("app_refresh_token", data.refreshToken, {
+                httpOnly: true,
+                secure: process.env.NODE_ENV === "production",
+                sameSite: "lax",
+                path: "/",
+                maxAge: 7 * 24 * 60 * 60,
+              });
+            }
           } catch (_) {
             // Read-only cookie context in some Server Component phases
           }
