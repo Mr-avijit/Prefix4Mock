@@ -1,0 +1,483 @@
+import {
+  PutObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  DeleteObjectCommand,
+} from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import sharp from "sharp";
+import crypto from "crypto";
+import path from "path";
+import fs from "fs";
+import { Readable } from "stream";
+import { r2Client, R2_BUCKET, R2_PUBLIC_URL, isR2Configured } from "../config/r2";
+import { prisma } from "../config/prisma";
+
+export interface PresignedUploadResult {
+  uploadUrl: string;
+  key: string;
+  expiresIn: number;
+}
+
+export interface PresignedDownloadResult {
+  downloadUrl: string;
+  key: string;
+  expiresIn: number;
+}
+
+export interface ObjectMetadataResult {
+  exists: boolean;
+  contentLength?: number;
+  contentType?: string;
+  etag?: string;
+  lastModified?: Date;
+}
+
+export interface VerifiedImageResult {
+  width: number;
+  height: number;
+  format: string;
+  size: number;
+}
+
+export type MediaContext = "statement" | "option" | "explanation" | "general";
+
+const ALLOWED_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+]);
+
+const ALLOWED_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif"]);
+
+const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
+
+export class StorageService {
+  /**
+   * Check whether R2 storage is properly configured
+   */
+  static isConfigured(): boolean {
+    return isR2Configured();
+  }
+
+  /**
+   * Validate MIME type and file extension
+   */
+  static validateMimeAndExtension(mimeType: string, filename: string): { valid: boolean; error?: string; ext: string } {
+    const ext = path.extname(filename).toLowerCase();
+    if (!ALLOWED_EXTENSIONS.has(ext)) {
+      return {
+        valid: false,
+        error: `Unsupported file extension (${ext}). Allowed: jpg, jpeg, png, webp, gif`,
+        ext,
+      };
+    }
+    if (!ALLOWED_MIME_TYPES.has(mimeType.toLowerCase())) {
+      return {
+        valid: false,
+        error: `Unsupported MIME type (${mimeType}). Allowed: image/jpeg, image/png, image/webp, image/gif`,
+        ext,
+      };
+    }
+    return { valid: true, ext };
+  }
+
+  /**
+   * Generate a unique, structured storage key for question media:
+   * questions/{context}/{yyyy}/{mm}/{userPrefix}{uuid}{ext}
+   */
+  static generateStorageKey(context: MediaContext, ext: string, userId?: string): string {
+    const now = new Date();
+    const year = now.getUTCFullYear();
+    const month = String(now.getUTCMonth() + 1).padStart(2, "0");
+    const uuid = crypto.randomUUID();
+    const cleanExt = ext.startsWith(".") ? ext : `.${ext}`;
+    const userPrefix = userId ? `u_${userId.replace(/[^a-zA-Z0-9_-]/g, "")}_` : "";
+    return `questions/${context}/${year}/${month}/${userPrefix}${uuid}${cleanExt.toLowerCase()}`;
+  }
+
+  /**
+   * Generate presigned PUT URL for client-side direct upload
+   */
+  static async generateUploadUrl(params: {
+    key: string;
+    contentType: string;
+    fileSize?: number;
+    expiresInSeconds?: number;
+  }): Promise<PresignedUploadResult> {
+    if (!this.isConfigured()) {
+      throw new Error("Cloudflare R2 is not configured on this server.");
+    }
+
+    const expiresIn = params.expiresInSeconds || 300; // 5 minutes default
+    const command = new PutObjectCommand({
+      Bucket: R2_BUCKET,
+      Key: params.key,
+      ContentType: params.contentType,
+    });
+
+    const uploadUrl = await getSignedUrl(r2Client, command, { expiresIn });
+
+    return {
+      uploadUrl,
+      key: params.key,
+      expiresIn,
+    };
+  }
+
+  /**
+   * Generate presigned GET URL for secure, time-limited private delivery,
+   * or return public CDN URL strictly for approved content when configured.
+   */
+  static async generateDownloadUrl(params: {
+    key: string;
+    expiresInSeconds?: number;
+    isApproved?: boolean;
+  }): Promise<PresignedDownloadResult> {
+    // ONLY serve through public CDN if the content is approved AND R2_PUBLIC_URL is configured
+    if (params.isApproved && R2_PUBLIC_URL) {
+      return {
+        downloadUrl: `${R2_PUBLIC_URL}/${params.key}`,
+        key: params.key,
+        expiresIn: 86400,
+      };
+    }
+
+    if (!this.isConfigured()) {
+      throw new Error("Cloudflare R2 is not configured on this server.");
+    }
+
+    const expiresIn = params.expiresInSeconds || 1800; // 30 minutes default for private assets
+    const command = new GetObjectCommand({
+      Bucket: R2_BUCKET,
+      Key: params.key,
+    });
+
+    const downloadUrl = await getSignedUrl(r2Client, command, { expiresIn });
+
+    return {
+      downloadUrl,
+      key: params.key,
+      expiresIn,
+    };
+  }
+
+  /**
+   * Verify whether an object exists in Cloudflare R2 and retrieve its metadata
+   */
+  static async headObject(key: string): Promise<ObjectMetadataResult> {
+    if (!this.isConfigured()) {
+      throw new Error("Cloudflare R2 is not configured on this server.");
+    }
+
+    try {
+      const command = new HeadObjectCommand({
+        Bucket: R2_BUCKET,
+        Key: key,
+      });
+      const res = await r2Client.send(command);
+      return {
+        exists: true,
+        contentLength: res.ContentLength,
+        contentType: res.ContentType,
+        etag: res.ETag,
+        lastModified: res.LastModified,
+      };
+    } catch (err: any) {
+      if (err.name === "NotFound" || err.$metadata?.httpStatusCode === 404) {
+        return { exists: false };
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Delete an object from Cloudflare R2
+   */
+  static async deleteObject(key: string): Promise<boolean> {
+    if (!this.isConfigured()) {
+      console.warn("[StorageService] R2 not configured; skipping object deletion:", key);
+      return false;
+    }
+
+    try {
+      const command = new DeleteObjectCommand({
+        Bucket: R2_BUCKET,
+        Key: key,
+      });
+      await r2Client.send(command);
+      return true;
+    } catch (err) {
+      console.error("[StorageService] Failed to delete R2 object:", key, err);
+      return false;
+    }
+  }
+
+  /**
+   * Inspect and verify image integrity using Sharp:
+   * 1. Fetches binary data from R2
+   * 2. Inspects magic bytes and image dimensions
+   * 3. Sanitizes EXIF and auto-rotates
+   * 4. Enforces maximum resolution (max 2560px on longest edge)
+   * 5. Re-uploads optimized image buffer if transformed
+   */
+  static async verifyAndOptimizeImage(key: string): Promise<VerifiedImageResult> {
+    if (!this.isConfigured()) {
+      throw new Error("Cloudflare R2 is not configured on this server.");
+    }
+
+    const getCmd = new GetObjectCommand({
+      Bucket: R2_BUCKET,
+      Key: key,
+    });
+    const res = await r2Client.send(getCmd);
+
+    if (!res.Body) {
+      throw new Error(`Failed to retrieve object body for key: ${key}`);
+    }
+
+    // Convert stream to Buffer
+    let buffer: Buffer;
+    if (typeof (res.Body as any).transformToByteArray === "function") {
+      const bytes = await (res.Body as any).transformToByteArray();
+      buffer = Buffer.from(bytes);
+    } else {
+      const chunks: Buffer[] = [];
+      const stream = res.Body as Readable;
+      for await (const chunk of stream) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      buffer = Buffer.concat(chunks);
+    }
+
+    if (buffer.length > MAX_FILE_SIZE) {
+      throw new Error(`File size (${(buffer.length / (1024 * 1024)).toFixed(2)} MB) exceeds 5 MB limit.`);
+    }
+
+    // Process with Sharp - fails if corrupted or invalid magic bytes
+    let image = sharp(buffer);
+    const metadata = await image.metadata();
+
+    if (!metadata.format || !["jpeg", "png", "webp", "gif"].includes(metadata.format)) {
+      throw new Error(`Invalid image binary format: ${metadata.format || "unknown"}`);
+    }
+
+    let width = metadata.width || 0;
+    let height = metadata.height || 0;
+
+    // Normalize and auto-rotate
+    let transformer = image.rotate(); // auto-rotate based on EXIF
+
+    // Resize if unreasonably huge (e.g. > 2560px) while maintaining aspect ratio
+    const MAX_DIMENSION = 2560;
+    let needsOptimization = false;
+
+    if (width > MAX_DIMENSION || height > MAX_DIMENSION) {
+      transformer = transformer.resize({
+        width: width > height ? MAX_DIMENSION : undefined,
+        height: height >= width ? MAX_DIMENSION : undefined,
+        fit: "inside",
+        withoutEnlargement: true,
+      });
+      needsOptimization = true;
+    }
+
+    // Optimization settings per format
+    if (metadata.format === "jpeg") {
+      transformer = transformer.jpeg({ quality: 85, mozjpeg: true });
+      needsOptimization = true;
+    } else if (metadata.format === "png") {
+      transformer = transformer.png({ compressionLevel: 8 });
+      needsOptimization = true;
+    } else if (metadata.format === "webp") {
+      transformer = transformer.webp({ quality: 85 });
+      needsOptimization = true;
+    }
+
+    const processedBuffer = await transformer.toBuffer();
+    const processedMeta = await sharp(processedBuffer).metadata();
+
+    width = processedMeta.width || width;
+    height = processedMeta.height || height;
+
+    // Re-upload sanitized and optimized buffer back to R2
+    const putCmd = new PutObjectCommand({
+      Bucket: R2_BUCKET,
+      Key: key,
+      Body: processedBuffer,
+      ContentType: `image/${metadata.format}`,
+    });
+    await r2Client.send(putCmd);
+
+    // Confirm that the optimized object is safely persisted in R2
+    const confirmed = await this.headObject(key);
+    if (!confirmed.exists) {
+      throw new Error(`Failed to confirm persistence of optimized object for key: ${key}`);
+    }
+
+    return {
+      width,
+      height,
+      format: metadata.format,
+      size: processedBuffer.length,
+    };
+  }
+
+  /**
+   * Schedule an R2 object key in the PostgreSQL-backed persistent cleanup queue
+   */
+  static async scheduleObjectCleanup(key: string, error?: string): Promise<void> {
+    try {
+      const existing = await prisma.storage_cleanup_queue.findFirst({
+        where: {
+          storage_key: key,
+          status: { in: ["pending", "failed"] },
+        },
+      });
+
+      if (existing) {
+        await prisma.storage_cleanup_queue.update({
+          where: { id: existing.id },
+          data: {
+            last_error: error || existing.last_error,
+            next_retry_at: new Date(Date.now() + 60 * 1000), // Retry in 1 min
+            updated_at: new Date(),
+          },
+        });
+      } else {
+        await prisma.storage_cleanup_queue.create({
+          data: {
+            storage_key: key,
+            bucket: R2_BUCKET,
+            status: "pending",
+            attempt_count: 0,
+            max_attempts: 5,
+            last_error: error || null,
+            next_retry_at: new Date(),
+          },
+        });
+      }
+    } catch (err) {
+      console.error("[StorageService] Failed to schedule object cleanup in PostgreSQL:", err);
+    }
+  }
+
+  /**
+   * Process and retry pending object deletions from the PostgreSQL-backed cleanup queue.
+   * Enforces:
+   * 1. Safe reference verification (never delete if referenced in question_media)
+   * 2. Exponential backoff retry with attempt tracking
+   * 3. Max attempt exhaustion protection
+   */
+  static async processPendingCleanups(
+    batchSize = 20
+  ): Promise<{ processed: number; deleted: number; cancelled: number; failed: number }> {
+    if (!this.isConfigured()) return { processed: 0, deleted: 0, cancelled: 0, failed: 0 };
+    let deleted = 0;
+    let cancelled = 0;
+    let failed = 0;
+
+    try {
+      const now = new Date();
+      const items = await prisma.storage_cleanup_queue.findMany({
+        where: {
+          status: { in: ["pending", "failed"] },
+          attempt_count: { lt: 5 },
+          OR: [{ next_retry_at: null }, { next_retry_at: { lte: now } }],
+        },
+        take: batchSize,
+        orderBy: { created_at: "asc" },
+      });
+
+      for (const item of items) {
+        // Safe reference verification: Ensure no record in question_media references this key
+        const refCount = await prisma.question_media.count({
+          where: { storage_key: item.storage_key },
+        });
+
+        if (refCount > 0) {
+          // Object is still referenced elsewhere in the application! Cancel cleanup.
+          await prisma.storage_cleanup_queue.update({
+            where: { id: item.id },
+            data: {
+              status: "cancelled",
+              last_error: `Aborted: Storage key is still referenced by ${refCount} active question_media record(s).`,
+              completed_at: new Date(),
+              updated_at: new Date(),
+            },
+          });
+          cancelled++;
+          continue;
+        }
+
+        // Attempt deletion from Cloudflare R2
+        try {
+          const success = await this.deleteObject(item.storage_key);
+          if (success) {
+            await prisma.storage_cleanup_queue.update({
+              where: { id: item.id },
+              data: {
+                status: "completed",
+                attempt_count: item.attempt_count + 1,
+                last_error: null,
+                completed_at: new Date(),
+                updated_at: new Date(),
+              },
+            });
+            deleted++;
+          } else {
+            const nextAttempts = item.attempt_count + 1;
+            const isExhausted = nextAttempts >= item.max_attempts;
+            await prisma.storage_cleanup_queue.update({
+              where: { id: item.id },
+              data: {
+                status: isExhausted ? "abandoned" : "failed",
+                attempt_count: nextAttempts,
+                last_error: "DeleteObject returned false",
+                next_retry_at: isExhausted ? null : new Date(Date.now() + Math.pow(2, nextAttempts) * 60 * 1000),
+                updated_at: new Date(),
+              },
+            });
+            failed++;
+          }
+        } catch (delErr: any) {
+          const nextAttempts = item.attempt_count + 1;
+          const isExhausted = nextAttempts >= item.max_attempts;
+          await prisma.storage_cleanup_queue.update({
+            where: { id: item.id },
+            data: {
+              status: isExhausted ? "abandoned" : "failed",
+              attempt_count: nextAttempts,
+              last_error: delErr?.message || "Failed to delete object from R2",
+              next_retry_at: isExhausted ? null : new Date(Date.now() + Math.pow(2, nextAttempts) * 60 * 1000),
+              updated_at: new Date(),
+            },
+          });
+          failed++;
+        }
+      }
+
+      return { processed: items.length, deleted, cancelled, failed };
+    } catch (err) {
+      console.error("[StorageService] Failed to process pending cleanups:", err);
+      return { processed: 0, deleted, cancelled, failed };
+    }
+  }
+
+  /**
+   * Safely attempt object deletion with automatic fallback to persistent PostgreSQL retry queue
+   */
+  static async deleteObjectSafely(key: string): Promise<boolean> {
+    try {
+      const success = await this.deleteObject(key);
+      if (!success) {
+        await this.scheduleObjectCleanup(key, "deleteObject returned false");
+      }
+      return success;
+    } catch (err: any) {
+      await this.scheduleObjectCleanup(key, err?.message || "Exception during deleteObject");
+      return false;
+    }
+  }
+}

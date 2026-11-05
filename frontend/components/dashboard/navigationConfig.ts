@@ -17,7 +17,8 @@ import {
   Megaphone,
   MoreHorizontal,
   Library,
-  HelpCircle
+  HelpCircle,
+  Layers
 } from "lucide-react";
 
 export type UserRole = "student" | "aspirant" | "expert" | "admin";
@@ -174,7 +175,7 @@ export const dashboardNavigation: DashboardNavItem[] = [
     section: "main"
   },
   {
-    label: "Live Mock Exams",
+    label: "Live Session Studio",
     href: "/expert/mocks",
     icon: BookOpen,
     roles: ["expert"],
@@ -198,6 +199,13 @@ export const dashboardNavigation: DashboardNavItem[] = [
     label: "Question Bank",
     href: "/expert/questions",
     icon: HelpCircle,
+    roles: ["expert"],
+    section: "main"
+  },
+  {
+    label: "Mock Submission Buckets",
+    href: "/expert/mock-buckets",
+    icon: Layers,
     roles: ["expert"],
     section: "main"
   },
@@ -264,7 +272,7 @@ export const dashboardNavigation: DashboardNavItem[] = [
     animateClass: "group-hover:animate-kpi-pulse"
   },
   {
-    label: "Live Mock Analytics",
+    label: "Live Session Analytics",
     href: "/admin/mocks",
     icon: BarChart3,
     roles: ["admin"],

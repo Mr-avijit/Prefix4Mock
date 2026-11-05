@@ -150,3 +150,57 @@ export async function deleteExamCategory(id: string) {
     method: "DELETE",
   });
 }
+
+export async function getQuestionById(id: string) {
+  return fetchBackend(`/api/questions/${id}`);
+}
+
+export async function getMockBuckets(params?: {
+  page?: number;
+  limit?: number;
+  status?: string;
+  mock_id?: string;
+  expert_id?: string;
+  search?: string;
+  difficulty?: string;
+}) {
+  const qParams = new URLSearchParams();
+  if (params?.page) qParams.set("page", String(params.page));
+  if (params?.limit) qParams.set("limit", String(params.limit));
+  if (params?.status) qParams.set("status", params.status);
+  if (params?.mock_id) qParams.set("mock_id", params.mock_id);
+  if (params?.expert_id) qParams.set("expert_id", params.expert_id);
+  if (params?.search) qParams.set("search", params.search);
+  if (params?.difficulty) qParams.set("difficulty", params.difficulty);
+
+  const qs = qParams.toString();
+  return fetchBackend(`/api/questions/buckets${qs ? `?${qs}` : ""}`);
+}
+
+export async function getMockBucketDetails(bucketId: string) {
+  return fetchBackend(`/api/questions/buckets/${bucketId}`);
+}
+
+export async function submitMockBucket(bucketId: string) {
+  return fetchBackend(`/api/questions/buckets/${bucketId}/submit`, {
+    method: "POST",
+  });
+}
+
+export async function reviewBucketQuestion(
+  bucketId: string,
+  questionId: string,
+  action: "approved" | "rejected",
+  comment?: string
+) {
+  return fetchBackend(`/api/questions/buckets/${bucketId}/questions/${questionId}/review`, {
+    method: "PATCH",
+    body: JSON.stringify({ action, comment }),
+  });
+}
+
+export async function approveEntireMockBucket(bucketId: string) {
+  return fetchBackend(`/api/questions/buckets/${bucketId}/approve-all`, {
+    method: "PATCH",
+  });
+}

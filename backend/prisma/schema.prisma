@@ -926,6 +926,7 @@ model classes {
   updated_at       DateTime             @default(now()) @db.Timestamptz(6)
   questions        questions[]
   student_profiles student_profiles[]
+  mocks            mocks[]
 
   @@schema("public")
 }
@@ -1225,6 +1226,7 @@ model exam_categories {
   updated_at DateTime             @default(now()) @db.Timestamptz(6)
   exams      exams                @relation(fields: [exam_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   questions  questions[]
+  mocks      mocks[]
 
   @@unique([exam_id, code], map: "unique_exam_category")
   @@index([exam_id], map: "idx_exam_categories_exam")
@@ -1245,6 +1247,7 @@ model exams {
   aspirant_target_exams aspirant_target_exams[]
   exam_categories       exam_categories[]
   question_exams        question_exams[]
+  mocks                 mocks[]
 
   @@schema("public")
 }
@@ -1618,6 +1621,16 @@ model mocks {
   rejection_priority                           String?                      @db.VarChar(20)
   rejection_category                           String?                      @db.VarChar(50)
   rejection_notes                              String?
+  session_type                                 String                       @default("mock") @db.VarChar(50)
+  class_id                                     String?                      @db.Uuid
+  subject_id                                   String?                      @db.Uuid
+  exam_id                                      String?                      @db.Uuid
+  exam_category_id                             String?                      @db.Uuid
+  classes                                      classes?                     @relation(fields: [class_id], references: [id], onUpdate: NoAction)
+  subjects                                     subjects?                    @relation(fields: [subject_id], references: [id], onUpdate: NoAction)
+  exams                                        exams?                       @relation(fields: [exam_id], references: [id], onUpdate: NoAction)
+  exam_categories                              exam_categories?             @relation(fields: [exam_category_id], references: [id], onUpdate: NoAction)
+  session_registrations                        session_registrations[]
   control_room_admin_actions                   control_room_admin_actions[]
   control_room_broadcasts                      control_room_broadcasts[]
   control_room_live_logs                       control_room_live_logs[]
@@ -1634,12 +1647,61 @@ model mocks {
   mock_media_mocks_poster_media_idTomock_media mock_media?                  @relation("mocks_poster_media_idTomock_media", fields: [poster_media_id], references: [id], onUpdate: NoAction, map: "fk_mock_poster")
   users                                        public_users?                @relation(fields: [created_by], references: [id], onUpdate: NoAction)
   test_sessions                                test_sessions[]
+  mock_submission_buckets                      mock_submission_buckets[]
 
   @@index([created_by], map: "idx_mocks_created_by")
   @@index([created_by], map: "idx_mocks_creator")
   @@index([status], map: "idx_mocks_pub_status")
   @@index([scheduled_at], map: "idx_mocks_scheduled_at")
   @@index([status], map: "idx_mocks_status")
+  @@index([session_type], map: "idx_mocks_session_type")
+  @@index([class_id], map: "idx_mocks_class_id")
+  @@index([subject_id], map: "idx_mocks_subject_id")
+  @@index([exam_id], map: "idx_mocks_exam_id")
+  @@index([exam_category_id], map: "idx_mocks_exam_category_id")
+  @@index([session_type, status], map: "idx_mocks_type_status")
+  @@schema("public")
+}
+
+model mock_submission_buckets {
+  id               String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bucket_code      String        @unique @db.VarChar(100)
+  expert_id        String        @db.Uuid
+  mock_id          String?       @db.Uuid
+  session_name     String        @db.VarChar(255)
+  session_datetime DateTime?     @db.Timestamptz(6)
+  status           String        @default("draft") @db.VarChar(50)
+  submitted_at     DateTime?     @db.Timestamptz(6)
+  reviewer_id      String?       @db.Uuid
+  reviewed_at      DateTime?     @db.Timestamptz(6)
+  admin_notes      String?
+  created_at       DateTime      @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime      @default(now()) @db.Timestamptz(6)
+  questions        questions[]
+  mocks            mocks?        @relation(fields: [mock_id], references: [id], onUpdate: NoAction)
+  expert           public_users  @relation("mock_buckets_expert", fields: [expert_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  reviewer         public_users? @relation("mock_buckets_reviewer", fields: [reviewer_id], references: [id], onUpdate: NoAction)
+
+  @@index([expert_id], map: "idx_mock_buckets_expert")
+  @@index([mock_id], map: "idx_mock_buckets_mock")
+  @@index([status], map: "idx_mock_buckets_status")
+  @@index([created_at], map: "idx_mock_buckets_created_at")
+  @@schema("public")
+}
+
+model session_registrations {
+  id            String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  mock_id       String       @db.Uuid
+  user_id       String       @db.Uuid
+  registered_at DateTime     @default(now()) @db.Timestamptz(6)
+  status        String       @default("registered") @db.VarChar(50)
+  mocks         mocks        @relation(fields: [mock_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users         public_users @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([mock_id, user_id], map: "uq_session_registration")
+  @@index([mock_id], map: "idx_session_reg_mock")
+  @@index([user_id], map: "idx_session_reg_user")
+  @@index([status], map: "idx_session_reg_status")
   @@schema("public")
 }
 
@@ -1844,7 +1906,7 @@ model question_exams {
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model question_media {
   id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  question_id String        @db.Uuid
+  question_id String?       @db.Uuid
   media_type  String        @db.VarChar(20)
   storage_key String
   public_url  String?
@@ -1856,9 +1918,27 @@ model question_media {
   created_by  String?       @db.Uuid
   created_at  DateTime      @default(now()) @db.Timestamptz(6)
   users       public_users? @relation(fields: [created_by], references: [id], onUpdate: NoAction)
-  questions   questions     @relation(fields: [question_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  questions   questions?    @relation(fields: [question_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([question_id], map: "idx_question_media_question")
+  @@schema("public")
+}
+
+model storage_cleanup_queue {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  storage_key   String    @db.VarChar(512)
+  bucket        String    @default("prefix4mock") @db.VarChar(128)
+  status        String    @default("pending") @db.VarChar(32)
+  attempt_count Int       @default(0)
+  max_attempts  Int       @default(5)
+  last_error    String?
+  next_retry_at DateTime? @db.Timestamptz(6)
+  created_at    DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime  @default(now()) @db.Timestamptz(6)
+  completed_at  DateTime? @db.Timestamptz(6)
+
+  @@index([status, next_retry_at], map: "idx_storage_cleanup_status_retry")
+  @@index([storage_key], map: "idx_storage_cleanup_storage_key")
   @@schema("public")
 }
 
@@ -1957,6 +2037,7 @@ model questions {
   updated_at              DateTime                  @default(now()) @db.Timestamptz(6)
   question_target         String                    @default("student") @db.VarChar(50)
   session_type            String?                   @default("quiz") @db.VarChar(50)
+  bucket_id               String?                   @db.Uuid
   board_id                String?                   @db.Uuid
   class_id                String?                   @db.Uuid
   exam_category_id        String?                   @db.Uuid
@@ -1980,6 +2061,7 @@ model questions {
   difficulties            difficulties              @relation(fields: [difficulty_id], references: [id], onUpdate: NoAction)
   exam_categories         exam_categories?          @relation(fields: [exam_category_id], references: [id], onUpdate: NoAction)
   languages               languages                 @relation(fields: [language_id], references: [id], onUpdate: NoAction)
+  mock_submission_buckets mock_submission_buckets?  @relation(fields: [bucket_id], references: [id], onUpdate: NoAction)
   test_answers            test_answers[]
   test_sessions           test_sessions[]
 
@@ -1987,6 +2069,7 @@ model questions {
   @@index([is_active], map: "idx_questions_active")
   @@index([availability], map: "idx_questions_availability")
   @@index([board_id], map: "idx_questions_board")
+  @@index([bucket_id], map: "idx_questions_bucket")
   @@index([class_id], map: "idx_questions_class")
   @@index([created_by], map: "idx_questions_creator")
   @@index([difficulty_id], map: "idx_questions_difficulty")
@@ -2181,6 +2264,7 @@ model subjects {
   expert_profiles   expert_profiles[]
   question_subjects question_subjects[]
   topics            topics[]
+  mocks             mocks[]
 
   @@schema("public")
 }
@@ -2741,6 +2825,8 @@ model public_users {
   mock_schedules                                                              mock_schedules[]
   mock_workflows                                                              mock_workflows[]
   mocks                                                                       mocks[]
+  mock_buckets_authored                                                       mock_submission_buckets[]       @relation("mock_buckets_expert")
+  mock_buckets_reviewed                                                       mock_submission_buckets[]       @relation("mock_buckets_reviewer")
   notification_preferences                                                    notification_preferences?
   notification_reads                                                          notification_reads[]
   notifications                                                               notifications[]
@@ -2774,6 +2860,7 @@ model public_users {
   user_roles                                                                  user_roles[]
   user_sessions                                                               user_sessions[]
   user_subscriptions                                                          user_subscriptions[]
+  session_registrations                                                       session_registrations[]
 
   @@index([account_status], map: "idx_users_account_status")
   @@index([created_at(sort: Desc)], map: "idx_users_created_at")

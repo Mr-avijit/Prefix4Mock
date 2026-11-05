@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { motion } from "framer-motion";
 import toast from "react-hot-toast";
+import { uploadQuestionImage, formatBytes, UploadProgressInfo } from "@/lib/services/media.service";
 
 export type ContentMode = "text" | "image" | "mixed";
 
@@ -22,6 +23,7 @@ interface QuestionOption {
   option_key: string;
   option_text: string;
   option_image_url?: string | null;
+  media_id?: string | null;
   is_correct: boolean;
   sort_order: number;
 }
@@ -32,15 +34,15 @@ interface QuestionContentWorkspaceProps {
   questionText: string;
   setQuestionText: (v: string) => void;
   questionImage: string | null;
-  setQuestionImage: (v: string | null) => void;
+  setQuestionImage: (v: string | null, mediaId?: string) => void;
   options: QuestionOption[];
   handleOptionTextChange: (key: string, text: string) => void;
-  handleOptionImageChange: (key: string, base64OrUrl: string | null) => void;
+  handleOptionImageChange: (key: string, url: string | null, mediaId?: string | null) => void;
   handleCorrectOptionSelect: (key: string) => void;
   explanationText: string;
   setExplanationText: (v: string) => void;
   explanationImage: string | null;
-  setExplanationImage: (v: string | null) => void;
+  setExplanationImage: (v: string | null, mediaId?: string) => void;
   errors: Record<string, string>;
   hasAttemptedSubmit: boolean;
   onClose: () => void;
@@ -52,78 +54,92 @@ interface QuestionContentWorkspaceProps {
   showCloseButton?: boolean;
 }
 
-// ─── Liquid Glass Image Uploader with Storage Backend ───────────────────────
+// ─── Liquid Glass Image Uploader with Cloudflare R2 Storage Backend ───────────
 interface UploaderProps {
   imageUrl: string | null;
-  onUpload: (urlOrB64: string) => void;
+  onUpload: (url: string, mediaId?: string) => void;
   onClear: () => void;
   hint?: string;
   compact?: boolean;
+  context?: "statement" | "option" | "explanation";
 }
 
-function ImageUploader({ imageUrl, onUpload, onClear, hint = "Drag & drop or click to upload", compact = false }: UploaderProps) {
+function ImageUploader({
+  imageUrl,
+  onUpload,
+  onClear,
+  hint = "Drag & drop or click to upload",
+  compact = false,
+  context = "statement"
+}: UploaderProps) {
   const [drag, setDrag] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [progressInfo, setProgressInfo] = useState<UploadProgressInfo | null>(null);
+  const [lastError, setLastError] = useState<string | null>(null);
 
   const processUpload = async (file: File) => {
     if (!file.type.startsWith("image/")) {
-      toast.error("Only image files are accepted.");
+      toast.error("Only image files (JPG, PNG, WebP, GIF) are accepted.");
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      toast.error("Maximum image size is 5 MB.");
+    if (file.size > 15 * 1024 * 1024) {
+      toast.error("Image file is too large (maximum 15 MB before compression).");
       return;
     }
 
+    setLastError(null);
     setUploading(true);
     try {
-      // 1. Try uploading to backend storage architecture via /api/admin/upload
-      const formData = new FormData();
-      formData.append("file", file);
+      const result = await uploadQuestionImage(
+        file,
+        context,
+        (info) => setProgressInfo(info)
+      );
 
-      const res = await fetch("/api/admin/upload", {
-        method: "POST",
-        body: formData
-      });
+      onUpload(result.url, result.id);
 
-      if (res.ok) {
-        const data = await res.json();
-        const uploadedUrl = data?.url || data?.data?.url;
-        if (uploadedUrl) {
-          onUpload(uploadedUrl);
-          toast.success("Image uploaded to media storage!");
-          setUploading(false);
-          return;
-        }
+      let reductionMsg = "";
+      if (result.fileSize && file.size && result.fileSize < file.size) {
+        const pct = Math.round(((file.size - result.fileSize) / file.size) * 100);
+        reductionMsg = ` (${formatBytes(file.size)} → ${formatBytes(result.fileSize)}, -${pct}%)`;
       }
-
-      // 2. Fallback to base64 DataURL if storage API returns error (e.g. offline dev or unconfigured S3)
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        if (e.target?.result) {
-          onUpload(e.target.result as string);
-        }
-        setUploading(false);
-      };
-      reader.readAsDataURL(file);
-    } catch (err) {
-      // Offline fallback
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        if (e.target?.result) {
-          onUpload(e.target.result as string);
-        }
-        setUploading(false);
-      };
-      reader.readAsDataURL(file);
+      toast.success(`Image uploaded successfully.${reductionMsg}`);
+    } catch (err: any) {
+      console.error("[ImageUploader] Upload failed:", err?.message || "Upload error");
+      const msg = err?.message || "Image upload failed. Please retry.";
+      setLastError(msg);
+      toast.error(msg);
+    } finally {
+      setUploading(false);
+      setProgressInfo(null);
     }
   };
 
   if (uploading) {
+    const percent = progressInfo?.progressPercent || 20;
+    const stageMessage = progressInfo?.message || "Uploading image...";
+    const sizeDisplay = progressInfo?.originalSize && progressInfo?.compressedSize && progressInfo.compressedSize < progressInfo.originalSize
+      ? `${formatBytes(progressInfo.originalSize)} → ${formatBytes(progressInfo.compressedSize)}`
+      : null;
+
     return (
-      <div className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.02] ${compact ? "h-14" : "h-24"}`}>
-        <Loader2 className="w-5 h-5 text-indigo-400 animate-spin" />
-        <span className="text-[10px] text-slate-400 font-semibold">Uploading to media storage...</span>
+      <div className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border border-indigo-500/30 bg-indigo-500/[0.04] p-2 transition-all ${compact ? "h-16" : "h-24"}`}>
+        <div className="flex items-center gap-2">
+          <Loader2 className="w-4 h-4 text-indigo-400 animate-spin" />
+          <span className="text-[10px] text-indigo-300 font-semibold">{stageMessage}</span>
+          <span className="text-[9px] text-indigo-400 font-mono font-bold">{percent}%</span>
+        </div>
+        <div className="w-4/5 max-w-xs bg-white/[0.1] rounded-full h-1 overflow-hidden">
+          <div
+            className="bg-indigo-500 h-full rounded-full transition-all duration-300 ease-out"
+            style={{ width: `${percent}%` }}
+          />
+        </div>
+        {sizeDisplay && (
+          <span className="text-[8.5px] text-slate-400 font-mono">
+            Compressed: {sizeDisplay}
+          </span>
+        )}
       </div>
     );
   }
@@ -135,7 +151,7 @@ function ImageUploader({ imageUrl, onUpload, onClear, hint = "Drag & drop or cli
         <div className="absolute inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
           <label className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[9px] font-black uppercase tracking-wider cursor-pointer transition-all shadow-sm">
             Replace
-            <input type="file" accept="image/*" className="hidden" onChange={e => e.target.files?.[0] && processUpload(e.target.files[0])} />
+            <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={e => e.target.files?.[0] && processUpload(e.target.files[0])} />
           </label>
           <button
             type="button"
@@ -150,21 +166,30 @@ function ImageUploader({ imageUrl, onUpload, onClear, hint = "Drag & drop or cli
   }
 
   return (
-    <label
-      onDragEnter={e => { e.preventDefault(); setDrag(true); }}
-      onDragOver={e => { e.preventDefault(); setDrag(true); }}
-      onDragLeave={() => setDrag(false)}
-      onDrop={e => { e.preventDefault(); setDrag(false); if (e.dataTransfer.files[0]) processUpload(e.dataTransfer.files[0]); }}
-      className={`flex flex-col items-center justify-center gap-1 rounded-xl border border-dashed cursor-pointer transition-all ${compact ? "h-14" : "h-24"} ${
-        drag
-          ? "border-indigo-400 bg-indigo-500/10 text-indigo-400"
-          : "border-white/[0.12] text-slate-400 hover:border-indigo-400 hover:text-indigo-400 bg-white/[0.02]"
-      }`}
-    >
-      <input type="file" accept="image/*" className="hidden" onChange={e => e.target.files?.[0] && processUpload(e.target.files[0])} />
-      <UploadCloud className="w-4 h-4 opacity-75" />
-      <span className="text-[9.5px] font-semibold text-center px-2 leading-tight opacity-90">{hint}</span>
-    </label>
+    <div className="flex flex-col gap-1 w-full">
+      <label
+        onDragEnter={e => { e.preventDefault(); setDrag(true); }}
+        onDragOver={e => { e.preventDefault(); setDrag(true); }}
+        onDragLeave={() => setDrag(false)}
+        onDrop={e => { e.preventDefault(); setDrag(false); if (e.dataTransfer.files[0]) processUpload(e.dataTransfer.files[0]); }}
+        className={`flex flex-col items-center justify-center gap-1 rounded-xl border border-dashed cursor-pointer transition-all ${compact ? "h-14" : "h-24"} ${
+          drag
+            ? "border-indigo-400 bg-indigo-500/10 text-indigo-400"
+            : lastError
+            ? "border-rose-500/40 bg-rose-500/[0.03] text-rose-300 hover:border-rose-400"
+            : "border-white/[0.12] text-slate-400 hover:border-indigo-400 hover:text-indigo-400 bg-white/[0.02]"
+        }`}
+      >
+        <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={e => e.target.files?.[0] && processUpload(e.target.files[0])} />
+        <UploadCloud className="w-4 h-4 opacity-75" />
+        <span className="text-[9.5px] font-semibold text-center px-2 leading-tight opacity-90">{hint}</span>
+      </label>
+      {lastError && (
+        <span className="text-[9px] text-rose-400 px-1 font-medium leading-tight">
+          {lastError} (Click to retry)
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -270,10 +295,11 @@ export default function QuestionContentWorkspace({
             {(contentMode === "image" || contentMode === "mixed") && (
               <ImageUploader
                 imageUrl={questionImage}
-                onUpload={setQuestionImage}
+                onUpload={(url, mediaId) => setQuestionImage(url, mediaId)}
                 onClear={() => setQuestionImage(null)}
                 hint="Upload Question statement diagram or image (Max 5MB)"
                 compact={contentMode === "mixed"}
+                context="statement"
               />
             )}
 
@@ -341,10 +367,11 @@ export default function QuestionContentWorkspace({
                     {(contentMode === "image" || contentMode === "mixed") && (
                       <ImageUploader
                         imageUrl={opt.option_image_url ?? null}
-                        onUpload={b => handleOptionImageChange(opt.option_key, b)}
-                        onClear={() => handleOptionImageChange(opt.option_key, null)}
+                        onUpload={(url, mediaId) => handleOptionImageChange(opt.option_key, url, mediaId)}
+                        onClear={() => handleOptionImageChange(opt.option_key, null, null)}
                         hint={`Option ${opt.option_key} image`}
                         compact
+                        context="option"
                       />
                     )}
                   </div>
@@ -395,10 +422,11 @@ export default function QuestionContentWorkspace({
             {(contentMode === "image" || contentMode === "mixed") && (
               <ImageUploader
                 imageUrl={explanationImage}
-                onUpload={setExplanationImage}
+                onUpload={(url, mediaId) => setExplanationImage(url, mediaId)}
                 onClear={() => setExplanationImage(null)}
                 hint="Upload explanation diagram or formula sheet"
                 compact={contentMode === "mixed"}
+                context="explanation"
               />
             )}
           </div>

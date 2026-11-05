@@ -40,6 +40,34 @@ export class QuestionController {
     }
   }
 
+  static async getQuestionById(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+      const { id } = req.params;
+      const result = await QuestionService.getQuestionById(
+        { userId: req.user.id, role: req.user.role },
+        id
+      );
+      if (!result.success) {
+        const statusCode =
+          result.error?.includes("Forbidden") || result.error?.includes("isolated")
+            ? 403
+            : result.error?.includes("not found")
+            ? 404
+            : 400;
+        sendError(res, result.error || "Failed to load question", statusCode);
+        return;
+      }
+      sendSuccess(res, result.question);
+    } catch (err: any) {
+      logger.error("[QuestionController.getQuestionById] Error:", err.message || err);
+      sendError(res, err.message || "Failed to load question", 500);
+    }
+  }
+
   static async getQuestionMetadata(_req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const metadata = await QuestionService.getQuestionMetadata();

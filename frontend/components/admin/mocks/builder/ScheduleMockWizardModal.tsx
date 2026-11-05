@@ -81,10 +81,11 @@ export default function ScheduleMockWizardModal({
 
     try {
       // Determine Status Based on Role
-      // ADMIN -> approved/scheduled, EXPERT -> ready_for_review
-      const assignedStatus = role === 'admin' ? 'approved' : 'ready_for_review';
+      // ADMIN -> approved/scheduled, EXPERT -> pending_review
+      const assignedStatus = role === 'admin' ? 'approved' : 'pending_review';
 
       const payload = {
+        session_type: (mockData as any).session_type || 'mock',
         title,
         description,
         banner_url: bannerUrl,
@@ -96,6 +97,10 @@ export default function ScheduleMockWizardModal({
         question_ids: mockData.question_ids,
         est_duration_mins: durationMins,
         status: assignedStatus,
+        class_id: (mockData as any).class_id || null,
+        subject_id: (mockData as any).subject_id || null,
+        exam_id: (mockData as any).exam_id || null,
+        exam_category_id: (mockData as any).category_id || (mockData as any).exam_category_id || null,
         schedule: {
           exam_date: examDate,
           start_time: startTime,
@@ -387,7 +392,7 @@ export default function ScheduleMockWizardModal({
                 <div className="p-3 bg-amber-950/40 border border-amber-800/60 rounded-xl text-xs text-amber-300 flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 flex-shrink-0 text-amber-400" />
                   <span>
-                    As an Expert creator, submitting this mock will enter the <strong>READY_FOR_REVIEW</strong> queue for Admin approval.
+                    As an Expert creator, this mock test will be submitted to the <strong>Admin Session Approval Queue</strong>. Participants cannot access this mock until Admin approves it.
                   </span>
                 </div>
               )}
@@ -429,7 +434,8 @@ export default function ScheduleMockWizardModal({
                 disabled={loading}
                 className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-lg shadow-emerald-600/25 transition flex items-center gap-2"
               >
-                <CheckCircle2 className="w-4 h-4" /> Create Mock Session
+                <CheckCircle2 className="w-4 h-4" />
+                {role === 'admin' ? 'Schedule & Publish Mock Session' : 'Submit Mock for Admin Approval'}
               </button>
             )}
           </div>

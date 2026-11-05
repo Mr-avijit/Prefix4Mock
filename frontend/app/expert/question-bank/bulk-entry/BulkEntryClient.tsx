@@ -44,6 +44,7 @@ interface DraftQuestion {
   id: string;
   // Parameters
   languageId: string;
+  difficultyId?: string;
   audience: "student" | "aspirant";
   classId: string;
   subjectId: string;
@@ -148,6 +149,7 @@ export default function BulkEntryClient() {
 
   // ── Form state (mirrors QuestionModal exactly) ────────────────────────────
   const [languageId, setLanguageId] = useState("");
+  const [difficultyId, setDifficultyId] = useState("");
   const [audience, setAudience] = useState<"student" | "aspirant">("student");
   const [classId, setClassId] = useState("");
   const [subjectId, setSubjectId] = useState("");
@@ -434,6 +436,8 @@ export default function BulkEntryClient() {
           <QuestionParametersPanel
             languageId={languageId}
             setLanguageId={setLanguageId}
+            difficultyId={difficultyId}
+            setDifficultyId={setDifficultyId}
             audience={audience}
             setAudience={setAudience}
             classId={classId}

@@ -109,7 +109,9 @@ export interface LiveMock {
   title: string;
   description: string | null;
   created_by: string | null;
+  creator_name?: string;
   owner_role: string;
+  session_type?: 'mock' | 'quiz' | string;
   status: MockStatus;
   mock_type: MockType;
   duration_seconds: number;
@@ -129,6 +131,18 @@ export interface LiveMock {
   published_at: string | null;
   created_at: string;
   updated_at: string;
+  class_id?: string | null;
+  subject_id?: string | null;
+  exam_id?: string | null;
+  exam_category_id?: string | null;
+  class_info?: { id: string; name: string; code: string } | null;
+  subject_info?: { id: string; name: string; code: string } | null;
+  exam_info?: { id: string; name: string; code: string } | null;
+  category_info?: { id: string; name: string; code: string } | null;
+  questionsCount?: number;
+  registeredCount?: number;
+  joinedCount?: number;
+  completedCount?: number;
   rejection_reason?: string | null;
   rejection_instruction?: string | null;
   rejection_priority?: string | null;
@@ -138,11 +152,28 @@ export interface LiveMock {
     id: string;
     email: string;
     display_name?: string;
-  };
+    name?: string;
+  } | null;
   schedule?: MockSchedule;
   rules_and_security?: MockRulesAndSecurity;
   registration?: MockRegistration;
   questions?: MockQuestionItem[];
+}
+
+export interface SessionSummary {
+  totalSessions: number;
+  scheduledSessions: number;
+  liveSessions: number;
+  completedSessions: number;
+  totalParticipants: number;
+  totalStartedAttempts: number;
+  totalCompletedAttempts: number;
+  avgCompletionRate: number;
+  pendingApprovals: number;
+  breakdown: {
+    mockCount: number;
+    quizCount: number;
+  };
 }
 
 export interface MockWorkflow {

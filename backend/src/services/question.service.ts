@@ -2,6 +2,8 @@
 import { prisma } from "../config/prisma";
 import { Question, QuestionOption, QuestionReview, QuestionFilter, QuestionType, QuestionStatus } from "../types/question";
 import { logger } from "../utils/logger";
+import { StorageService } from "./storage.service";
+import { BucketService } from "./bucket.service";
 
 export class QuestionService {
   /**
@@ -28,13 +30,19 @@ export class QuestionService {
       const where: any = { is_active: true };
 
       // Role boundaries:
-      // Experts only see approved questions or their own questions
-      // Admins see all questions
+      // STRICT QUIZ ISOLATION & EXPERT PERMISSIONS:
+      // 1. Experts can ONLY access their own Quiz questions (created_by: userId).
+      //    Admin Quiz questions and other Experts' Quiz questions must NEVER be accessible to Experts!
+      // 2. Experts can access their own Mock questions and approved Mock questions.
+      // Admins see all questions.
       if (role === "expert") {
-        where.OR = [
-          { status: "approved" as any },
-          { created_by: userId }
-        ];
+        where.AND = where.AND || [];
+        where.AND.push({
+          OR: [
+            { created_by: userId }, // Own questions (both quiz and mock)
+            { session_type: "mock", status: "approved" as any } // Only approved shared MOCK questions
+          ]
+        });
       }
 
       // Search term
@@ -143,6 +151,9 @@ export class QuestionService {
                   select: { display_name: true, first_name: true, last_name: true, avatar_url: true }
                 }
               }
+            },
+            mock_submission_buckets: {
+              select: { id: true, bucket_code: true, status: true }
             }
           },
           orderBy: { created_at: "desc" },
@@ -152,28 +163,55 @@ export class QuestionService {
         prisma.questions.count({ where })
       ]);
 
-      const questions: Question[] = rawQuestions.map((q: any) => {
-        const subObj = q.question_subjects?.[0]?.subjects;
-        const topicObj = q.question_topics?.[0]?.topics;
-        const examObj = q.question_exams?.[0]?.exams;
-        const profile = q.users?.user_profiles?.[0];
-        const authorName =
-          profile?.display_name ||
-          `${profile?.first_name || ""} ${profile?.last_name || ""}`.trim() ||
-          q.users?.email ||
-          "System";
+      const questions: Question[] = await Promise.all(
+        rawQuestions.map(async (q: any) => {
+          const subObj = q.question_subjects?.[0]?.subjects;
+          const topicObj = q.question_topics?.[0]?.topics;
+          const examObj = q.question_exams?.[0]?.exams;
+          const profile = q.users?.user_profiles?.[0];
+          const authorName =
+            profile?.display_name ||
+            `${profile?.first_name || ""} ${profile?.last_name || ""}`.trim() ||
+            q.users?.email ||
+            "System";
 
-        const mappedOptions: QuestionOption[] = (q.question_options || []).map((o: any) => ({
-          id: o.id,
-          question_id: o.question_id,
-          option_key: o.option_key,
-          option_text: o.option_text,
-          option_html: o.option_html,
-          media_id: o.media_id,
-          is_correct: o.is_correct,
-          sort_order: o.sort_order,
-          option_image_url: null
-        }));
+          const isAuthorizedForPrivate = role === "admin" || q.created_by === userId;
+          const isApproved = q.status === "approved";
+
+          const mediaMap = new Map<string, string>();
+          if (Array.isArray(q.question_media)) {
+            for (const m of q.question_media) {
+              if (m.id) {
+                if (isApproved && m.public_url) {
+                  mediaMap.set(m.id, m.public_url);
+                } else if (isAuthorizedForPrivate && m.storage_key) {
+                  // Authorized private preview via short-lived presigned GET URL (1800s)
+                  try {
+                    const signed = await StorageService.generateDownloadUrl({
+                      key: m.storage_key,
+                      isApproved: false,
+                      expiresInSeconds: 1800,
+                    });
+                    mediaMap.set(m.id, signed.downloadUrl);
+                  } catch {
+                    // Ignore signing errors
+                  }
+                }
+              }
+            }
+          }
+
+          const mappedOptions: QuestionOption[] = (q.question_options || []).map((o: any) => ({
+            id: o.id,
+            question_id: o.question_id,
+            option_key: o.option_key,
+            option_text: o.option_text,
+            option_html: o.option_html,
+            media_id: o.media_id,
+            is_correct: o.is_correct,
+            sort_order: o.sort_order,
+            option_image_url: o.media_id ? (mediaMap.get(o.media_id) || null) : null
+          }));
 
         const mappedReviews: QuestionReview[] = (q.question_reviews || []).map((r: any) => {
           const revProf = r.users?.user_profiles?.[0];
@@ -233,8 +271,14 @@ export class QuestionService {
           class_name: q.classes?.name,
           exam_category_id: q.exam_category_id,
           exam_category_name: q.exam_categories?.name,
-          media: q.question_media || [],
+          media: (q.question_media || []).map((m: any) => ({
+            ...m,
+            public_url: mediaMap.get(m.id) || (isApproved ? m.public_url : null),
+          })),
           rejection_reason: q.rejection_reason || null,
+          bucket_id: q.bucket_id || null,
+          bucket_status: q.mock_submission_buckets?.status || null,
+          bucket_code: q.mock_submission_buckets?.bucket_code || null,
 
           // Legacy UI compatibility
           unique_id: q.question_code,
@@ -257,7 +301,8 @@ export class QuestionService {
         };
 
         return mappedQuestion;
-      });
+      })
+    );
 
       return {
         success: true,
@@ -274,11 +319,224 @@ export class QuestionService {
   }
 
   /**
+   * Fetch single question by ID with strict Quiz and Mock access isolation
+   */
+  static async getQuestionById(user: { userId: string; role: string }, questionId: string) {
+    try {
+      const { userId, role } = user;
+      if (!userId || !role) {
+        return { success: false, error: "Unauthorized. Please log in." };
+      }
+
+      const q = await prisma.questions.findUnique({
+        where: { id: questionId },
+        include: {
+          difficulties: true,
+          languages: true,
+          classes: true,
+          exam_categories: true,
+          question_subjects: { include: { subjects: true } },
+          question_topics: { include: { topics: true } },
+          question_exams: { include: { exams: true } },
+          question_options: { orderBy: { sort_order: "asc" } },
+          question_media: true,
+          question_reviews: {
+            orderBy: { created_at: "desc" },
+            include: {
+              users: {
+                select: {
+                  email: true,
+                  user_profiles: {
+                    select: { display_name: true, first_name: true, last_name: true }
+                  }
+                }
+              }
+            }
+          },
+          mock_submission_buckets: {
+            select: {
+              id: true,
+              bucket_code: true,
+              status: true,
+              session_name: true,
+              session_datetime: true
+            }
+          },
+          users: {
+            select: {
+              email: true,
+              user_profiles: {
+                select: { display_name: true, first_name: true, last_name: true, avatar_url: true }
+              }
+            }
+          }
+        }
+      });
+
+      if (!q || !q.is_active) {
+        return { success: false, error: "Question not found." };
+      }
+
+      // STRICT ACCESS ISOLATION:
+      // 1. If role is expert:
+      //    a. If session_type is 'quiz':
+      //       Expert can ONLY view their own quiz questions! (created_by === userId)
+      //       Admin quiz questions and other experts' quiz questions are strictly forbidden.
+      //    b. If session_type is 'mock':
+      //       Expert can view their own mock questions OR approved mock questions.
+      if (role === "expert") {
+        if (q.session_type === "quiz") {
+          if (q.created_by !== userId) {
+            return {
+              success: false,
+              error: "Forbidden. Quiz questions are strictly isolated to their author."
+            };
+          }
+        } else {
+          // Mock session question
+          if (q.created_by !== userId && q.status !== "approved") {
+            return {
+              success: false,
+              error: "Forbidden. You can only view your own mock questions or approved mock questions."
+            };
+          }
+        }
+      }
+
+      const isAuthorizedForPrivate = role === "admin" || q.created_by === userId;
+      const isApproved = q.status === "approved";
+
+      const mediaMap = new Map<string, string>();
+      if (Array.isArray(q.question_media)) {
+        for (const m of q.question_media) {
+          if (m.id) {
+            if (isApproved && m.public_url) {
+              mediaMap.set(m.id, m.public_url);
+            } else if (isAuthorizedForPrivate && m.storage_key) {
+              try {
+                const signed = await StorageService.generateDownloadUrl({
+                  key: m.storage_key,
+                  isApproved: false,
+                  expiresInSeconds: 1800,
+                });
+                mediaMap.set(m.id, signed.downloadUrl);
+              } catch {
+                // Ignore signing errors
+              }
+            }
+          }
+        }
+      }
+
+      const subObj = q.question_subjects?.[0]?.subjects;
+      const topicObj = q.question_topics?.[0]?.topics;
+      const examObj = q.question_exams?.[0]?.exams;
+      const profile = q.users?.user_profiles?.[0];
+      const authorName =
+        profile?.display_name ||
+        `${profile?.first_name || ""} ${profile?.last_name || ""}`.trim() ||
+        q.users?.email ||
+        "System";
+
+      const question: Question = {
+        id: q.id,
+        question_code: q.question_code,
+        created_by: q.created_by,
+        question_type: q.question_type,
+        statement: q.statement,
+        statement_html: q.statement_html,
+        explanation: q.explanation,
+        language_id: q.language_id,
+        difficulty_id: q.difficulty_id,
+        marks: Number(q.marks),
+        negative_marks: Number(q.negative_marks),
+        status: q.status,
+        created_at: q.created_at.toISOString(),
+        updated_at: q.updated_at.toISOString(),
+        options: (q.question_options || []).map((o: any) => ({
+          id: o.id,
+          question_id: o.question_id,
+          option_key: o.option_key,
+          option_text: o.option_text,
+          option_html: o.option_html,
+          media_id: o.media_id,
+          is_correct: o.is_correct,
+          sort_order: o.sort_order,
+          option_image_url: o.media_id ? (mediaMap.get(o.media_id) || null) : null
+        })),
+        reviews: (q.question_reviews || []).map((r: any) => {
+          const revProf = r.users?.user_profiles?.[0];
+          const revName =
+            revProf?.display_name ||
+            `${revProf?.first_name || ""} ${revProf?.last_name || ""}`.trim() ||
+            r.users?.email ||
+            "Moderator";
+          return {
+            id: r.id,
+            question_id: r.question_id,
+            reviewer_id: r.reviewer_id || "",
+            reviewer_name: revName,
+            action: r.action,
+            comment: r.comment,
+            created_at: r.created_at.toISOString()
+          };
+        }),
+        author_name: authorName,
+        author_avatar: profile?.avatar_url,
+        author_role: role === "expert" && q.created_by === userId ? "You" : "Expert",
+        language_name: q.languages?.name || "English",
+        difficulty_name: q.difficulties?.name || "Medium",
+        subject_id: subObj?.id,
+        subject_name: subObj?.name || "",
+        topic_id: topicObj?.id,
+        topic_name: topicObj?.name || "",
+        exam_id: examObj?.id,
+        exam_name: examObj?.name || "",
+        session_type: (q as any).session_type || "quiz",
+        question_target: q.question_target || "student",
+        class_id: q.class_id,
+        class_name: q.classes?.name,
+        exam_category_id: q.exam_category_id,
+        exam_category_name: q.exam_categories?.name,
+        media: (q.question_media || []).map((m: any) => ({
+          ...m,
+          public_url: mediaMap.get(m.id) || (isApproved ? m.public_url : null),
+        })),
+        rejection_reason: q.rejection_reason || null,
+        bucket_id: q.bucket_id || null,
+        bucket_status: q.mock_submission_buckets?.status || null,
+        bucket_code: q.mock_submission_buckets?.bucket_code || null,
+        unique_id: q.question_code,
+        question_text: q.statement || "",
+        subject: subObj?.name || "",
+        category: q.classes?.name || examObj?.name || "General",
+        difficulty: q.difficulties?.name || "Medium",
+        availability_status:
+          q.status === "approved"
+            ? "available"
+            : q.status === "pending_review"
+            ? "in_review"
+            : q.status === "draft"
+            ? "draft"
+            : "archived",
+        times_used: 0,
+        times_correct: 0,
+        times_wrong: 0
+      };
+
+      return { success: true, question };
+    } catch (err: any) {
+      logger.error("[QuestionService.getQuestionById] error:", err.message || err);
+      return { success: false, error: err.message || "Failed to fetch question." };
+    }
+  }
+
+  /**
    * Fetch lookup filter options for the Question Bank dropdown selectors
    */
   static async getQuestionMetadata() {
     try {
-      const [boards, classes, exams, examCategories, subjects, topics, languages, difficulties] =
+      const [boards, classes, exams, examCategories, subjects, topics, languages, difficulties, mocks] =
         await Promise.all([
           prisma.boards.findMany({ where: { status: "active" as any }, orderBy: { name: "asc" } }),
           prisma.classes.findMany({ where: { status: "active" as any }, orderBy: { sort_order: "asc" } }),
@@ -291,7 +549,19 @@ export class QuestionService {
           prisma.subjects.findMany({ where: { status: "active" as any }, orderBy: { name: "asc" } }),
           prisma.topics.findMany({ where: { status: "active" as any }, orderBy: { name: "asc" } }),
           prisma.languages.findMany({ where: { status: "active" as any }, orderBy: { name: "asc" } }),
-          prisma.difficulties.findMany({ orderBy: { weight: "asc" } })
+          prisma.difficulties.findMany({ orderBy: { weight: "asc" } }),
+          prisma.mocks.findMany({
+            select: {
+              id: true,
+              title: true,
+              mock_code: true,
+              scheduled_at: true,
+              starts_at: true,
+              status: true
+            },
+            orderBy: { created_at: "desc" },
+            take: 50
+          })
         ]);
 
       return {
@@ -303,7 +573,8 @@ export class QuestionService {
         subjects: subjects || [],
         topics: topics || [],
         languages: languages || [],
-        difficulties: difficulties || []
+        difficulties: difficulties || [],
+        mocks: mocks || []
       };
     } catch (err: any) {
       logger.error("[QuestionService.getQuestionMetadata] error:", err.message || err);
@@ -374,6 +645,7 @@ export class QuestionService {
         is_correct: boolean;
         sort_order: number;
         option_image_url?: string | null;
+        media_id?: string | null;
       }>;
       subject_id?: string;
       topic_id?: string;
@@ -382,13 +654,27 @@ export class QuestionService {
       class_id?: string;
       audience?: "student" | "aspirant";
       session_type?: "quiz" | "mock";
+      mock_id?: string;
+      session_name?: string;
+      session_datetime?: string | Date;
       question_image?: { url: string; storageKey: string; mimeType?: string; fileSize?: number } | string;
+      explanation_image?: { url: string; storageKey: string; mimeType?: string; fileSize?: number } | string;
+      media_ids?: string[];
     }
   ) {
     try {
       const { userId, role } = user;
       if (!userId || !role) {
         return { success: false, error: "Unauthorized. Please log in." };
+      }
+
+      // Validate required difficulty
+      if (!formData.difficulty_id) {
+        return { success: false, error: "Question difficulty is required." };
+      }
+      const diffRecord = await prisma.difficulties.findUnique({ where: { id: formData.difficulty_id } });
+      if (!diffRecord) {
+        return { success: false, error: "Invalid difficulty level provided." };
       }
 
       // Resolve exam and category relations safely
@@ -409,6 +695,23 @@ export class QuestionService {
         }
       }
 
+      // If Expert Mock question: link to open submission bucket for the mock session
+      let assignedBucketId: string | null = null;
+      let assignedBucketCode: string | null = null;
+      let initialStatus: QuestionStatus = role === "admin" ? "approved" : "pending_review";
+
+      if (formData.session_type === "mock" && role === "expert") {
+        const openBucket = await BucketService.getOrCreateOpenBucket({
+          expertId: userId,
+          mockId: formData.mock_id,
+          sessionName: formData.session_name,
+          sessionDatetime: formData.session_datetime ? new Date(formData.session_datetime) : undefined,
+        });
+        assignedBucketId = openBucket.id;
+        assignedBucketCode = openBucket.bucket_code;
+        initialStatus = "draft";
+      }
+
       // 1. Generate unique question code
       const [lang, diff, sub] = await Promise.all([
         prisma.languages.findUnique({ where: { id: formData.language_id }, select: { code: true } }),
@@ -424,8 +727,6 @@ export class QuestionService {
       const subCode = (sub?.code || "GEN").toUpperCase().slice(0, 3);
       const rand5 = Math.floor(10000 + Math.random() * 90000);
       const questionCode = `${langCode}-${targetCode}-${catCode}-${subCode}-${rand5}`;
-
-      const initialStatus: QuestionStatus = role === "admin" ? "approved" : "pending_review";
 
       // 2. Execute transaction via Prisma
       const result = await prisma.$transaction(async (tx) => {
@@ -446,7 +747,8 @@ export class QuestionService {
             question_target: formData.audience || (formData.class_id ? "student" : "aspirant"),
             session_type: formData.session_type || "quiz",
             class_id: formData.class_id || null,
-            exam_category_id: resolvedExamCategoryId || null
+            exam_category_id: resolvedExamCategoryId || null,
+            bucket_id: assignedBucketId || null
           }
         });
 
@@ -458,29 +760,93 @@ export class QuestionService {
               option_key: opt.option_key || String.fromCharCode(65 + idx),
               option_text: opt.option_text || "",
               is_correct: opt.is_correct || false,
-              sort_order: opt.sort_order || idx + 1
+              sort_order: opt.sort_order || idx + 1,
+              media_id: opt.media_id || null,
             }))
           });
         }
 
-        // Insert media if present
+        // Link any uploaded media assets to this newly created question
+        const mediaIdsToLink = new Set<string>();
+        if (Array.isArray(formData.media_ids)) {
+          formData.media_ids.forEach(id => id && mediaIdsToLink.add(id));
+        }
+        formData.options?.forEach(opt => {
+          if (opt.media_id) mediaIdsToLink.add(opt.media_id);
+        });
+
+        if (mediaIdsToLink.size > 0) {
+          await tx.question_media.updateMany({
+            where: {
+              id: { in: Array.from(mediaIdsToLink) },
+              created_by: userId,
+            },
+            data: { question_id: question.id },
+          });
+        }
+
+        // Insert or link statement media if present
         if (formData.question_image) {
           const imgObj =
             typeof formData.question_image === "string"
-              ? { url: formData.question_image, storageKey: `questions/${question.id}` }
+              ? { url: formData.question_image, storageKey: `questions/statement/${question.id}` }
               : formData.question_image;
 
-          await tx.question_media.create({
-            data: {
-              question_id: question.id,
-              media_type: "image",
-              storage_key: imgObj.storageKey || `questions/${question.id}`,
-              public_url: imgObj.url,
-              mime_type: imgObj.mimeType || "image/png",
-              file_size: BigInt(imgObj.fileSize || 2048),
-              created_by: userId
-            }
+          const existingMedia = await tx.question_media.findFirst({
+            where: { storage_key: imgObj.storageKey },
           });
+
+          if (existingMedia) {
+            await tx.question_media.update({
+              where: { id: existingMedia.id },
+              data: { question_id: question.id },
+            });
+          } else {
+            await tx.question_media.create({
+              data: {
+                question_id: question.id,
+                media_type: "image",
+                storage_key: imgObj.storageKey || `questions/statement/${question.id}`,
+                public_url: initialStatus === "approved" ? imgObj.url : null,
+                mime_type: imgObj.mimeType || "image/png",
+                file_size: BigInt(imgObj.fileSize || 2048),
+                alt_text: "statement",
+                created_by: userId
+              }
+            });
+          }
+        }
+
+        // Insert or link explanation media if present
+        if (formData.explanation_image) {
+          const expObj =
+            typeof formData.explanation_image === "string"
+              ? { url: formData.explanation_image, storageKey: `questions/explanation/${question.id}` }
+              : formData.explanation_image;
+
+          const existingExp = await tx.question_media.findFirst({
+            where: { storage_key: expObj.storageKey },
+          });
+
+          if (existingExp) {
+            await tx.question_media.update({
+              where: { id: existingExp.id },
+              data: { question_id: question.id },
+            });
+          } else {
+            await tx.question_media.create({
+              data: {
+                question_id: question.id,
+                media_type: "image",
+                storage_key: expObj.storageKey || `questions/explanation/${question.id}`,
+                public_url: initialStatus === "approved" ? expObj.url : null,
+                mime_type: expObj.mimeType || "image/png",
+                file_size: BigInt(expObj.fileSize || 2048),
+                alt_text: "explanation",
+                created_by: userId
+              }
+            });
+          }
         }
 
         // Map taxonomy subjects, topics, exams
@@ -513,7 +879,14 @@ export class QuestionService {
         return question;
       });
 
-      return { success: true, questionId: result.id, questionCode: result.question_code, question: result };
+      return {
+        success: true,
+        questionId: result.id,
+        questionCode: result.question_code,
+        question: result,
+        bucketId: assignedBucketId,
+        bucketCode: assignedBucketCode,
+      };
     } catch (err: any) {
       logger.error("[QuestionService.createQuestion] error:", err.message || err);
       return { success: false, error: err.message || "Failed to create question." };
@@ -540,6 +913,7 @@ export class QuestionService {
         is_correct: boolean;
         sort_order: number;
         option_image_url?: string | null;
+        media_id?: string | null;
       }>;
       subject_id?: string;
       topic_id?: string;
@@ -548,7 +922,12 @@ export class QuestionService {
       class_id?: string;
       audience?: "student" | "aspirant";
       session_type?: "quiz" | "mock";
+      mock_id?: string;
+      session_name?: string;
+      session_datetime?: string | Date;
       question_image?: { url: string; storageKey: string; mimeType?: string; fileSize?: number } | string;
+      explanation_image?: { url: string; storageKey: string; mimeType?: string; fileSize?: number } | string;
+      media_ids?: string[];
     }
   ) {
     try {
@@ -559,7 +938,14 @@ export class QuestionService {
 
       const existingQ = await prisma.questions.findUnique({
         where: { id: questionId },
-        select: { id: true, created_by: true, status: true, rejection_reason: true }
+        select: {
+          id: true,
+          created_by: true,
+          status: true,
+          rejection_reason: true,
+          bucket_id: true,
+          mock_submission_buckets: { select: { status: true, bucket_code: true } }
+        }
       });
 
       if (!existingQ) {
@@ -573,10 +959,43 @@ export class QuestionService {
         if (existingQ.status === "approved") {
           return { success: false, error: "Approved questions are read-only for experts and cannot be modified." };
         }
+        if (existingQ.mock_submission_buckets?.status === "pending_review") {
+          return {
+            success: false,
+            error: "This question belongs to a bucket currently under Admin review and is locked from editing."
+          };
+        }
       }
 
-      // If expert updates a draft/rejected/pending question, status transitions to pending_review and rejection_reason is cleared
-      const nextStatus: QuestionStatus = role === "admin" ? "approved" : "pending_review";
+      if (formData.difficulty_id) {
+        const diffRecord = await prisma.difficulties.findUnique({ where: { id: formData.difficulty_id } });
+        if (!diffRecord) {
+          return { success: false, error: "Invalid difficulty level provided." };
+        }
+      }
+
+      // Next status logic:
+      // Admins: approved
+      // Expert Mock Bucket question: draft (ready for submission)
+      // Expert Quiz question: pending_review
+      let nextStatus: QuestionStatus;
+      if (role === "admin") {
+        nextStatus = "approved";
+      } else if (existingQ.bucket_id) {
+        nextStatus = "draft";
+      } else {
+        nextStatus = "pending_review";
+      }
+
+      // Track potential old media keys for safe post-commit cleanup
+      let oldMediaKeys: string[] = [];
+      if (formData.question_image) {
+        const oldMedia = await prisma.question_media.findMany({
+          where: { question_id: questionId },
+          select: { storage_key: true }
+        });
+        oldMediaKeys = oldMedia.map(m => m.storage_key).filter(Boolean);
+      }
 
       await prisma.$transaction(async (tx) => {
         // 1. Update questions table
@@ -609,8 +1028,28 @@ export class QuestionService {
               option_key: opt.option_key || String.fromCharCode(65 + idx),
               option_text: opt.option_text || "",
               is_correct: opt.is_correct || false,
-              sort_order: opt.sort_order || idx + 1
+              sort_order: opt.sort_order || idx + 1,
+              media_id: opt.media_id || null,
             }))
+          });
+        }
+
+        // Link any newly uploaded media assets
+        const mediaIdsToLink = new Set<string>();
+        if (Array.isArray(formData.media_ids)) {
+          formData.media_ids.forEach(id => id && mediaIdsToLink.add(id));
+        }
+        formData.options?.forEach(opt => {
+          if (opt.media_id) mediaIdsToLink.add(opt.media_id);
+        });
+
+        if (mediaIdsToLink.size > 0) {
+          await tx.question_media.updateMany({
+            where: {
+              id: { in: Array.from(mediaIdsToLink) },
+              created_by: userId,
+            },
+            data: { question_id: questionId },
           });
         }
 
@@ -664,7 +1103,7 @@ export class QuestionService {
               question_id: questionId,
               media_type: "image",
               storage_key: imgObj.storageKey || `questions/${questionId}`,
-              public_url: imgObj.url,
+              public_url: nextStatus === "approved" ? imgObj.url : null,
               mime_type: imgObj.mimeType || "image/png",
               file_size: BigInt(imgObj.fileSize || 2048),
               created_by: userId
@@ -686,6 +1125,20 @@ export class QuestionService {
         });
       });
 
+      // Post-commit: safely clean up any replaced media keys if they are no longer referenced
+      if (oldMediaKeys.length > 0) {
+        for (const key of oldMediaKeys) {
+          try {
+            const refCount = await prisma.question_media.count({ where: { storage_key: key } });
+            if (refCount === 0) {
+              await StorageService.deleteObjectSafely(key);
+            }
+          } catch (cleanErr) {
+            logger.warn(`[QuestionService.updateQuestion] Failed post-commit R2 cleanup for ${key}:`, cleanErr);
+          }
+        }
+      }
+
       return { success: true };
     } catch (err: any) {
       logger.error("[QuestionService.updateQuestion] error:", err.message || err);
@@ -705,7 +1158,13 @@ export class QuestionService {
 
       const existingQ = await prisma.questions.findUnique({
         where: { id: questionId },
-        select: { id: true, created_by: true, status: true }
+        select: {
+          id: true,
+          created_by: true,
+          status: true,
+          bucket_id: true,
+          mock_submission_buckets: { select: { status: true } }
+        }
       });
 
       if (!existingQ) {
@@ -718,6 +1177,12 @@ export class QuestionService {
         }
         if (existingQ.status === "approved") {
           return { success: false, error: "Approved questions cannot be deleted by experts." };
+        }
+        if (existingQ.mock_submission_buckets?.status === "pending_review") {
+          return {
+            success: false,
+            error: "This question belongs to a bucket currently under Admin review and is locked from deletion."
+          };
         }
       }
 
@@ -733,6 +1198,14 @@ export class QuestionService {
         };
       }
 
+      // 1. Gather all associated media storage keys BEFORE deletion
+      const existingMedia = await prisma.question_media.findMany({
+        where: { question_id: questionId },
+        select: { storage_key: true }
+      });
+      const mediaKeys = existingMedia.map(m => m.storage_key).filter(Boolean);
+
+      // 2. Commit database transaction FIRST
       await prisma.$transaction(async (tx) => {
         await tx.question_options.deleteMany({ where: { question_id: questionId } });
         await tx.question_subjects.deleteMany({ where: { question_id: questionId } });
@@ -742,6 +1215,22 @@ export class QuestionService {
         await tx.question_reviews.deleteMany({ where: { question_id: questionId } });
         await tx.questions.delete({ where: { id: questionId } });
       });
+
+      // 3. Post-commit: safely clean up R2 objects only if they are no longer referenced by any other record
+      for (const key of mediaKeys) {
+        try {
+          const remainingRefs = await prisma.question_media.count({
+            where: { storage_key: key }
+          });
+          if (remainingRefs === 0) {
+            await StorageService.deleteObjectSafely(key);
+          } else {
+            logger.info(`[QuestionService.deleteQuestion] Storage key ${key} is referenced by ${remainingRefs} other records; skipping R2 deletion.`);
+          }
+        } catch (r2Err) {
+          logger.warn(`[QuestionService.deleteQuestion] Failed post-commit R2 cleanup for ${key}:`, r2Err);
+        }
+      }
 
       return { success: true };
     } catch (err: any) {

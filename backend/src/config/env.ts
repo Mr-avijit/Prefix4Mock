@@ -39,6 +39,12 @@ export interface BackendConfig {
   JWT_ISSUER: string;
   JWT_AUDIENCE: string;
   BACKEND_URL: string;
+  R2_ACCOUNT_ID?: string;
+  R2_ACCESS_KEY_ID?: string;
+  R2_SECRET_ACCESS_KEY?: string;
+  R2_BUCKET_NAME: string;
+  R2_ENDPOINT?: string;
+  R2_PUBLIC_URL?: string;
 }
 
 const rawBackendUrl = process.env.BACKEND_URL || process.env.BACKEND_BASE_URL || `http://localhost:${process.env.PORT || "4000"}`;
@@ -83,6 +89,12 @@ export const config: BackendConfig = {
           .digest("hex")),
   JWT_ISSUER: process.env.JWT_ISSUER || "prefix4mock-api",
   JWT_AUDIENCE: process.env.JWT_AUDIENCE || "prefix4mock-client",
+  R2_ACCOUNT_ID: process.env.R2_ACCOUNT_ID,
+  R2_ACCESS_KEY_ID: process.env.R2_ACCESS_KEY_ID,
+  R2_SECRET_ACCESS_KEY: process.env.R2_SECRET_ACCESS_KEY,
+  R2_BUCKET_NAME: process.env.R2_BUCKET_NAME || "prefix4mock",
+  R2_ENDPOINT: process.env.R2_ENDPOINT,
+  R2_PUBLIC_URL: process.env.R2_PUBLIC_URL || process.env.R2_PUBLIC_BASE_URL,
 };
 
 export function validateEnv() {
@@ -108,6 +120,14 @@ export function validateEnv() {
   const smtpPass = config.GMAIL_SMTP_APP_PASSWORD;
   if (!smtpUser || !smtpPass) {
     missing.push("SMTP_USER / SMTP_PASS");
+  }
+
+  if (!config.R2_ACCESS_KEY_ID || !config.R2_SECRET_ACCESS_KEY) {
+    if (config.NODE_ENV === "production") {
+      missing.push("R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY");
+    } else {
+      console.warn("[Config] Cloudflare R2 credentials not set; R2 object storage operations will fail.");
+    }
   }
 
   if (missing.length > 0 && config.NODE_ENV === "production") {

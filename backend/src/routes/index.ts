@@ -15,6 +15,7 @@ import { announcementRouter } from "./announcement.routes";
 import { supportRouter } from "./support.routes";
 import { questionRouter } from "./question.routes";
 import { rankingsRouter } from "./rankings.routes";
+import { mediaRouter } from "./media.routes";
 
 export const apiRouter = Router();
 
@@ -33,4 +34,6 @@ apiRouter.use("/schools", schoolsRouter);
 apiRouter.use("/announcements", announcementRouter);
 apiRouter.use("/support", supportRouter);
 apiRouter.use("/questions", questionRouter);
+apiRouter.use("/media", mediaRouter);
+apiRouter.use("/questions/media", mediaRouter);
 apiRouter.use("/rankings", rankingsRouter);

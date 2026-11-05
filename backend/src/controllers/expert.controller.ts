@@ -24,6 +24,26 @@ export class ExpertController {
   }
 
   /**
+   * GET /api/expert/mocks/summary
+   */
+  static async getSessionSummary(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+      const result = await MockService.getSessionDashboardSummary({
+        userId: req.user.id,
+        role: "expert",
+      });
+      sendSuccess(res, result.summary);
+    } catch (err: any) {
+      logger.error("[ExpertController.getSessionSummary] Error:", err.message || err);
+      sendError(res, err.message || "Failed to load expert session summary", 500);
+    }
+  }
+
+  /**
    * GET /api/expert/mocks
    */
   static async getMocks(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -33,15 +53,27 @@ export class ExpertController {
         return;
       }
       const status = (req.query.status as string) || "all";
+      const session_type = (req.query.session_type as string) || "all";
       const search = (req.query.search as string) || "";
+      const class_id = (req.query.class_id as string) || undefined;
+      const subject_id = (req.query.subject_id as string) || undefined;
+      const exam_category_id = (req.query.exam_category_id as string) || undefined;
+      const target_role = (req.query.target_role as string) || undefined;
+      const date = (req.query.date as string) || undefined;
       const page = parseInt((req.query.page as string) || "1", 10);
       const limit = parseInt((req.query.limit as string) || "10", 10);
 
       const result = await MockService.getMocksList({
         role: "expert",
         userId: req.user.id,
+        session_type,
         status,
         search,
+        class_id,
+        subject_id,
+        exam_category_id,
+        target_role,
+        date,
         page,
         limit,
       });
@@ -149,20 +181,50 @@ export class ExpertController {
       }
 
       if (mock.created_by !== req.user.id && req.user.role !== "admin") {
-        sendError(res, "Forbidden: You can only edit your own mock submissions", 403);
+        sendError(res, "Forbidden: You can only edit your own sessions", 403);
         return;
       }
 
-      if (!["draft", "rejected"].includes(mock.status) && req.user.role !== "admin") {
-        sendError(res, `Cannot edit mock in '${mock.status}' status. Only draft or rejected mocks can be edited`, 400);
-        return;
+      if (mock.session_type === "quiz") {
+        if (["live", "completed"].includes(mock.status) && req.user.role !== "admin") {
+          sendError(res, `Cannot edit quiz in '${mock.status}' status. Active or completed quizzes cannot be modified`, 400);
+          return;
+        }
+      } else {
+        if (!["draft", "rejected", "pending_review", "ready_for_review"].includes(mock.status) && req.user.role !== "admin") {
+          sendError(res, `Cannot edit mock in '${mock.status}' status. Only draft, pending review or rejected mocks can be edited`, 400);
+          return;
+        }
       }
 
-      const updated = await MockService.updateMock(id, req.body);
-      sendSuccess(res, { mock: updated }, "Mock updated successfully");
+      const updated = await MockService.updateMock(id, {
+        ...req.body,
+        updated_by: req.user.id,
+        user_role: "expert",
+      });
+      sendSuccess(res, { mock: updated }, "Session updated successfully");
     } catch (err: any) {
       logger.error("[ExpertController.updateMock] Error:", err.message || err);
-      sendError(res, err.message || "Failed to update mock", 500);
+      sendError(res, err.message || "Failed to update session", 500);
+    }
+  }
+
+  /**
+   * DELETE /api/expert/mocks/:id
+   */
+  static async deleteMock(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+      const { id } = req.params;
+      await MockService.deleteMock(id, req.user.id, "expert");
+      sendSuccess(res, { success: true }, "Session deleted successfully");
+    } catch (err: any) {
+      logger.error("[ExpertController.deleteMock] Error:", err.message || err);
+      const status = err.message?.includes("Forbidden") ? 403 : 500;
+      sendError(res, err.message || "Failed to delete session", status);
     }
   }
 

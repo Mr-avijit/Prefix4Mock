@@ -13,7 +13,8 @@ import {
   Languages as LangIcon,
   HelpCircle,
   FileQuestion,
-  Layers
+  Layers,
+  Gauge
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -22,6 +23,10 @@ interface QuestionParametersPanelProps {
   setSessionType?: (type: "quiz" | "mock") => void;
   languageId: string;
   setLanguageId: (id: string) => void;
+  difficultyId?: string;
+  setDifficultyId?: (id: string) => void;
+  mockId?: string;
+  setMockId?: (id: string) => void;
   audience: "student" | "aspirant";
   setAudience: (aud: "student" | "aspirant") => void;
   classId: string;
@@ -34,9 +39,11 @@ interface QuestionParametersPanelProps {
   setExamSubjectId: (id: string) => void;
   metadata: {
     languages: Array<{ id: string; name: string; code: string }>;
+    difficulties?: Array<{ id: string; name: string; code: string; weight?: number }>;
     classes: Array<{ id: string; name: string; code: string }>;
     examCategories: Array<{ id: string; name: string; code: string; exam_id: string; exams?: any }>;
     subjects: Array<{ id: string; name: string; code: string }>;
+    mocks?: Array<{ id: string; title: string; mock_code: string; scheduled_at?: string; starts_at?: string; status?: string }>;
   };
   errors: Record<string, string>;
   hasAttemptedSubmit: boolean;
@@ -53,6 +60,10 @@ export default function QuestionParametersPanel({
   setSessionType: propSetSessionType,
   languageId,
   setLanguageId,
+  difficultyId: propDifficultyId,
+  setDifficultyId: propSetDifficultyId,
+  mockId,
+  setMockId,
   audience,
   setAudience,
   classId,
@@ -77,6 +88,12 @@ export default function QuestionParametersPanel({
   const sessionType = propSessionType ?? internalSessionType;
   const setSessionType = propSetSessionType ?? setInternalSessionType;
 
+  const [internalDifficultyId, setInternalDifficultyId] = useState(
+    metadata.difficulties?.[1]?.id || metadata.difficulties?.[0]?.id || ""
+  );
+  const difficultyId = propDifficultyId ?? internalDifficultyId;
+  const setDifficultyId = propSetDifficultyId ?? setInternalDifficultyId;
+
   const [internalCollapsed, setInternalCollapsed] = useState(false);
   const collapsed = isCollapsed ?? internalCollapsed;
   const toggleCollapse = () => {
@@ -89,12 +106,14 @@ export default function QuestionParametersPanel({
 
   // Find label names for collapsed summary badge
   const selectedLang = metadata.languages.find(l => l.id === languageId)?.name || "Language Not Selected";
+  const selectedDiff = (metadata.difficulties || []).find(d => d.id === difficultyId);
   const selectedClass = metadata.classes.find(c => c.id === classId)?.name;
   const selectedExamCat = metadata.examCategories.find(c => c.id === examCategoryId)?.name;
   const selectedSub = metadata.subjects.find(s => s.id === (audience === "student" ? subjectId : examSubjectId))?.name;
+  const selectedMock = (metadata.mocks || []).find(m => m.id === mockId);
 
   // Validation check before allowing manual collapse
-  const canCollapse = !!languageId && (audience === "student" ? (!!classId && !!subjectId) : (!!examCategoryId && !!examSubjectId));
+  const canCollapse = !!languageId && !!difficultyId && (audience === "student" ? (!!classId && !!subjectId) : (!!examCategoryId && !!examSubjectId));
 
   // --- COLLAPSED SUMMARY VIEW (STEP D) ---
   if (collapsed) {
@@ -127,9 +146,31 @@ export default function QuestionParametersPanel({
           </div>
 
           <div className="p-2 rounded-xl bg-white/[0.03] border border-white/[0.05]">
+            <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">Difficulty</span>
+            <span className={`font-extrabold text-[11px] capitalize ${
+              selectedDiff?.code?.toLowerCase() === "easy"
+                ? "text-emerald-400"
+                : selectedDiff?.code?.toLowerCase() === "hard"
+                ? "text-rose-400"
+                : "text-amber-400"
+            }`}>
+              {selectedDiff?.name || "Medium"}
+            </span>
+          </div>
+
+          <div className="p-2 rounded-xl bg-white/[0.03] border border-white/[0.05]">
             <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">Language</span>
             <span className="font-extrabold text-white text-[11px]">{selectedLang}</span>
           </div>
+
+          {sessionType === "mock" && selectedMock && (
+            <div className="p-2 rounded-xl bg-white/[0.03] border border-white/[0.05]">
+              <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">Mock Session</span>
+              <span className="font-extrabold text-indigo-300 text-[11px] truncate block" title={selectedMock.title}>
+                {selectedMock.title}
+              </span>
+            </div>
+          )}
 
           <div className="p-2 rounded-xl bg-white/[0.03] border border-white/[0.05] col-span-2">
             <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">Target Mapping</span>
@@ -206,6 +247,34 @@ export default function QuestionParametersPanel({
         </div>
       </div>
 
+      {/* ── MOCK TEST SESSION PICKER (WHEN SESSION TYPE IS MOCK) ───────── */}
+      {sessionType === "mock" && (
+        <div className="space-y-1.5 p-2.5 rounded-xl bg-indigo-500/[0.07] border border-indigo-500/20">
+          <label className="text-[9px] font-black text-indigo-300 uppercase tracking-wider flex items-center justify-between">
+            <span className="flex items-center gap-1.5">
+              <Layers className="w-3 h-3 text-indigo-400" />
+              Mock Test Session
+            </span>
+            <span className="text-[8px] text-indigo-400/80 font-mono">Queue Bucket</span>
+          </label>
+          <select
+            value={mockId || ""}
+            onChange={(e) => setMockId && setMockId(e.target.value)}
+            className="w-full h-8 px-2.5 text-xs font-semibold bg-[#111928] border border-indigo-500/30 rounded-lg text-white focus:outline-none focus:border-indigo-400 cursor-pointer"
+          >
+            <option value="">General Open Mock Session...</option>
+            {(metadata.mocks || []).map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.title} ({m.mock_code})
+              </option>
+            ))}
+          </select>
+          <p className="text-[8px] text-slate-400 leading-tight">
+            Question will be automatically grouped into your Mock Submission Bucket for this session.
+          </p>
+        </div>
+      )}
+
       {/* ── STEP B: LANGUAGE (FROM DATABASE) ───────────────────────── */}
       <div className="space-y-1.5">
         <label className="text-[9px] font-black text-slate-400 uppercase tracking-wider flex items-center justify-between">
@@ -245,6 +314,66 @@ export default function QuestionParametersPanel({
         {hasAttemptedSubmit && errors.languageId && (
           <span className="text-[9px] text-rose-400 font-bold block leading-none pt-0.5">
             {errors.languageId}
+          </span>
+        )}
+      </div>
+
+      {/* ── DIFFICULTY LEVEL (EASY, MEDIUM, HARD) ─────────── */}
+      <div className="space-y-1.5">
+        <label className="text-[9px] font-black text-slate-400 uppercase tracking-wider flex items-center justify-between">
+          <span className="flex items-center gap-1.5">
+            <Gauge className="w-3 h-3 text-indigo-400" />
+            Question Difficulty
+          </span>
+          <span className="text-[8px] text-slate-500 font-mono">Required</span>
+        </label>
+
+        <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+          {(metadata.difficulties && metadata.difficulties.length > 0 ? metadata.difficulties : [
+            { id: "11a3e821-5a6b-4c2d-9a8b-1b2c3d4e5f11", code: "easy", name: "Easy" },
+            { id: "22b3e822-6b7c-5d3e-0b9c-2c3d4e5f6a22", code: "medium", name: "Medium" },
+            { id: "33c3e823-7c8d-6e4f-1c0d-3d4e5f6a7b33", code: "hard", name: "Hard" }
+          ]).map((diff) => {
+            const active = difficultyId === diff.id;
+            const code = diff.code?.toLowerCase();
+            const isEasy = code === "easy";
+            const isHard = code === "hard";
+
+            const activeClass = isEasy
+              ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/50 shadow-md shadow-emerald-500/20"
+              : isHard
+              ? "bg-rose-500/20 text-rose-300 border-rose-500/50 shadow-md shadow-rose-500/20"
+              : "bg-amber-500/20 text-amber-300 border-amber-500/50 shadow-md shadow-amber-500/20";
+
+            const hoverClass = isEasy
+              ? "hover:border-emerald-500/30 text-slate-300 hover:text-emerald-200"
+              : isHard
+              ? "hover:border-rose-500/30 text-slate-300 hover:text-rose-200"
+              : "hover:border-amber-500/30 text-slate-300 hover:text-amber-200";
+
+            return (
+              <button
+                key={diff.id}
+                type="button"
+                onClick={() => setDifficultyId(diff.id)}
+                className={`py-2 px-1 rounded-xl text-center font-black transition-all border cursor-pointer flex flex-col items-center justify-center gap-0.5 ${
+                  active
+                    ? activeClass
+                    : `bg-white/[0.03] border-white/[0.08] ${hoverClass}`
+                }`}
+              >
+                <span className="text-[11px] uppercase tracking-wider">{diff.name}</span>
+                <span className="text-[8px] opacity-75 font-mono">
+                  {isEasy ? "Level 1" : isHard ? "Level 3" : "Level 2"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {hasAttemptedSubmit && errors.difficultyId && (
+          <span className="text-[9px] text-rose-400 font-bold block leading-none pt-0.5">
+            {errors.difficultyId}
           </span>
         )}
       </div>

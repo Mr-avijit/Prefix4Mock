@@ -7,9 +7,12 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
-    "test": "tsx src/tests/auth.test.ts && tsx src/tests/google-flow.test.ts && tsx src/tests/jwt-refresh-lifecycle.test.ts && tsx src/tests/onboarding.test.ts && tsx src/tests/auth-otp-draft.test.ts && tsx src/tests/admin-users.test.ts"
+    "test": "tsx src/tests/auth.test.ts && tsx src/tests/google-flow.test.ts && tsx src/tests/onboarding.test.ts && tsx src/tests/auth-otp-draft.test.ts && tsx src/tests/admin-users.test.ts && tsx src/tests/r2-storage.test.ts",
+    "test:storage": "tsx src/tests/r2-storage.test.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1162.0",
+    "@aws-sdk/s3-request-presigner": "^3.1162.0",
     "@prisma/client": "^6.19.3",
     "@supabase/supabase-js": "^2.49.1",
     "cookie-parser": "^1.4.7",
@@ -24,6 +27,7 @@
     "pdf-lib": "^1.17.1",
     "pg": "^8.23.1",
     "razorpay": "^2.9.5",
+    "sharp": "^0.35.5",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -34,6 +38,7 @@
     "@types/morgan": "^1.9.9",
     "@types/node": "^20.17.19",
     "@types/pg": "^8.23.1",
+    "@types/sharp": "^0.31.1",
     "prisma": "^6.19.3",
     "tsx": "^4.23.15",
     "typescript": "^5.7.3"

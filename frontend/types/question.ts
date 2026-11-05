@@ -12,7 +12,8 @@ export type QuestionStatus =
   | "approved"
   | "rejected"
   | "revision_requested"
-  | "archived";
+  | "archived"
+  | "suspended";
 
 export interface QuestionOption {
   id?: string;
@@ -89,6 +90,11 @@ export interface Question {
 
   // Rejection feedback
   rejection_reason?: string | null;
+
+  // Submission bucket relations
+  bucket_id?: string | null;
+  bucket_status?: string | null;
+  bucket_code?: string | null;
 
   // --- LEGACY BACKWARD COMPATIBILITY FIELDS ---
   unique_id?: string;        // maps to question_code

@@ -22,7 +22,8 @@ import {
   User,
   Sparkles,
   HelpCircle,
-  FileText
+  FileText,
+  Layers
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import toast from "react-hot-toast";
@@ -45,6 +46,7 @@ import { Button } from "@/components/ui/button";
 import QuestionModal from "./modals/QuestionModal";
 import QuestionViewModal from "./modals/QuestionViewModal";
 import TaxonomyModal from "./modals/TaxonomyModal";
+import ExpertBucketReviewModal from "./modals/ExpertBucketReviewModal";
 
 interface QuestionBankClientProps {
   role: "admin" | "expert";
@@ -81,6 +83,7 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
     examCategories: Array<{ id: string; name: string; code: string; exam_id: string }>;
     subjects: Array<{ id: string; name: string; code: string }>;
     topics: Array<{ id: string; name: string; parent_id: string | null; subject_id: string }>;
+    mocks?: Array<{ id: string; title: string; mock_code: string; scheduled_at?: string; starts_at?: string; status?: string }>;
   }>({
     languages: [],
     difficulties: [],
@@ -89,7 +92,8 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
     exams: [],
     examCategories: [],
     subjects: [],
-    topics: []
+    topics: [],
+    mocks: []
   });
 
   // Modal State
@@ -100,6 +104,9 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
 
   // Delete Confirm Modal State
   const [deleteConfirmQId, setDeleteConfirmQId] = useState<string | null>(null);
+
+  // Expert Mock Buckets Reviewer Modal
+  const [bucketReviewModalOpen, setBucketReviewModalOpen] = useState(false);
 
   const [isFormSubmitting, setIsFormSubmitting] = useState(false);
 
@@ -132,7 +139,8 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
         exams: res.exams || [],
         examCategories: (res as any).examCategories || [],
         subjects: res.subjects || [],
-        topics: res.topics || []
+        topics: res.topics || [],
+        mocks: res.mocks || []
       });
     } else {
       toast.error("Failed to load filter metadata options.");
@@ -207,7 +215,49 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
       if (activeModal?.type === "add") {
         const res = await createQuestion(formData);
         if (res.success) {
-          toast.success("Question created successfully!");
+          if (role === "expert" && formData.session_type === "mock") {
+            const bucketCode = res.bucketCode || res.bucket_code;
+            toast.success(
+              (t) => (
+                <div className="flex flex-col gap-1.5 p-0.5 text-left">
+                  <div className="font-semibold text-sm text-emerald-400 flex items-center gap-1.5">
+                    <span>Question added to Mock Bucket!</span>
+                    {bucketCode && (
+                      <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-500/30 text-emerald-300">
+                        {bucketCode}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-300">
+                    This Mock question has been placed in your open draft bucket. Submit the bucket for Admin review when ready.
+                  </p>
+                  <div className="flex items-center gap-2 mt-1">
+                    <button
+                      onClick={() => {
+                        toast.dismiss(t.id);
+                        setBucketReviewModalOpen(true);
+                      }}
+                      className="px-2.5 py-1 text-xs font-medium rounded-md bg-indigo-600 hover:bg-indigo-500 text-white shadow transition-colors"
+                    >
+                      Review Bucket Queue
+                    </button>
+                    <button
+                      onClick={() => {
+                        toast.dismiss(t.id);
+                        router.push("/expert/mock-buckets");
+                      }}
+                      className="px-2.5 py-1 text-xs font-medium rounded-md bg-slate-700 hover:bg-slate-600 text-slate-200 transition-colors"
+                    >
+                      Go to Mock Buckets →
+                    </button>
+                  </div>
+                </div>
+              ),
+              { duration: 8000 }
+            );
+          } else {
+            toast.success("Question created successfully!");
+          }
           setActiveModal(null);
           fetchQuestions();
           fetchStats();
@@ -443,13 +493,13 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
             <span className="whitespace-nowrap">New Question</span>
           </button>
 
-          {/* Bulk Queue */}
+          {/* Mock Queue / Buckets */}
           <button
-            onClick={() => setActiveModal({ type: "bulk_queue" })}
+            onClick={() => setBucketReviewModalOpen(true)}
             className="flex-1 md:flex-none bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-500/30 px-3.5 py-2 rounded-xl font-bold text-[10px] sm:text-xs flex items-center justify-center gap-1.5 hover:bg-amber-100 dark:hover:bg-amber-500/20 transition-all shadow-sm h-9 active:scale-95 cursor-pointer"
           >
-            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" /></svg>
-            <span className="whitespace-nowrap">Bulk Queue</span>
+            <Layers className="w-3.5 h-3.5 text-amber-500" />
+            <span className="whitespace-nowrap">{role === "admin" ? "Expert Mock Queue" : "Mock Buckets"}</span>
           </button>
 
           {/* Builder Tool */}
@@ -1082,6 +1132,19 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
           </div>
         )}
       </AnimatePresence>
+
+      {/* ── EXPERT MOCK BUCKET QUEUE MODAL ── */}
+      {bucketReviewModalOpen && (
+        <ExpertBucketReviewModal
+          isOpen={bucketReviewModalOpen}
+          onClose={() => {
+            setBucketReviewModalOpen(false);
+            fetchQuestions();
+            fetchStats();
+          }}
+          role={role}
+        />
+      )}
 
     </div>
   );

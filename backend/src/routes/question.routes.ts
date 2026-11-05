@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { QuestionController } from "../controllers/question.controller";
+import { bucketRouter } from "./bucket.routes";
 import { requireAuth } from "../middleware/auth.middleware";
 import { requireRole } from "../middleware/role.middleware";
 
@@ -8,10 +9,16 @@ export const questionRouter = Router();
 // Enforce authentication for all question and taxonomy operations
 questionRouter.use(requireAuth);
 
+// Mock submission buckets sub-router (Expert buckets and Admin queue approval)
+questionRouter.use("/buckets", bucketRouter);
+
 // Question queries (Experts and Admins)
 questionRouter.get("/", requireRole(["expert", "admin"]), QuestionController.getQuestions);
 questionRouter.get("/metadata", requireRole(["expert", "admin"]), QuestionController.getQuestionMetadata);
 questionRouter.get("/stats", requireRole(["expert", "admin"]), QuestionController.getQuestionStats);
+
+// Single question detail with strict Quiz and Mock access isolation
+questionRouter.get("/:id", requireRole(["expert", "admin"]), QuestionController.getQuestionById);
 
 // Question modifications
 questionRouter.post("/", requireRole(["expert", "admin"]), QuestionController.createQuestion);

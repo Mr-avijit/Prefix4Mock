@@ -26,6 +26,7 @@ interface QuestionModalProps {
     examCategories: Array<{ id: string; name: string; code: string; exam_id: string; exams?: any }>;
     subjects: Array<{ id: string; name: string; code: string }>;
     topics: Array<{ id: string; name: string; parent_id: string | null; subject_id: string }>;
+    mocks?: Array<{ id: string; title: string; mock_code: string; scheduled_at?: string; starts_at?: string; status?: string }>;
   };
 }
 
@@ -59,9 +60,13 @@ export default function QuestionModal({
   // --- STATE ---
   // Step A: Question Session Type
   const [sessionType, setSessionType] = useState<"quiz" | "mock">("quiz");
+  const [mockId, setMockId] = useState("");
 
   // Step B: Language
   const [languageId, setLanguageId] = useState("");
+
+  // Step B.1: Difficulty
+  const [difficultyId, setDifficultyId] = useState("");
 
   // Step C: Audience & Taxonomy
   const [audience, setAudience] = useState<"student" | "aspirant">("student");
@@ -88,24 +93,39 @@ export default function QuestionModal({
   // Statement inputs
   const [questionText, setQuestionText] = useState("");
   const [questionImage, setQuestionImage] = useState<string | null>(null);
+  const [questionImageMediaId, setQuestionImageMediaId] = useState<string | null>(null);
 
   // Options inputs
   const [options, setOptions] = useState<Array<{
     option_key: string;
     option_text: string;
     option_image_url?: string | null;
+    media_id?: string | null;
     is_correct: boolean;
     sort_order: number;
   }>>([
-    { option_key: "A", option_text: "", option_image_url: null, is_correct: false, sort_order: 1 },
-    { option_key: "B", option_text: "", option_image_url: null, is_correct: false, sort_order: 2 },
-    { option_key: "C", option_text: "", option_image_url: null, is_correct: false, sort_order: 3 },
-    { option_key: "D", option_text: "", option_image_url: null, is_correct: false, sort_order: 4 }
+    { option_key: "A", option_text: "", option_image_url: null, media_id: null, is_correct: false, sort_order: 1 },
+    { option_key: "B", option_text: "", option_image_url: null, media_id: null, is_correct: false, sort_order: 2 },
+    { option_key: "C", option_text: "", option_image_url: null, media_id: null, is_correct: false, sort_order: 3 },
+    { option_key: "D", option_text: "", option_image_url: null, media_id: null, is_correct: false, sort_order: 4 }
   ]);
 
   // Explanation inputs
   const [explanationText, setExplanationText] = useState("");
   const [explanationImage, setExplanationImage] = useState<string | null>(null);
+  const [explanationImageMediaId, setExplanationImageMediaId] = useState<string | null>(null);
+
+  const handleQuestionImageChange = (url: string | null, mediaId?: string) => {
+    setQuestionImage(url);
+    if (mediaId) setQuestionImageMediaId(mediaId);
+    else if (!url) setQuestionImageMediaId(null);
+  };
+
+  const handleExplanationImageChange = (url: string | null, mediaId?: string) => {
+    setExplanationImage(url);
+    if (mediaId) setExplanationImageMediaId(mediaId);
+    else if (!url) setExplanationImageMediaId(null);
+  };
 
   // Validation submission tracker
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
@@ -117,7 +137,9 @@ export default function QuestionModal({
 
     if (mode === "edit" && question) {
       setSessionType((question.session_type as any) === "mock" ? "mock" : "quiz");
+      setMockId((question as any).mock_id || (question as any).bucket_id || "");
       setLanguageId(question.language_id || "");
+      setDifficultyId(question.difficulty_id || metadata.difficulties[1]?.id || metadata.difficulties[0]?.id || "");
       
       // Determine if student or aspirant question
       if (question.exam_id || question.exam_category_id) {
@@ -161,6 +183,7 @@ export default function QuestionModal({
             option_key: key,
             option_text: existing?.option_text || "",
             option_image_url: existing?.option_image_url || null,
+            media_id: existing?.media_id || null,
             is_correct: existing?.is_correct || false,
             sort_order: idx + 1
           };
@@ -175,8 +198,10 @@ export default function QuestionModal({
     } else {
       // Defaults for create mode
       setSessionType("quiz");
+      setMockId("");
       // Default to first active language if available
       setLanguageId(metadata.languages[0]?.id || "");
+      setDifficultyId(metadata.difficulties[1]?.id || metadata.difficulties[0]?.id || "");
       setAudience("student");
       setClassId(metadata.classes[0]?.id || "");
       setSubjectId("");
@@ -185,18 +210,20 @@ export default function QuestionModal({
       setContentMode("text");
       setQuestionText("");
       setQuestionImage(null);
+      setQuestionImageMediaId(null);
       setExplanationText("");
       setExplanationImage(null);
+      setExplanationImageMediaId(null);
       setOptions([
-        { option_key: "A", option_text: "", option_image_url: null, is_correct: false, sort_order: 1 },
-        { option_key: "B", option_text: "", option_image_url: null, is_correct: false, sort_order: 2 },
-        { option_key: "C", option_text: "", option_image_url: null, is_correct: false, sort_order: 3 },
-        { option_key: "D", option_text: "", option_image_url: null, is_correct: false, sort_order: 4 }
+        { option_key: "A", option_text: "", option_image_url: null, media_id: null, is_correct: false, sort_order: 1 },
+        { option_key: "B", option_text: "", option_image_url: null, media_id: null, is_correct: false, sort_order: 2 },
+        { option_key: "C", option_text: "", option_image_url: null, media_id: null, is_correct: false, sort_order: 3 },
+        { option_key: "D", option_text: "", option_image_url: null, media_id: null, is_correct: false, sort_order: 4 }
       ]);
       setMarks(1.00);
       setNegativeMarks(0.25);
     }
-  }, [mode, question, isOpen, metadata.languages, metadata.classes]);
+  }, [mode, question, isOpen, metadata.languages, metadata.classes, metadata.difficulties]);
 
   // Adjust default marks when competitive exams category changes
   useEffect(() => {
@@ -217,8 +244,8 @@ export default function QuestionModal({
     setOptions(prev => prev.map(o => o.option_key === key ? { ...o, option_text: text } : o));
   };
 
-  const handleOptionImageChange = (key: string, base64OrUrl: string | null) => {
-    setOptions(prev => prev.map(o => o.option_key === key ? { ...o, option_image_url: base64OrUrl } : o));
+  const handleOptionImageChange = (key: string, url: string | null, mediaId?: string | null) => {
+    setOptions(prev => prev.map(o => o.option_key === key ? { ...o, option_image_url: url, media_id: mediaId !== undefined ? mediaId : o.media_id } : o));
   };
 
   const handleCorrectOptionSelect = (key: string) => {
@@ -256,6 +283,7 @@ export default function QuestionModal({
   const getErrorsMap = (): Record<string, string> => {
     const errs: Record<string, string> = {};
     if (!languageId) errs.languageId = "Language selection is required.";
+    if (!difficultyId) errs.difficultyId = "Difficulty selection is required.";
     
     if (audience === "student") {
       if (!classId) errs.classId = "Academic Class selection is required.";
@@ -317,22 +345,33 @@ export default function QuestionModal({
       image: (contentMode === "image" || contentMode === "mixed") ? explanationImage || "" : ""
     });
 
+    // Collect uploaded media IDs for atomic association
+    const mediaIds: string[] = [];
+    if (questionImageMediaId) mediaIds.push(questionImageMediaId);
+    if (explanationImageMediaId) mediaIds.push(explanationImageMediaId);
+    options.forEach(opt => {
+      if (opt.media_id) mediaIds.push(opt.media_id);
+    });
+
     const payload = {
       question_type: "single_choice" as QuestionType,
       session_type: sessionType,
+      mock_id: sessionType === "mock" ? (mockId || undefined) : undefined,
       statement: serializedStatement,
       explanation: serializedExplanation,
       language_id: languageId,
-      difficulty_id: metadata.difficulties[1]?.id || metadata.difficulties[0]?.id || "",
+      difficulty_id: difficultyId,
       marks,
       negative_marks: negativeMarks,
       options: options.map(opt => ({
         option_key: opt.option_key,
         option_text: (contentMode === "text" || contentMode === "mixed") ? opt.option_text.trim() : "",
         option_image_url: (contentMode === "image" || contentMode === "mixed") ? opt.option_image_url : null,
+        media_id: opt.media_id || null,
         is_correct: opt.is_correct,
         sort_order: opt.sort_order
       })),
+      media_ids: mediaIds,
       subject_id: audience === "student" ? subjectId : examSubjectId,
       topic_id: null,
       exam_id: audience === "aspirant" ? examCategoryId : null,
@@ -419,6 +458,10 @@ export default function QuestionModal({
                 setSessionType={setSessionType}
                 languageId={languageId}
                 setLanguageId={setLanguageId}
+                difficultyId={difficultyId}
+                setDifficultyId={setDifficultyId}
+                mockId={mockId}
+                setMockId={setMockId}
                 audience={audience}
                 setAudience={setAudience}
                 classId={classId}
@@ -449,7 +492,7 @@ export default function QuestionModal({
                 questionText={questionText}
                 setQuestionText={setQuestionText}
                 questionImage={questionImage}
-                setQuestionImage={setQuestionImage}
+                setQuestionImage={handleQuestionImageChange}
                 options={options}
                 handleOptionTextChange={handleOptionTextChange}
                 handleOptionImageChange={handleOptionImageChange}
@@ -457,7 +500,7 @@ export default function QuestionModal({
                 explanationText={explanationText}
                 setExplanationText={setExplanationText}
                 explanationImage={explanationImage}
-                setExplanationImage={setExplanationImage}
+                setExplanationImage={handleExplanationImageChange}
                 errors={errors}
                 hasAttemptedSubmit={hasAttemptedSubmit}
                 onClose={onClose}

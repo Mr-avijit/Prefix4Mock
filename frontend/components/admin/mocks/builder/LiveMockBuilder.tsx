@@ -956,6 +956,7 @@ export default function LiveMockBuilder({ initialMock, role }: LiveMockBuilderPr
           isOpen={isWizardModalOpen}
           onClose={() => setIsWizardModalOpen(false)}
           mockData={{
+            session_type: 'mock',
             title: formData.title,
             language: formData.language,
             target_role: formData.target_role,
@@ -964,7 +965,11 @@ export default function LiveMockBuilder({ initialMock, role }: LiveMockBuilderPr
             negative_marks: Number(formData.negative_marks),
             question_ids: mockList.map(m => m.id),
             questionsCount: mockList.length,
-          }}
+            class_id: formData.class_id || null,
+            subject_id: formData.subject_id || null,
+            exam_id: formData.exam_id || null,
+            category_id: formData.category_id || null,
+          } as any}
           role={role}
           onSuccess={() => {
             setIsWizardModalOpen(false);

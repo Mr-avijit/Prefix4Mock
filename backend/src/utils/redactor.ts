@@ -4,9 +4,9 @@
  * from log outputs, audit trails, and error payloads.
  */
 
-const SENSITIVE_KEY_REGEX = /^(email|phone|mobile|password|pass|app_password|secret|app_session_secret|jwt_access_secret|jwt_refresh_pepper|otp_hmac_secret|token|access_token|refresh_token|session_token|authorization|cookie|cookies|otp|otp_code|code|otp_hash|salt|pepper|dob|date_of_birth|dateofbirth|address|address_line|addressline|pincode|postal_code|postalcode)$/i;
+const SENSITIVE_KEY_REGEX = /^(email|phone|mobile|password|pass|app_password|secret|app_session_secret|jwt_access_secret|jwt_refresh_pepper|otp_hmac_secret|token|access_token|refresh_token|session_token|authorization|cookie|cookies|otp|otp_code|code|otp_hash|salt|pepper|dob|date_of_birth|dateofbirth|address|address_line|addressline|pincode|postal_code|postalcode|uploadurl|presignedurl|upload_url|presigned_url|secretaccesskey|accesskeyid)$/i;
 
-const PARTIAL_SENSITIVE_KEY_REGEX = /(password|secret|auth_token|access_token|refresh_token|session_secret|otp_hash)/i;
+const PARTIAL_SENSITIVE_KEY_REGEX = /(password|secret|auth_token|access_token|refresh_token|session_secret|otp_hash|presigned|uploadurl)/i;
 
 /**
  * Masks an email address: e.g. 'john.doe@example.com' -> 'jo***@example.com'
@@ -52,6 +52,12 @@ export function sanitizeString(val: string): string {
 
   // Redact passwords in connection strings: postgres://user:password@host
   sanitized = sanitized.replace(/(postgres(?:ql)?:\/\/[^:]+:)([^@]+)(@)/gi, "$1[REDACTED_PASSWORD]$3");
+
+  // Redact AWS / R2 presigned URL signature & credential parameters
+  sanitized = sanitized.replace(/([?&])X-Amz-Signature=[a-fA-F0-9]+/g, "$1X-Amz-Signature=[REDACTED]");
+  sanitized = sanitized.replace(/([?&])X-Amz-Credential=[^&\s"'`]+/g, "$1X-Amz-Credential=[REDACTED]");
+  sanitized = sanitized.replace(/([?&])X-Amz-Security-Token=[^&\s"'`]+/g, "$1X-Amz-Security-Token=[REDACTED]");
+  sanitized = sanitized.replace(/([?&])X-Amz-Date=[^&\s"'`]+/g, "$1X-Amz-Date=[REDACTED]");
 
   return sanitized;
 }
@@ -103,6 +109,8 @@ export function redactSensitiveData(data: any, seen = new WeakSet()): any {
           redactedObj[key] = typeof val === "string" ? maskEmail(val) : "[REDACTED_EMAIL]";
         } else if (key.toLowerCase().includes("phone") || key.toLowerCase().includes("mobile")) {
           redactedObj[key] = typeof val === "string" ? maskPhone(val) : "[REDACTED_PHONE]";
+        } else if (key.toLowerCase().includes("uploadurl") || key.toLowerCase().includes("presigned")) {
+          redactedObj[key] = typeof val === "string" ? (val.split("?")[0] + "?[REDACTED_QUERY]") : "[REDACTED_PRESIGNED_URL]";
         } else {
           redactedObj[key] = "[REDACTED]";
         }

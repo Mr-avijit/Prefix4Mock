@@ -9,25 +9,59 @@ import { SchoolService } from "../services/school.service";
 import { CouponService } from "../services/coupon.service";
 import { SubscriptionService } from "../services/subscription.service";
 import { AdminUsersService } from "../services/admin-users.service";
+import { StorageService } from "../services/storage.service";
+import { r2Client, R2_BUCKET } from "../config/r2";
+import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { AuthenticatedRequest } from "../types";
 import { sendSuccess, sendError } from "../utils/response";
 import { logger } from "../utils/logger";
 
 export class AdminController {
-  // ── Mocks Management ──
+  // ── Mocks & Sessions Management ──
+
+  static async getSessionSummary(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+      const result = await MockService.getSessionDashboardSummary({
+        userId: req.user.id,
+        role: req.user.role,
+      });
+      sendSuccess(res, result.summary);
+    } catch (err: any) {
+      logger.error("[AdminController.getSessionSummary] Error:", err.message || err);
+      sendError(res, err.message || "Failed to load session summary", 500);
+    }
+  }
 
   static async getMocks(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const status = (req.query.status as string) || "all";
+      const session_type = (req.query.session_type as string) || "all";
       const search = (req.query.search as string) || "";
+      const class_id = (req.query.class_id as string) || undefined;
+      const subject_id = (req.query.subject_id as string) || undefined;
+      const exam_category_id = (req.query.exam_category_id as string) || undefined;
+      const target_role = (req.query.target_role as string) || undefined;
+      const creator_role = (req.query.creator_role as string) || undefined;
+      const date = (req.query.date as string) || undefined;
       const page = parseInt((req.query.page as string) || "1", 10);
       const limit = parseInt((req.query.limit as string) || "10", 10);
 
       const result = await MockService.getMocksList({
         role: "admin",
         userId: req.user!.id,
+        session_type,
         status,
         search,
+        class_id,
+        subject_id,
+        exam_category_id,
+        target_role,
+        creator_role,
+        date,
         page,
         limit,
       });
@@ -75,11 +109,26 @@ export class AdminController {
   static async updateMock(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const { id } = req.params;
-      const updated = await MockService.updateMock(id, req.body);
-      sendSuccess(res, { mock: updated }, "Mock updated successfully");
+      const updated = await MockService.updateMock(id, {
+        ...req.body,
+        updated_by: req.user!.id,
+        user_role: "admin",
+      });
+      sendSuccess(res, { mock: updated }, "Session updated successfully");
     } catch (err: any) {
       logger.error("[AdminController.updateMock] Error:", err.message || err);
-      sendError(res, err.message || "Failed to update mock", 500);
+      sendError(res, err.message || "Failed to update session", 500);
+    }
+  }
+
+  static async deleteMock(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { id } = req.params;
+      await MockService.deleteMock(id, req.user!.id, "admin");
+      sendSuccess(res, { success: true }, "Session deleted successfully");
+    } catch (err: any) {
+      logger.error("[AdminController.deleteMock] Error:", err.message || err);
+      sendError(res, err.message || "Failed to delete session", 500);
     }
   }
 
@@ -1074,7 +1123,6 @@ export class AdminController {
 
   static async uploadMedia(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
-      const adminClient = getAdminClient();
       const { base64Data, fileName, mimeType } = req.body;
 
       if (!base64Data || !fileName) {
@@ -1082,9 +1130,42 @@ export class AdminController {
         return;
       }
 
-      const fileExt = fileName.split(".").pop();
-      const filePath = `questions/${Date.now()}_${Math.random().toString(36).substring(2, 9)}.${fileExt}`;
+      const fileExt = fileName.split(".").pop() || "png";
       const buffer = Buffer.from(base64Data, "base64");
+      const storageKey = StorageService.generateStorageKey("general", `.${fileExt}`);
+
+      if (StorageService.isConfigured()) {
+        const putCmd = new PutObjectCommand({
+          Bucket: R2_BUCKET,
+          Key: storageKey,
+          Body: buffer,
+          ContentType: mimeType || "image/png",
+        });
+        await r2Client.send(putCmd);
+
+        const downloadInfo = await StorageService.generateDownloadUrl({ key: storageKey });
+
+        const media = await prisma.question_media.create({
+          data: {
+            media_type: "image",
+            storage_key: storageKey,
+            public_url: downloadInfo.downloadUrl,
+            mime_type: mimeType || "image/png",
+            file_size: BigInt(buffer.length),
+            created_by: req.user?.id || null,
+          },
+        });
+
+        sendSuccess(res, {
+          url: downloadInfo.downloadUrl,
+          storageKey,
+          id: media.id,
+        }, "Media uploaded successfully to R2");
+        return;
+      }
+
+      const adminClient = getAdminClient();
+      const filePath = `questions/${Date.now()}_${Math.random().toString(36).substring(2, 9)}.${fileExt}`;
 
       const { error } = await adminClient.storage
         .from("question-media")

@@ -22,13 +22,15 @@ adminRouter.patch("/users/:id/status", AdminController.updateUserStatus);
 adminRouter.delete("/users/:id", AdminController.deleteUser);
 adminRouter.post("/users/:id/approval", AdminController.approveUser);
 
-// Mocks
+// Mocks & Live Sessions
+adminRouter.get("/mocks/summary", AdminController.getSessionSummary);
 adminRouter.get("/mocks", AdminController.getMocks);
 adminRouter.post("/mocks", AdminController.createMock);
 adminRouter.get("/mocks/approval", AdminController.getPendingApprovalsCount);
 adminRouter.post("/mocks/approval", AdminController.handleMockApproval);
 adminRouter.get("/mocks/:id", AdminController.getMockById);
 adminRouter.put("/mocks/:id", AdminController.updateMock);
+adminRouter.delete("/mocks/:id", AdminController.deleteMock);
 adminRouter.get("/mocks/:id/control-room", AdminController.getControlRoom);
 adminRouter.post("/mocks/:id/control-room", AdminController.postControlRoom);
 adminRouter.get("/mocks/:id/analytics", AdminController.getMockAnalytics);
