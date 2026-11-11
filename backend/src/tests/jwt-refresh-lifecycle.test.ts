@@ -201,8 +201,14 @@ async function runJwtRefreshLifecycleTests() {
     // ─────────────────────────────────────────────────────────────
     console.log("\n🔹 Test Suite 4: Refresh Token Reuse Detection & Family Revocation (RFC 6749 / 6819)");
 
-    // Attacker attempts to replay R1 (which was already rotated)
-    console.log("  ⚠️ Replaying previously rotated refresh token R1 to simulate token theft...");
+    // Attacker attempts to replay R1 (outside the 60s concurrent grace window)
+    console.log("  ⚠️ Replaying previously rotated refresh token R1 outside 60s grace window to simulate token theft...");
+    await adminClient
+      .from("user_sessions")
+      .update({ last_rotated_at: new Date(Date.now() - 75_000).toISOString() })
+      .eq("id", session1.sessionId);
+    (SessionService as any).recentRotationCache?.clear();
+
     const reuseAttempt = await SessionService.rotateRefreshToken(session1.refreshToken, {
       ip: "203.0.113.195", // Malicious external IP
       headers: { "user-agent": "Attacker-Agent/1.0" },

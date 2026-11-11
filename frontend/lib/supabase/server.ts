@@ -192,18 +192,25 @@ export async function getAuthenticatedUser(): Promise<ServerAuthUser | null> {
         const payload = JSON.parse(payloadJson);
 
         // Verify cryptographic signature against configured secrets
-        const dataToVerify = `${headerB64}.${payloadB64}`;
         let isSignatureValid = false;
-
-        for (const secret of secrets) {
-          const expectedSig = crypto
-            .createHmac("sha256", secret)
-            .update(dataToVerify)
-            .digest("base64url");
-          if (crypto.timingSafeEqual(Buffer.from(sigB64), Buffer.from(expectedSig))) {
-            isSignatureValid = true;
-            break;
+        if (secrets.length > 0) {
+          const dataToVerify = `${headerB64}.${payloadB64}`;
+          for (const secret of secrets) {
+            const expectedSig = crypto
+              .createHmac("sha256", secret)
+              .update(dataToVerify)
+              .digest("base64url");
+            if (crypto.timingSafeEqual(Buffer.from(sigB64), Buffer.from(expectedSig))) {
+              isSignatureValid = true;
+              break;
+            }
           }
+        }
+
+        // STRICT SECURITY: Decoding an unverified JWT is NEVER treated as cryptographic authentication.
+        // If signature fails or secrets are missing, reject immediately.
+        if (!isSignatureValid) {
+          return null;
         }
 
         const isNotExpired = !payload.exp || payload.exp * 1000 > Date.now();
@@ -215,11 +222,11 @@ export async function getAuthenticatedUser(): Promise<ServerAuthUser | null> {
             id: payload.sub,
             email: payload.email || "",
             phone: null,
-            role: payload.role || "student",
+            role: payload.role || cookieStore.get("app_user_role")?.value || "student",
             accountStatus: payload.accountStatus || "active",
             onboardingCompleted: Boolean(payload.onboardingCompleted),
             user_metadata: {
-              role: payload.role,
+              role: payload.role || cookieStore.get("app_user_role")?.value,
               account_status: payload.accountStatus,
               onboarding_completed: payload.onboardingCompleted,
             },
@@ -231,24 +238,33 @@ export async function getAuthenticatedUser(): Promise<ServerAuthUser | null> {
     }
   }
 
-  // 4. If access token is expired or missing, attempt transparent refresh using app_refresh_token
+  // 4. In Server Action / Route Handler context where token was completely absent,
+  // allow refresh ONLY if cookies can be safely modified (strictly avoids Server Component read-only trap)
   const refreshToken = cookieStore.get("app_refresh_token")?.value;
   if (refreshToken) {
     try {
-      const backendOrigin = getCanonicalBackendOrigin();
-      const res = await fetch(`${backendOrigin}/api/auth/refresh`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refreshToken }),
-        cache: "no-store",
-      });
+      let isWritable = false;
+      try {
+        cookieStore.set("__auth_test_write", "1", { maxAge: 1 });
+        cookieStore.delete("__auth_test_write");
+        isWritable = true;
+      } catch {
+        isWritable = false;
+      }
 
-      if (res.ok) {
-        const json = await res.json();
-        const data = json.data;
-        if (data?.accessToken && data?.user) {
-          // Update cookieStore with new access token and rotated refresh token
-          try {
+      if (isWritable) {
+        const backendOrigin = getCanonicalBackendOrigin();
+        const res = await fetch(`${backendOrigin}/api/auth/refresh`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refreshToken }),
+          cache: "no-store",
+        });
+
+        if (res.ok) {
+          const json = await res.json();
+          const data = json.data;
+          if (data?.accessToken && data?.user) {
             cookieStore.set("app_access_token", data.accessToken, {
               httpOnly: true,
               secure: process.env.NODE_ENV === "production",
@@ -272,23 +288,30 @@ export async function getAuthenticatedUser(): Promise<ServerAuthUser | null> {
                 maxAge: 7 * 24 * 60 * 60,
               });
             }
-          } catch (_) {
-            // Read-only cookie context in some Server Component phases
-          }
+            if (data.user?.role) {
+              cookieStore.set("app_user_role", data.user.role, {
+                httpOnly: false,
+                secure: process.env.NODE_ENV === "production",
+                sameSite: "lax",
+                path: "/",
+                maxAge: 7 * 24 * 60 * 60,
+              });
+            }
 
-          return {
-            id: data.user.id,
-            email: data.user.email || "",
-            phone: null,
-            role: data.user.role || "student",
-            accountStatus: data.user.accountStatus || "active",
-            onboardingCompleted: Boolean(data.user.onboardingCompleted),
-            user_metadata: {
+            return {
+              id: data.user.id,
+              email: data.user.email || "",
+              phone: null,
               role: data.user.role,
-              account_status: data.user.accountStatus,
-              onboarding_completed: data.user.onboardingCompleted,
-            },
-          };
+              accountStatus: data.user.accountStatus || "active",
+              onboardingCompleted: Boolean(data.user.onboardingCompleted),
+              user_metadata: {
+                role: data.user.role,
+                account_status: data.user.accountStatus,
+                onboarding_completed: data.user.onboardingCompleted,
+              },
+            };
+          }
         }
       }
     } catch (_) {

@@ -20,6 +20,7 @@ export function RoleGuard({ allowedRole, children }: RoleGuardProps) {
     isExpert,
     isStudent,
     isAspirant,
+    activeRole,
     isLoading,
     isInitializing,
     roles
@@ -35,6 +36,7 @@ export function RoleGuard({ allowedRole, children }: RoleGuardProps) {
 
   // Resolve what the user's primary/actual dashboard path should be if they are on the wrong one
   const getCorrectDashboardPath = (): string => {
+    if (activeRole) return `/${activeRole}/dashboard`;
     if (isAdmin) return "/admin/dashboard";
     if (isExpert) return "/expert/dashboard";
     if (isAspirant) return "/aspirant/dashboard";

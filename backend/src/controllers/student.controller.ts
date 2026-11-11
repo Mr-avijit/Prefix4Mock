@@ -2,6 +2,7 @@ import { Response } from "express";
 import { query } from "../config/db";
 import { getAdminClient } from "../config/supabase";
 import { SubscriptionService } from "../services/subscription.service";
+import { QuizKeyService } from "../services/quiz-key.service";
 import { AuthenticatedRequest } from "../types";
 import { sendSuccess, sendError } from "../utils/response";
 import { logger } from "../utils/logger";
@@ -383,6 +384,7 @@ export class StudentController {
 
   /**
    * GET /api/student/mocks/available
+   * Supports ?session_type=mock|quiz|all & ?status=live|scheduled|all
    */
   static async getAvailableMocks(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
@@ -392,20 +394,78 @@ export class StudentController {
       }
       const adminClient = getAdminClient();
       const userRole = (req.user.role || "student").toLowerCase();
+      const { session_type, status } = req.query;
 
-      const { data: mocks, error } = await adminClient
+      let query = adminClient
         .from("mocks")
-        .select("id, mock_code, title, description, duration_seconds, total_marks, negative_marks, target_role")
-        .eq("status", "live")
-        .in("target_role", [userRole, "all"])
-        .order("created_at", { ascending: false });
+        .select(`
+          id, mock_code, title, description, session_type, status,
+          duration_seconds, est_duration_mins, total_marks, negative_marks,
+          target_role, difficulty_level, scheduled_at, starts_at, ends_at,
+          visibility, instructions,
+          classes:class_id(id, name),
+          subjects:subject_id(id, name)
+        `);
+
+      if (status && status !== "all") {
+        query = query.eq("status", status);
+      } else {
+        query = query.in("status", ["live", "scheduled"]);
+      }
+
+      if (session_type && session_type !== "all") {
+        query = query.eq("session_type", session_type);
+      }
+
+      query = query.in("target_role", [userRole, "all"]).order("created_at", { ascending: false });
+
+      const { data: mocks, error } = await query;
 
       if (error) {
         sendError(res, error.message, 500);
         return;
       }
 
-      sendSuccess(res, { mocks: mocks || [] });
+      // Fetch user's registered sessions
+      const mockIds = (mocks || []).map((m: any) => m.id);
+      let registeredMockIds = new Set<string>();
+      if (mockIds.length > 0) {
+        const { data: registrations } = await adminClient
+          .from("session_registrations")
+          .select("mock_id")
+          .eq("user_id", req.user.id)
+          .in("mock_id", mockIds);
+
+        if (registrations) {
+          registeredMockIds = new Set(registrations.map((r: any) => r.mock_id));
+        }
+      }
+
+      // Check existing active test sessions
+      const activeSessionMap: Record<string, string> = {};
+      if (mockIds.length > 0) {
+        const { data: activeSessions } = await adminClient
+          .from("test_sessions")
+          .select("id, mock_id")
+          .eq("user_id", req.user.id)
+          .in("mock_id", mockIds)
+          .in("status", ["created", "active", "paused"]);
+
+        if (activeSessions) {
+          activeSessions.forEach((s: any) => {
+            activeSessionMap[s.mock_id] = s.id;
+          });
+        }
+      }
+
+      const enhancedMocks = (mocks || []).map((m: any) => ({
+        ...m,
+        is_registered: registeredMockIds.has(m.id),
+        active_session_id: activeSessionMap[m.id] || null,
+        requires_entry_key: m.session_type === "quiz",
+      }));
+
+      sendSuccess(res, { mocks: enhancedMocks });
     } catch (err: any) {
       logger.error("[getAvailableMocks] Error:", err.message || err);
       sendError(res, "Failed to load available mocks", 500);
@@ -413,7 +473,145 @@ export class StudentController {
   }
 
   /**
+   * GET /api/student/mocks/:mockId/details
+   * Returns pre-exam session metadata, rules, registration status
+   */
+  static async getSessionDetailsBeforeStart(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+      const { mockId } = req.params;
+      const adminClient = getAdminClient();
+      const userRole = (req.user.role || "student").toLowerCase();
+
+      const { data: mock, error } = await adminClient
+        .from("mocks")
+        .select(`
+          id, mock_code, title, description, session_type, status,
+          duration_seconds, est_duration_mins, total_marks, negative_marks,
+          target_role, difficulty_level, scheduled_at, starts_at, ends_at,
+          visibility, instructions,
+          classes:class_id(id, name),
+          subjects:subject_id(id, name)
+        `)
+        .eq("id", mockId)
+        .maybeSingle();
+
+      if (error || !mock) {
+        sendError(res, "Session not found", 404);
+        return;
+      }
+
+      if (mock.target_role !== userRole && mock.target_role !== "all") {
+        sendError(res, "Unauthorized to access this session", 403);
+        return;
+      }
+
+      // Check registration status
+      const { data: registration } = await adminClient
+        .from("session_registrations")
+        .select("id, registered_at, status")
+        .eq("mock_id", mockId)
+        .eq("user_id", req.user.id)
+        .maybeSingle();
+
+      // Check existing active session
+      const { data: existingSession } = await adminClient
+        .from("test_sessions")
+        .select("id, status, started_at")
+        .eq("mock_id", mockId)
+        .eq("user_id", req.user.id)
+        .in("status", ["created", "active", "paused"])
+        .maybeSingle();
+
+      // Count questions
+      const { count: questionCount } = await adminClient
+        .from("mock_questions")
+        .select("question_id", { count: "exact", head: true })
+        .eq("mock_id", mockId);
+
+      sendSuccess(res, {
+        session: {
+          ...mock,
+          is_registered: !!registration,
+          registration_status: registration?.status || null,
+          active_session_id: existingSession?.id || null,
+          requires_entry_key: mock.session_type === "quiz",
+          question_count: questionCount || 0,
+        },
+      });
+    } catch (err: any) {
+      logger.error("[getSessionDetailsBeforeStart] Error:", err.message || err);
+      sendError(res, "Failed to load session details", 500);
+    }
+  }
+
+  /**
+   * POST /api/student/mocks/:mockId/register
+   * Pre-registers a participant for an upcoming or live session
+   */
+  static async registerForSession(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+      const { mockId } = req.params;
+      const adminClient = getAdminClient();
+      const userRole = (req.user.role || "student").toLowerCase();
+
+      const { data: mock, error } = await adminClient
+        .from("mocks")
+        .select("id, status, target_role, session_type")
+        .eq("id", mockId)
+        .maybeSingle();
+
+      if (error || !mock) {
+        sendError(res, "Session not found", 404);
+        return;
+      }
+
+      if (mock.target_role !== userRole && mock.target_role !== "all") {
+        sendError(res, "You are not eligible for this session category", 403);
+        return;
+      }
+
+      if (!["scheduled", "live"].includes(mock.status)) {
+        sendError(res, "Registration is not available for this session status", 400);
+        return;
+      }
+
+      const { data: reg, error: regErr } = await adminClient
+        .from("session_registrations")
+        .upsert(
+          {
+            mock_id: mockId,
+            user_id: req.user.id,
+            status: "registered",
+            registered_at: new Date().toISOString(),
+          },
+          { onConflict: "mock_id,user_id" }
+        )
+        .select()
+        .single();
+
+      if (regErr) {
+        sendError(res, "Failed to register for session", 500);
+        return;
+      }
+
+      sendSuccess(res, { registration: reg }, "Successfully registered for session");
+    } catch (err: any) {
+      logger.error("[registerForSession] Error:", err.message || err);
+      sendError(res, "Failed to register for session", 500);
+    }
+  }
+
+  /**
    * POST /api/student/mocks/start
+   * Atomically verifies Quiz Entry Key (if Quiz), enforces rate-limiting, and creates test session
    */
   static async startMock(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
@@ -421,7 +619,7 @@ export class StudentController {
         sendError(res, "Unauthorized", 401);
         return;
       }
-      const { mockId } = req.body;
+      const { mockId, entryKey } = req.body;
       if (!mockId) {
         sendError(res, "Missing mockId parameter", 400);
         return;
@@ -429,40 +627,85 @@ export class StudentController {
 
       const adminClient = getAdminClient();
       const userRole = (req.user.role || "student").toLowerCase();
+      const clientIp = (req.ip || req.headers?.["x-forwarded-for"]?.toString() || "127.0.0.1").split(",")[0].trim();
 
-      // Check mock
+      // 1. Fetch Mock session
       const { data: mock, error: mockErr } = await adminClient
         .from("mocks")
-        .select("id, status, target_role, duration_seconds")
+        .select("id, status, target_role, duration_seconds, session_type, visibility")
         .eq("id", mockId)
         .maybeSingle();
 
       if (mockErr || !mock) {
-        sendError(res, "Mock exam not found", 404);
+        sendError(res, "Session not found", 404);
         return;
       }
       if (mock.status !== "live") {
-        sendError(res, "Selected mock is not live or available", 400);
+        sendError(res, "Selected session is not currently live or active", 400);
         return;
       }
       if (mock.target_role !== userRole && mock.target_role !== "all") {
-        sendError(res, "Unauthorized to access this mock category", 403);
+        sendError(res, "Unauthorized to access this session category", 403);
         return;
       }
 
-      // Check subscription
-      let entitlement = null;
-      try {
-        entitlement = await SubscriptionService.getSubscriptionEntitlement(req.user.id);
-      } catch (e: any) {
-        logger.error("[startMock] Entitlement check failed:", e.message);
-      }
-      if (!entitlement || !entitlement.hasPremiumAccess) {
-        sendError(res, "You must have an active subscription or free trial to attempt mock exams.", 402);
-        return;
+      // 2. Quiz Session: Mandatory Entry Key Verification & Distributed Rate Limiting
+      if (mock.session_type === "quiz") {
+        if (!entryKey || typeof entryKey !== "string" || entryKey.trim().length === 0) {
+          sendError(res, "Entry Key is required to participate in this Quiz session.", 400);
+          return;
+        }
+
+        const verifyResult = await QuizKeyService.verifyKey(mockId, entryKey, req.user.id, clientIp);
+        if (verifyResult.locked) {
+          res.status(429).json({
+            success: false,
+            error: verifyResult.error,
+            locked: true,
+            lockedUntil: verifyResult.lockedUntil,
+          });
+          return;
+        }
+        if (!verifyResult.valid) {
+          res.status(403).json({
+            success: false,
+            error: verifyResult.error,
+            attemptsRemaining: verifyResult.attemptsRemaining,
+          });
+          return;
+        }
+
+        // Auto-register upon successful key verification
+        try {
+          await adminClient.from("session_registrations").upsert(
+            {
+              mock_id: mockId,
+              user_id: req.user.id,
+              status: "registered",
+              registered_at: new Date().toISOString(),
+            },
+            { onConflict: "mock_id,user_id" }
+          );
+        } catch (regErr) {
+          logger.warn("[startMock] Auto-registration error:", regErr);
+        }
       }
 
-      // Check duplicate ongoing session
+      // 3. Subscription check: Only required for private / premium sessions
+      if (mock.visibility === "private") {
+        let entitlement = null;
+        try {
+          entitlement = await SubscriptionService.getSubscriptionEntitlement(req.user.id);
+        } catch (e: any) {
+          logger.error("[startMock] Entitlement check failed:", e.message);
+        }
+        if (!entitlement || !entitlement.hasPremiumAccess) {
+          sendError(res, "You must have an active subscription or free trial to attempt mock exams.", 402);
+          return;
+        }
+      }
+
+      // 4. Check duplicate ongoing session
       const { data: existingSession } = await adminClient
         .from("test_sessions")
         .select("id, status")
@@ -481,7 +724,7 @@ export class StudentController {
         return;
       }
 
-      // Prior attempts count
+      // 5. Prior attempts count
       const { count: priorAttemptsCount } = await adminClient
         .from("test_sessions")
         .select("id", { count: "exact", head: true })
@@ -560,17 +803,34 @@ export class StudentController {
         return;
       }
 
-      // Upsert into session_responses
-      await adminClient.from("session_responses").upsert(
-        {
-          session_id: sessionId,
-          question_id: questionId,
-          selected_options: selectedOptionIds,
-          time_spent_seconds: timeSpentSeconds || 0,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "session_id,question_id" }
-      );
+      // Upsert into canonical relational table: public.test_answers
+      const { data: existingAnswer } = await adminClient
+        .from("test_answers")
+        .select("id")
+        .eq("session_id", sessionId)
+        .eq("question_id", questionId)
+        .maybeSingle();
+
+      if (existingAnswer) {
+        await adminClient
+          .from("test_answers")
+          .update({
+            selected_option_ids: selectedOptionIds,
+            time_spent_seconds: timeSpentSeconds || 0,
+            answered_at: new Date().toISOString(),
+          })
+          .eq("id", existingAnswer.id);
+      } else {
+        await adminClient
+          .from("test_answers")
+          .insert({
+            session_id: sessionId,
+            question_id: questionId,
+            selected_option_ids: selectedOptionIds,
+            time_spent_seconds: timeSpentSeconds || 0,
+            answered_at: new Date().toISOString(),
+          });
+      }
 
       // Update snapshot on test_sessions
       const currentAnswers = (session.answers_snapshot as any) || {};
@@ -727,27 +987,33 @@ export class StudentController {
         correctOptionMap[opt.question_id].push(opt.id);
       });
 
-      // Fetch user's saved responses
-      const { data: userResponses } = await adminClient
-        .from("session_responses")
-        .select("question_id, selected_options")
+      // Fetch user's saved responses: from answers_snapshot AND test_answers
+      const responseMap: Record<string, string[]> = { ...((session.answers_snapshot as any) || {}) };
+
+      const { data: userAnswers } = await adminClient
+        .from("test_answers")
+        .select("question_id, selected_option_ids")
         .eq("session_id", sessionId);
 
-      const responseMap: Record<string, string[]> = {};
-      (userResponses || []).forEach((r: any) => {
-        responseMap[r.question_id] = r.selected_options || [];
+      (userAnswers || []).forEach((a: any) => {
+        if (a.selected_option_ids && Array.isArray(a.selected_option_ids) && a.selected_option_ids.length > 0) {
+          responseMap[a.question_id] = a.selected_option_ids;
+        }
       });
 
-      // Calculate score
+      // Calculate score and update each test_answers record
       let correctCount = 0;
       let incorrectCount = 0;
       let unansweredCount = 0;
       let calculatedScore = 0;
 
-      questionIds.forEach((qId) => {
+      for (const qId of questionIds) {
         const userSelected = responseMap[qId] || [];
         const correctOnes = correctOptionMap[qId] || [];
         const rule = questionRules[qId] || { marks: 1.0, negative_marks: 0.25 };
+
+        let isCorrect = false;
+        let marksAwarded = 0;
 
         if (!userSelected || userSelected.length === 0) {
           unansweredCount++;
@@ -758,13 +1024,49 @@ export class StudentController {
 
           if (isExactMatch) {
             correctCount++;
+            marksAwarded = rule.marks;
             calculatedScore += rule.marks;
+            isCorrect = true;
           } else {
             incorrectCount++;
+            marksAwarded = -rule.negative_marks;
             calculatedScore -= rule.negative_marks;
           }
         }
-      });
+
+        // Update or insert test_answers
+        try {
+          const { data: ansRecord } = await adminClient
+            .from("test_answers")
+            .select("id")
+            .eq("session_id", sessionId)
+            .eq("question_id", qId)
+            .maybeSingle();
+
+          if (ansRecord) {
+            await adminClient
+              .from("test_answers")
+              .update({
+                is_correct: isCorrect,
+                marks_awarded: marksAwarded,
+                selected_option_ids: userSelected,
+              })
+              .eq("id", ansRecord.id);
+          } else if (userSelected.length > 0) {
+            await adminClient
+              .from("test_answers")
+              .insert({
+                session_id: sessionId,
+                question_id: qId,
+                is_correct: isCorrect,
+                marks_awarded: marksAwarded,
+                selected_option_ids: userSelected,
+              });
+          }
+        } catch (ansErr) {
+          logger.warn(`[submitMock] Error updating test_answer for question ${qId}:`, ansErr);
+        }
+      }
 
       const finalScore = Math.max(0, calculatedScore);
       const attemptedCount = correctCount + incorrectCount;
@@ -1056,16 +1358,58 @@ export class StudentController {
         options: optionsByQ[q.id] || [],
       }));
 
+      // Fetch mock metadata if available
+      let mockInfo: any = {
+        id: session.mock_id || session.id,
+        title: session.mock_session_type === "open" ? "Open Practice Mock" : "Mock Session",
+        duration_seconds: session.time_limit_seconds || 3600,
+        total_marks: 100,
+        negative_marks: 0,
+        instructions: null,
+      };
+
+      if (session.mock_id) {
+        const { data: mockData } = await adminClient
+          .from("mocks")
+          .select("id, title, duration_seconds, total_marks, negative_marks, instructions, session_type")
+          .eq("id", session.mock_id)
+          .maybeSingle();
+        if (mockData) {
+          mockInfo = mockData;
+        }
+      }
+
+      // Merge saved answers from answers_snapshot and test_answers
+      const answersMap: Record<string, string[]> = { ...((session.answers_snapshot as any) || {}) };
+      const { data: testAnswers } = await adminClient
+        .from("test_answers")
+        .select("question_id, selected_option_ids")
+        .eq("session_id", sessionId);
+
+      (testAnswers || []).forEach((a: any) => {
+        if (a.selected_option_ids && Array.isArray(a.selected_option_ids) && a.selected_option_ids.length > 0) {
+          answersMap[a.question_id] = a.selected_option_ids;
+        }
+      });
+
       sendSuccess(res, {
         state: "running",
         mock_session_type: session.mock_session_type,
         time_remaining: timeRemaining,
         questions: sanitizedQuestions,
-        answers: session.answers_snapshot || {},
+        answers: answersMap,
         review_flags: session.review_flags || [],
         visited_questions: session.visited_questions || [],
         question_timings: session.question_timings || {},
         current_question_id: session.current_question_id || (sanitizedQuestions[0]?.id ?? null),
+        mock: mockInfo,
+        session: {
+          id: session.id,
+          mockId: session.mock_id,
+          status: session.status,
+          timeRemainingSeconds: timeRemaining,
+          answers: answersMap,
+        },
       });
     } catch (err: any) {
       logger.error("[getSessionDetails] Error:", err.message || err);

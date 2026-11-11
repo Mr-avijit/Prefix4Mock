@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, use } from 'react';
 import LiveMockBuilder from '@/components/admin/mocks/builder/LiveMockBuilder';
+import QuizSessionBuilder from '@/components/admin/mocks/builder/QuizSessionBuilder';
 import { LiveMock } from '@/types/mock';
 
 export default function ExpertEditMockPage({ params }: { params: Promise<{ id: string }> }) {
@@ -12,13 +13,14 @@ export default function ExpertEditMockPage({ params }: { params: Promise<{ id: s
   useEffect(() => {
     async function fetchMock() {
       try {
-        const res = await fetch(`/api/admin/mocks/${id}`);
+        const res = await fetch(`/api/expert/mocks/${id}`);
         if (res.ok) {
-          const data = await res.json();
-          setMock(data.mock);
+          const json = await res.json();
+          const data = json.data || json;
+          setMock(data.mock || data);
         }
       } catch (err) {
-        console.error('Failed to load mock', err);
+        console.error('Failed to load expert mock', err);
       } finally {
         setLoading(false);
       }
@@ -26,8 +28,12 @@ export default function ExpertEditMockPage({ params }: { params: Promise<{ id: s
     fetchMock();
   }, [id]);
 
-  if (loading) return <div className="p-12 text-center text-xs text-slate-400">Loading Live Mock...</div>;
-  if (!mock) return <div className="p-12 text-center text-xs text-red-500">Live Mock test not found.</div>;
+  if (loading) return <div className="p-12 text-center text-xs text-slate-400">Loading Session...</div>;
+  if (!mock) return <div className="p-12 text-center text-xs text-red-500">Session not found or access restricted.</div>;
+
+  if (mock.session_type === 'quiz') {
+    return <QuizSessionBuilder role="expert" initialQuiz={mock} />;
+  }
 
   return (
     <div className="p-6">

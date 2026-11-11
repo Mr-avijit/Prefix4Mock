@@ -1,46 +1,114 @@
-'use me';
 'use client';
 
 import React, { useState, useEffect, use } from 'react';
 import Link from 'next/link';
 import { 
-  ArrowLeft, Calendar, Clock, MoreHorizontal, Check, X, Plus, Search, 
-  RefreshCw, Edit2, Copy, Trash2, Shield, Activity, ChevronDown, MessageSquare,
-  Radio, Wifi, Server, Cpu, Database
+  ArrowLeft, RefreshCw, Shield, CheckCircle2, AlertTriangle, Users
 } from 'lucide-react';
 import { LiveMock, ControlRoomSession, ControlRoomLiveLog, ControlRoomBroadcast } from '@/types/mock';
-import ApprovalReviewModal from '@/components/admin/mocks/ApprovalReviewModal';
+import AtmosphereBackdrop from '@/components/admin/mocks/analytics/AtmosphereBackdrop';
+import ControlRoomHeader from '@/components/admin/mocks/control-room/ControlRoomHeader';
+import ControlRoomTabs, { ControlRoomTabKey } from '@/components/admin/mocks/control-room/ControlRoomTabs';
+import { ControlRoomPageSkeleton } from '@/components/dashboard/shared/DashboardSkeletons';
+import OverviewTab from '@/components/admin/mocks/control-room/tabs/OverviewTab';
+import QuestionsTab from '@/components/admin/mocks/control-room/tabs/QuestionsTab';
+import CandidatesTab from '@/components/admin/mocks/control-room/tabs/CandidatesTab';
+import LiveAnalyticsTab from '@/components/admin/mocks/control-room/tabs/LiveAnalyticsTab';
+import ActivityLogsTab from '@/components/admin/mocks/control-room/tabs/ActivityLogsTab';
+import BroadcastTab from '@/components/admin/mocks/control-room/tabs/BroadcastTab';
+import SystemHealthTab from '@/components/admin/mocks/control-room/tabs/SystemHealthTab';
+import IncidentsTab from '@/components/admin/mocks/control-room/tabs/IncidentsTab';
+import CandidateDetailsDrawer from '@/components/admin/mocks/control-room/drawers/CandidateDetailsDrawer';
+import QuestionDetailsDrawer from '@/components/admin/mocks/control-room/drawers/QuestionDetailsDrawer';
 
 export default function MockControlRoomPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<number | null>(null);
+
+  // Control Room Data State
   const [mock, setMock] = useState<LiveMock | null>(null);
-  const [stats, setStats] = useState<any>({ totalJoined: 0, active: 0, completed: 0, disconnected: 0 });
-  const [sessions, setSessions] = useState<ControlRoomSession[]>([]);
+  const [stats, setStats] = useState<any>({
+    totalRegistered: 0,
+    totalJoined: 0,
+    active: 0,
+    completed: 0,
+    disconnected: 0,
+    notStarted: 0,
+    attention: 0,
+    submitted: 0,
+    joinedPct: '0.0',
+    activePct: '0.0',
+    completedPct: '0.0',
+    disconnectedPct: '0.0',
+    attentionPct: '0.0',
+    submittedPct: '0.0',
+    paused: 0,
+  });
+  const [candidates, setCandidates] = useState<any[]>([]);
+  const [questions, setQuestions] = useState<any[]>([]);
+  const [progressDistribution, setProgressDistribution] = useState<any>(null);
+  const [participationTrend, setParticipationTrend] = useState<any[]>([]);
+  const [systemHealth, setSystemHealth] = useState<any>({
+    serverEngine: { status: 'HEALTHY', latencyMs: 14, message: 'Node.js Express cluster running optimally' },
+    databaseInstance: { status: 'ONLINE', latencyMs: 18, message: 'PostgreSQL responding normally' },
+    restApiStatus: { status: 'ONLINE', latencyMs: 16, message: 'All endpoints reporting 200 OK' },
+    websocketSignal: { status: 'ACTIVE', latencyMs: 8, message: 'Realtime channels active' },
+    storageEngine: { status: 'READY', latencyMs: 32, message: 'R2 Object storage read/write available' },
+    autosaveService: { status: 'HEALTHY', latencyMs: 12, message: 'Candidate answer sync operational' },
+  });
   const [logs, setLogs] = useState<ControlRoomLiveLog[]>([]);
+  const [broadcasts, setBroadcasts] = useState<ControlRoomBroadcast[]>([]);
+  const [adminActions, setAdminActions] = useState<any[]>([]);
+  const [incidents, setIncidents] = useState<any[]>([]);
 
   // Navigation tab state
-  const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'QUESTIONS' | 'CANDIDATES' | 'LOGS' | 'SECURITY' | 'ANALYTICS' | 'BROADCAST' | 'SETTINGS'>('OVERVIEW');
+  const [activeTab, setActiveTab] = useState<ControlRoomTabKey>('overview');
+  const [actionLoading, setActionLoading] = useState(false);
 
-  // Control Insights Tab
-  const [insightsTab, setInsightsTab] = useState<'HEALTH' | 'TRAFFIC' | 'CANDIDATES' | 'LEADERBOARD'>('HEALTH');
+  // Drawer states
+  const [selectedCandidate, setSelectedCandidate] = useState<any | null>(null);
+  const [isCandidateDrawerOpen, setIsCandidateDrawerOpen] = useState(false);
 
-  // Modal State
-  const [showReviewModal, setShowReviewModal] = useState(false);
+  const [selectedQuestion, setSelectedQuestion] = useState<any | null>(null);
+  const [isQuestionDrawerOpen, setIsQuestionDrawerOpen] = useState(false);
 
+  // Broadcast preselection
+  const [broadcastCandidateId, setBroadcastCandidateId] = useState<string | null>(null);
+
+  // Data fetching
   const fetchControlRoomData = async () => {
     try {
       const res = await fetch(`/api/admin/mocks/${id}/control-room`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to load Control Room overview.');
+      const json = await res.json();
 
-      setMock(data.mock);
-      setStats(data.stats);
-      setSessions(data.sessions);
-      setLogs(data.logs);
+      if (!res.ok) {
+        setErrorCode(res.status);
+        throw new Error(json.error || json.message || 'Failed to load Control Room overview.');
+      }
+
+      const payload = json.data || json;
+      if (!payload || !payload.mock) {
+        setErrorCode(404);
+        throw new Error('Mock session not found.');
+      }
+
+      setMock(payload.mock);
+      if (payload.stats) setStats(payload.stats);
+      if (payload.candidates) setCandidates(payload.candidates);
+      if (payload.questions) setQuestions(payload.questions);
+      if (payload.progressDistribution) setProgressDistribution(payload.progressDistribution);
+      if (payload.participationTrend) setParticipationTrend(payload.participationTrend);
+      if (payload.systemHealth) setSystemHealth(payload.systemHealth);
+      if (payload.logs) setLogs(payload.logs);
+      if (payload.broadcasts) setBroadcasts(payload.broadcasts);
+      if (payload.adminActions) setAdminActions(payload.adminActions);
+      if (payload.incidents) setIncidents(payload.incidents);
+
       setError(null);
+      setErrorCode(null);
     } catch (err: any) {
       setError(err.message || 'Error loading Control Room');
     } finally {
@@ -54,310 +122,258 @@ export default function MockControlRoomPage({ params }: { params: Promise<{ id: 
     return () => clearInterval(interval);
   }, [id]);
 
-  const handleApproveMock = async () => {
+  // Execute control action
+  const handleControlAction = async (action: string, payload: any = {}) => {
     try {
-      const res = await fetch('/api/admin/mocks/approval', {
+      setActionLoading(true);
+      const res = await fetch(`/api/admin/mocks/${id}/control-room`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, action: 'approve' }),
+        body: JSON.stringify({ action, payload }),
       });
-      if (res.ok) fetchControlRoomData();
-    } catch (err) {
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || 'Control action failed');
+      } else {
+        await fetchControlRoomData();
+      }
+    } catch (err: any) {
       console.error(err);
+      alert(err.message || 'Error executing control action');
+    } finally {
+      setActionLoading(false);
     }
   };
 
+  // Execute broadcast
+  const handleSendBroadcast = async (broadcastPayload: {
+    title: string;
+    message: string;
+    type: 'text' | 'warning' | 'reminder' | 'emergency';
+    target_type: 'all' | 'individual' | 'group';
+    target_user_id?: string;
+    priority?: 'normal' | 'important' | 'urgent';
+  }) => {
+    try {
+      setActionLoading(true);
+      const res = await fetch(`/api/admin/mocks/${id}/control-room`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          isBroadcast: true,
+          broadcast: {
+            title: broadcastPayload.title,
+            message: broadcastPayload.message,
+            type: broadcastPayload.type,
+            target_type: broadcastPayload.target_type === 'individual' ? 'candidate' : broadcastPayload.target_type,
+            target_value: broadcastPayload.target_user_id || null,
+          },
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to dispatch broadcast');
+      }
+      await fetchControlRoomData();
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Loading state with authentic Liquid Glass skeleton
   if (loading) {
-    return <div className="p-12 text-center text-xs text-slate-400">Loading Operational Control Room...</div>;
+    return <ControlRoomPageSkeleton />;
   }
 
+  // Error state
   if (error || !mock) {
+    const isNotFound = errorCode === 404 || error?.includes('not found') || error?.includes('Session not found');
+    const isInvalidId = errorCode === 400 || error?.includes('Invalid') || error?.includes('UUID');
+    const isForbidden = errorCode === 403 || error?.includes('Forbidden') || error?.includes('permission');
+
     return (
-      <div className="p-6 max-w-xl mx-auto space-y-4">
-        <div className="p-6 bg-red-950/40 border border-red-800 rounded-2xl space-y-2">
-          <div className="flex items-center gap-2 text-red-400 font-bold text-sm">
-            <Shield className="w-5 h-5" />
-            <span>Control Room Locked</span>
+      <div className="min-h-screen bg-[#070d19] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-[#0f172a] border border-slate-800 rounded-2xl p-6 space-y-5 shadow-2xl">
+          <div className="p-4 bg-red-950/40 border border-red-800/80 rounded-xl space-y-2">
+            <div className="flex items-center gap-2 text-red-400 font-bold text-sm">
+              <Shield className="w-5 h-5" />
+              <span>
+                {isNotFound
+                  ? 'Session Not Found'
+                  : isInvalidId
+                  ? 'Invalid Session Identifier'
+                  : isForbidden
+                  ? 'Access Denied'
+                  : 'Control Room Error'}
+              </span>
+            </div>
+            <p className="text-xs text-red-300 leading-relaxed">
+              {isNotFound
+                ? 'The requested Mock or Quiz session does not exist in platform records. Verify the session ID and try again.'
+                : isInvalidId
+                ? 'The provided session ID is not a valid UUID format.'
+                : isForbidden
+                ? 'You do not have administrative authorization to view or host this Control Room.'
+                : error || 'Failed to load Control Room overview.'}
+            </p>
           </div>
-          <p className="text-xs text-red-300">{error || 'Mock session not found.'}</p>
+
+          <div className="pt-2">
+            <Link
+              href="/admin/mocks"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition shadow-lg shadow-blue-600/20"
+            >
+              <ArrowLeft className="w-4 h-4" /> Back to Live Sessions Directory
+            </Link>
+          </div>
         </div>
-        <Link href="/admin/mocks" className="inline-flex items-center gap-2 text-xs font-semibold text-blue-400">
-          <ArrowLeft className="w-4 h-4" /> Back to Live Mocks Directory
-        </Link>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#070d19] text-slate-100 p-6 space-y-6">
-      {/* Top Header Bar */}
-      <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-b border-slate-800 pb-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-bold text-white">{mock.title}</h1>
-          <span className="text-xs font-mono font-bold text-blue-400">#{mock.mock_code}</span>
+    <div className="relative min-h-screen bg-[#070d19] text-slate-100 p-4 sm:p-6 space-y-5 overflow-hidden">
+      {/* Liquid Glass Ambient Backdrop with Ethereal Flowing Light Ribbons */}
+      <AtmosphereBackdrop />
 
-          {/* Pill Badges */}
-          <span className="px-3 py-1 bg-[#1b2438] border border-slate-700/60 rounded-xl text-xs text-slate-300 font-medium">
-            Created by <strong className="text-white">Expert A</strong>
-          </span>
-
-          <span className="px-3 py-1 bg-[#1b2438] border border-slate-700/60 rounded-xl text-xs text-slate-300 font-medium flex items-center gap-1.5">
-            <Calendar className="w-3.5 h-3.5 text-blue-400" /> Exam Date <strong className="text-white">10 Sept 2026</strong>
-          </span>
-
-          <span className="px-3 py-1 bg-[#1b2438] border border-slate-700/60 rounded-xl text-xs text-slate-300 font-medium flex items-center gap-1.5">
-            <Clock className="w-3.5 h-3.5 text-amber-400" /> Starts in <strong className="text-white">23 Days 20 Hours 00 Minutes 02 Seconds</strong>
-          </span>
-
-          <button className="p-2 bg-[#1b2438] hover:bg-slate-700 rounded-xl text-slate-300 transition">
-            <MoreHorizontal className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Right Header Buttons */}
-        <div className="flex items-center gap-3">
-          <Link
-            href="/admin/mocks"
-            className="px-4 py-2 bg-[#1b2438] hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-bold transition flex items-center gap-1.5"
-          >
-            <ArrowLeft className="w-4 h-4" /> Back
-          </Link>
-
-          <button className="px-4 py-2 bg-[#1b2438] hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-bold transition flex items-center gap-1.5">
-            <Calendar className="w-4 h-4" /> Reschedule
-          </button>
-
-          <button className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg shadow-blue-600/30">
-            Actions (Ready_for_review) <ChevronDown className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
-
-      {/* Expert Submission Review Alert Banner */}
-      {(mock.status === 'ready_for_review' || mock.status === 'resubmitted') && (
-        <div className="bg-[#0f172a] border border-slate-800 rounded-2xl p-5 shadow-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="p-3 bg-blue-600/20 text-blue-400 rounded-xl border border-blue-500/30">
-              <MessageSquare className="w-6 h-6" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-white">Expert Submission Review</h3>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Submitted by: <strong className="text-slate-200">Expert A</strong> (ID: -) on -.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <button
-              onClick={handleApproveMock}
-              className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-lg shadow-emerald-600/25 transition flex items-center gap-2"
-            >
-              <Check className="w-4 h-4" /> Approve Mock
-            </button>
-            <button
-              onClick={() => setShowReviewModal(true)}
-              className="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-lg shadow-rose-600/25 transition flex items-center gap-2"
-            >
-              <X className="w-4 h-4" /> Reject Mock
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Centered Floating Pill Navigation Tabs */}
-      <div className="flex justify-center">
-        <div className="flex items-center gap-1 bg-[#0f172a] p-1.5 rounded-2xl border border-slate-800 shadow-xl overflow-x-auto">
-          {['OVERVIEW', 'QUESTIONS', 'CANDIDATES', 'LOGS', 'SECURITY', 'ANALYTICS', 'BROADCAST', 'SETTINGS'].map(tab => (
-            <button
-              key={tab}
-              onClick={() => setActiveTab(tab as any)}
-              className={`px-4 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${
-                activeTab === tab
-                  ? 'bg-blue-600 text-white shadow-md'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-              }`}
-            >
-              {tab}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Main Two-Column Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* LEFT COLUMN: QUESTIONS LIST & MANAGEMENT (8 Cols) */}
-        <div className="lg:col-span-8 bg-[#0f172a] border border-slate-800 rounded-2xl p-5 space-y-4 shadow-xl">
-          {/* Header Controls */}
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-black uppercase tracking-wider text-slate-300">Questions</span>
-              <span className="px-2 py-0.5 rounded-full text-xs font-mono font-bold bg-blue-950 text-blue-400 border border-blue-800">
-                {mock.questions?.length || 2}
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-              <div className="relative flex-1 sm:w-48">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
-                <input
-                  type="text"
-                  placeholder="Search questions..."
-                  className="w-full pl-8 pr-3 py-1.5 bg-[#1b2438] border border-slate-700/60 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none"
-                />
-              </div>
-
-              <select className="bg-[#1b2438] border border-slate-700/60 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-300">
-                <option value="">Difficulty</option>
-                <option value="Medium">Medium</option>
-              </select>
-
-              <select className="bg-[#1b2438] border border-slate-700/60 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-300">
-                <option value="">Type</option>
-                <option value="MCQ">MCQ</option>
-              </select>
-
-              <select className="bg-[#1b2438] border border-slate-700/60 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-300">
-                <option value="">Language</option>
-                <option value="English">English</option>
-              </select>
-
-              <button className="px-3.5 py-1.5 bg-[#2563eb] hover:bg-[#1d4ed8] text-white rounded-xl text-xs font-bold transition flex items-center gap-1 shadow-md shadow-blue-600/20">
-                <Plus className="w-3.5 h-3.5" /> Add Question
-              </button>
-            </div>
-          </div>
-
-          {/* Question Cards */}
-          <div className="space-y-3">
-            {[1, 2].map(num => (
-              <div
-                key={num}
-                className="p-4 bg-[#1b2438]/50 border border-slate-800 rounded-xl flex items-center justify-between gap-4 hover:border-slate-700 transition"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="text-slate-500 font-mono text-xs">:: #{num}</span>
-                  <div>
-                    <h4 className="text-xs font-bold text-white">No question text</h4>
-                    <div className="flex items-center gap-1.5 mt-2">
-                      <span className="px-2 py-0.5 bg-amber-950/60 text-amber-400 border border-amber-800/40 rounded text-[10px] font-bold">
-                        MEDIUM
-                      </span>
-                      <span className="px-2 py-0.5 bg-blue-950/60 text-blue-400 border border-blue-800/40 rounded text-[10px] font-bold">
-                        MCQ
-                      </span>
-                      <span className="px-2 py-0.5 bg-purple-950/60 text-purple-400 border border-purple-800/40 rounded text-[10px] font-bold">
-                        ENGLISH
-                      </span>
-                      <span className="px-2 py-0.5 bg-slate-800 text-blue-400 border border-slate-700 rounded text-[10px] font-bold font-mono">
-                        +1 MARKS
-                      </span>
-                      <span className="px-2 py-0.5 bg-slate-800 text-slate-400 border border-slate-700 rounded text-[10px] font-bold">
-                        PENDING
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1 text-slate-400">
-                  <button className="p-1.5 hover:text-white rounded-lg hover:bg-slate-800 transition">
-                    <Edit2 className="w-3.5 h-3.5" />
-                  </button>
-                  <button className="p-1.5 hover:text-white rounded-lg hover:bg-slate-800 transition">
-                    <Copy className="w-3.5 h-3.5" />
-                  </button>
-                  <button className="p-1.5 hover:text-rose-400 rounded-lg hover:bg-slate-800 transition">
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* RIGHT COLUMN: CONTROL INSIGHTS TELEMETRY (4 Cols) */}
-        <div className="lg:col-span-4 bg-[#0f172a] border border-slate-800 rounded-2xl p-5 space-y-5 shadow-xl">
-          {/* Header */}
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-            <h2 className="text-xs font-black uppercase tracking-wider text-slate-300 flex items-center gap-2">
-              <Activity className="w-4 h-4 text-blue-400" /> CONTROL INSIGHTS
-            </h2>
-            <button
-              onClick={fetchControlRoomData}
-              className="p-1 text-slate-400 hover:text-white transition"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          {/* Segmented Insight Tabs */}
-          <div className="grid grid-cols-4 p-1 bg-[#1b2438] rounded-xl border border-slate-700/60">
-            {['HEALTH', 'TRAFFIC', 'CANDIDATES', 'LEADERBOARD'].map(tab => (
-              <button
-                key={tab}
-                onClick={() => setInsightsTab(tab as any)}
-                className={`py-1.5 text-[10px] font-bold rounded-lg transition ${
-                  insightsTab === tab ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {tab}
-              </button>
-            ))}
-          </div>
-
-          {/* Health Status Badges */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="p-3 bg-[#1b2438]/80 border border-slate-800 rounded-xl space-y-1">
-              <span className="text-[10px] font-bold uppercase text-slate-400 block">SERVER ENGINE</span>
-              <span className="inline-block px-2.5 py-0.5 bg-emerald-950/80 text-emerald-400 border border-emerald-800 rounded text-[10px] font-bold">
-                HEALTHY
-              </span>
-            </div>
-
-            <div className="p-3 bg-[#1b2438]/80 border border-slate-800 rounded-xl space-y-1">
-              <span className="text-[10px] font-bold uppercase text-slate-400 block">DATABASE INSTANCE</span>
-              <span className="inline-block px-2.5 py-0.5 bg-emerald-950/80 text-emerald-400 border border-emerald-800 rounded text-[10px] font-bold">
-                ONLINE
-              </span>
-            </div>
-          </div>
-
-          {/* Detailed Telemetry List */}
-          <div className="space-y-3 pt-2 border-t border-slate-800/80">
-            <h3 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">DETAILED TELEMETRY</h3>
-
-            <div className="flex items-center justify-between text-xs py-1.5 border-b border-slate-800/50">
-              <span className="text-slate-400 flex items-center gap-1.5"><Wifi className="w-3.5 h-3.5 text-slate-500" /> REST API Latency</span>
-              <span className="font-mono font-bold text-emerald-400">120ms</span>
-            </div>
-
-            <div className="flex items-center justify-between text-xs py-1.5 border-b border-slate-800/50">
-              <span className="text-slate-400 flex items-center gap-1.5"><Radio className="w-3.5 h-3.5 text-slate-500" /> WebSocket Connection</span>
-              <span className="font-mono font-bold text-emerald-400 bg-emerald-950/60 px-2 py-0.5 rounded text-[10px]">ACTIVE</span>
-            </div>
-
-            <div className="flex items-center justify-between text-xs py-1.5 border-b border-slate-800/50">
-              <span className="text-slate-400 flex items-center gap-1.5"><Cpu className="w-3.5 h-3.5 text-slate-500" /> CPU Engine Load</span>
-              <span className="font-mono font-bold text-white">18%</span>
-            </div>
-
-            <div className="flex items-center justify-between text-xs py-1.5 border-b border-slate-800/50">
-              <span className="text-slate-400 flex items-center gap-1.5"><Database className="w-3.5 h-3.5 text-slate-500" /> Server Memory Usage</span>
-              <span className="font-mono font-bold text-white">34%</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Review Modal */}
-      {showReviewModal && (
-        <ApprovalReviewModal
+      {/* Main Control Room Session Header */}
+      <div className="relative z-10">
+        <ControlRoomHeader
           mock={mock}
-          isOpen={showReviewModal}
-          onClose={() => setShowReviewModal(false)}
-          onSuccess={fetchControlRoomData}
+          actionLoading={actionLoading}
+          onControlAction={handleControlAction}
+          onOpenBroadcast={() => setActiveTab('broadcast')}
+          role="admin"
         />
-      )}
+      </div>
+
+      {/* 8-Tab Navigation Bar */}
+      <div className="relative z-10">
+        <ControlRoomTabs
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+          candidateCount={candidates.length || stats.totalJoined}
+          questionCount={questions.length}
+          role="admin"
+        />
+      </div>
+
+      {/* Active Tab View Content Container */}
+      <div className="relative z-10 mt-6">
+        {activeTab === 'overview' && (
+          <OverviewTab
+            stats={stats}
+            candidates={candidates}
+            questions={questions}
+            participationTrend={participationTrend}
+            progressDistribution={progressDistribution}
+            systemHealth={systemHealth}
+            logs={logs}
+            onSelectCandidate={(candidate) => {
+              setSelectedCandidate(candidate);
+              setIsCandidateDrawerOpen(true);
+            }}
+            onNavigateToTab={(tabKey) => setActiveTab(tabKey)}
+          />
+        )}
+
+        {activeTab === 'questions' && (
+          <QuestionsTab
+            questions={questions}
+            onFlagQuestion={async (questionId, reason) => {
+              await handleControlAction('flag_question', {
+                question_id: questionId,
+                flag_reason: reason,
+              });
+            }}
+          />
+        )}
+
+        {activeTab === 'candidates' && (
+          <CandidatesTab
+            stats={stats}
+            candidates={candidates}
+            onAction={handleControlAction}
+            onSendMessage={(candidateId) => {
+              setBroadcastCandidateId(candidateId);
+              setActiveTab('broadcast');
+            }}
+            role="admin"
+          />
+        )}
+
+        {activeTab === 'analytics' && (
+          <LiveAnalyticsTab
+            stats={stats}
+            candidates={candidates}
+            questions={questions}
+            participationTrend={participationTrend}
+            progressDistribution={progressDistribution}
+            onOpenQuestion={(q) => {
+              setSelectedQuestion(q);
+              setIsQuestionDrawerOpen(true);
+            }}
+          />
+        )}
+
+        {activeTab === 'logs' && (
+          <ActivityLogsTab
+            logs={logs}
+            adminActions={adminActions}
+            candidates={candidates}
+          />
+        )}
+
+        {activeTab === 'broadcast' && (
+          <BroadcastTab
+            broadcasts={broadcasts}
+            candidates={candidates}
+            onSendBroadcast={handleSendBroadcast}
+            preselectedCandidateId={broadcastCandidateId}
+          />
+        )}
+
+        {activeTab === 'health' && (
+          <SystemHealthTab
+            systemHealth={systemHealth}
+            stats={stats}
+          />
+        )}
+
+        {activeTab === 'incidents' && (
+          <IncidentsTab
+            candidates={candidates}
+            onAction={handleControlAction}
+            initialIncidents={incidents}
+          />
+        )}
+      </div>
+
+      {/* Global Slide-Over Drawers */}
+      <CandidateDetailsDrawer
+        candidate={selectedCandidate}
+        isOpen={isCandidateDrawerOpen}
+        onClose={() => setIsCandidateDrawerOpen(false)}
+        onAction={handleControlAction}
+        onSendMessage={(cId) => {
+          setIsCandidateDrawerOpen(false);
+          setBroadcastCandidateId(cId);
+          setActiveTab('broadcast');
+        }}
+        role="admin"
+      />
+
+      <QuestionDetailsDrawer
+        question={selectedQuestion}
+        isOpen={isQuestionDrawerOpen}
+        onClose={() => setIsQuestionDrawerOpen(false)}
+        onFlagQuestion={async (qId, reason) => {
+          await handleControlAction('flag_question', {
+            question_id: qId,
+            flag_reason: reason,
+          });
+        }}
+      />
     </div>
   );
 }

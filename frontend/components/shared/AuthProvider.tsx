@@ -25,6 +25,7 @@ export interface UserProfile {
 interface UserRole {
   role_code: string;
   role_name: string;
+  is_primary?: boolean;
 }
 
 export type AccountAccessState =
@@ -42,6 +43,7 @@ interface AuthContextValue {
   session: Session | null;
   profile: UserProfile | null;
   roles: UserRole[];
+  activeRole: string | null;
   isLoading: boolean;
   isAuthenticated: boolean;
   isRegistered: boolean;
@@ -57,6 +59,8 @@ interface AuthContextValue {
   isInitializing: boolean;
   authResolutionStatus: "idle" | "resolving" | "resolved";
   accountAccessState: AccountAccessState;
+  /** Explicitly switch the user's active role among authorized roles */
+  switchRole: (targetRole: string) => Promise<{ success: boolean; error?: string }>;
   /** Call after successful OTP verification or OAuth callback to refresh state */
   refreshSession: () => Promise<void>;
   /** Sign the user out and clear local state */
@@ -118,7 +122,27 @@ function getAccountAccessState({
 
 // ─── Provider ─────────────────────────────────────────────────────────────────
 
+const AUTH_SYNC_CHANNEL = "prefix4mock_auth_channel";
+
+function broadcastAuthEvent(event: { type: string; payload?: any }) {
+  try {
+    if (typeof window !== "undefined" && "BroadcastChannel" in window) {
+      const channel = new BroadcastChannel(AUTH_SYNC_CHANNEL);
+      channel.postMessage(event);
+      channel.close();
+    }
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.setItem(
+        "prefix4mock_auth_event",
+        JSON.stringify({ ...event, _ts: Date.now() })
+      );
+    }
+  } catch (_) {}
+}
+
 let activeRefreshPromise: Promise<boolean> | null = null;
+let lastRefreshTime = 0;
+
 async function safeClientRefresh(): Promise<boolean> {
   if (!activeRefreshPromise) {
     activeRefreshPromise = (async () => {
@@ -128,7 +152,12 @@ async function safeClientRefresh(): Promise<boolean> {
           credentials: "include",
           signal: AbortSignal.timeout(10000),
         });
-        return refreshRes.ok;
+        if (refreshRes.ok) {
+          lastRefreshTime = Date.now();
+          broadcastAuthEvent({ type: "TOKEN_REFRESHED", payload: { timestamp: lastRefreshTime } });
+          return true;
+        }
+        return false;
       } catch (_) {
         return false;
       } finally {
@@ -144,6 +173,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [roles, setRoles] = useState<UserRole[]>([]);
+  const [activeRole, setActiveRole] = useState<string | null>(null);
   const [isRegistered, setIsRegistered] = useState<boolean>(false);
   const [accountStatus, setAccountStatus] = useState<string | null>(null);
   const [registrationDraftExists, setRegistrationDraftExists] = useState<boolean>(false);
@@ -232,6 +262,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             setRoles(data.roles);
           }
 
+          const resolvedRole = data.activeRole || data.user.role || null;
+          setActiveRole(resolvedRole);
+          try {
+            if (typeof document !== "undefined" && resolvedRole) {
+              document.cookie = `app_user_role=${resolvedRole}; path=/; max-age=604800; SameSite=Lax`;
+            }
+          } catch (_) {}
+
           setIsRegistered(true);
           setAccountStatus(data.user.accountStatus);
           const resolvedMethod = data.authMethod;
@@ -270,6 +308,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setSession(null);
       setProfile(null);
       setRoles([]);
+      setActiveRole(null);
       setIsRegistered(false);
       setAccountStatus(null);
       setRegistrationDraftExists(false);
@@ -279,6 +318,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setIsLoading(false);
     setAuthResolutionStatus("resolved");
   }, [checkBackendSession]);
+
+  // ── Role switching ──────────────────────────────────────────────────────────
+
+  const switchRole = useCallback(async (targetRole: string) => {
+    try {
+      const res = await fetch(API_ENDPOINTS.auth.switchRole(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ targetRole }),
+      });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        setActiveRole(targetRole);
+        try {
+          if (typeof document !== "undefined") {
+            document.cookie = `app_user_role=${targetRole}; path=/; max-age=604800; SameSite=Lax`;
+          }
+        } catch (_) {}
+        broadcastAuthEvent({ type: "ROLE_SWITCHED", payload: { role: targetRole } });
+        await refreshSession();
+        return { success: true };
+      }
+      return { success: false, error: json.error || "Failed to switch role." };
+    } catch (err: any) {
+      return { success: false, error: err.message || "Failed to switch role." };
+    }
+  }, [refreshSession]);
 
   // ── Logout ─────────────────────────────────────────────────────────────────
 
@@ -293,17 +360,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       sessionStorage.removeItem("app_session_token");
       localStorage.removeItem("prefix4mock-last-auth-method");
+      if (typeof document !== "undefined") {
+        document.cookie = "app_user_role=; path=/; max-age=0";
+      }
     } catch (_) {}
 
     setUser(null);
     setSession(null);
     setProfile(null);
     setRoles([]);
+    setActiveRole(null);
     setIsRegistered(false);
     setAccountStatus(null);
     setRegistrationDraftExists(false);
     setRegistrationDraftStep(null);
     setLastAuthMethod(null);
+    broadcastAuthEvent({ type: "LOGOUT" });
     return { success: true };
   }, []);
 
@@ -318,17 +390,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       sessionStorage.removeItem("app_session_token");
       localStorage.removeItem("prefix4mock-last-auth-method");
+      if (typeof document !== "undefined") {
+        document.cookie = "app_user_role=; path=/; max-age=0";
+      }
     } catch (_) {}
 
     setUser(null);
     setSession(null);
     setProfile(null);
     setRoles([]);
+    setActiveRole(null);
     setIsRegistered(false);
     setAccountStatus(null);
     setRegistrationDraftExists(false);
     setRegistrationDraftStep(null);
     setLastAuthMethod(null);
+    broadcastAuthEvent({ type: "LOGOUT" });
     return { success: true };
   }, []);
 
@@ -342,6 +419,90 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAuthResolutionStatus("resolved");
     });
   }, [checkBackendSession]);
+
+  // ── Multi-Tab Synchronization ──────────────────────────────────────────────
+
+  useEffect(() => {
+    let channel: BroadcastChannel | null = null;
+    const handleAuthEvent = (event: { type: string; payload?: any }) => {
+      if (event.type === "LOGOUT") {
+        setUser(null);
+        setSession(null);
+        setProfile(null);
+        setRoles([]);
+        setActiveRole(null);
+        setIsRegistered(false);
+        setAccountStatus(null);
+        setRegistrationDraftExists(false);
+        setRegistrationDraftStep(null);
+        setLastAuthMethod(null);
+      } else if (event.type === "LOGIN" || event.type === "ROLE_SWITCHED") {
+        checkBackendSession();
+      } else if (event.type === "TOKEN_REFRESHED" && event.payload?.timestamp) {
+        lastRefreshTime = event.payload.timestamp;
+      }
+    };
+
+    if (typeof window !== "undefined" && "BroadcastChannel" in window) {
+      channel = new BroadcastChannel(AUTH_SYNC_CHANNEL);
+      channel.onmessage = (msg) => {
+        if (msg.data) handleAuthEvent(msg.data);
+      };
+    }
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === "prefix4mock_auth_event" && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue);
+          handleAuthEvent(parsed);
+        } catch (_) {}
+      }
+    };
+
+    window.addEventListener("storage", handleStorage);
+
+    return () => {
+      if (channel) channel.close();
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, [checkBackendSession]);
+
+  // ── Proactive Background Session Renewal (12-minute interval) ─────────────
+
+  useEffect(() => {
+    if (!user) return;
+
+    // Refresh every 12 minutes (well before the 15-minute access token expiry)
+    const REFRESH_INTERVAL_MS = 12 * 60 * 1000;
+    const interval = setInterval(() => {
+      safeClientRefresh();
+    }, REFRESH_INTERVAL_MS);
+
+    return () => clearInterval(interval);
+  }, [user]);
+
+  // ── Tab Wake & Visibility Change Listener ──────────────────────────────────
+
+  useEffect(() => {
+    if (!user) return;
+
+    const handleWakeOrFocus = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        const TEN_MINUTES_MS = 10 * 60 * 1000;
+        if (Date.now() - lastRefreshTime > TEN_MINUTES_MS) {
+          safeClientRefresh();
+        }
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleWakeOrFocus);
+    window.addEventListener("focus", handleWakeOrFocus);
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleWakeOrFocus);
+      window.removeEventListener("focus", handleWakeOrFocus);
+    };
+  }, [user]);
 
   // ── Role helpers ──────────────────────────────────────────────────────────
 
@@ -360,14 +521,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     session,
     profile,
     roles,
+    activeRole,
     isLoading,
     isAuthenticated: !!user,
     isRegistered,
     accountStatus,
-    isAdmin: hasRole("admin"),
-    isExpert: hasRole("expert"),
-    isStudent: hasRole("student"),
-    isAspirant: hasRole("aspirant"),
+    isAdmin: activeRole === "admin" || (!activeRole && hasRole("admin")),
+    isExpert: activeRole === "expert" || (!activeRole && hasRole("expert")),
+    isStudent: activeRole === "student" || (!activeRole && hasRole("student")),
+    isAspirant: activeRole === "aspirant" || (!activeRole && hasRole("aspirant")),
     registrationDraftExists,
     registrationDraftStep,
     onboardingCompleted: profile?.onboarding_completed === true,
@@ -375,6 +537,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     isInitializing,
     authResolutionStatus,
     accountAccessState,
+    switchRole,
     refreshSession,
     logout,
     logoutAll,

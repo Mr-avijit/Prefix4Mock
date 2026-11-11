@@ -47,7 +47,7 @@ async function runR2StorageTests() {
     // ── Test 2: Log Redaction & Secret Protection ──
     console.log("\n[Test 2] Log Redaction Engine (No Presigned URL or Secret Leakage)...");
     const samplePresignedUrl =
-      "https://example-account-id.r2.cloudflarestorage.com/prefix4mock/questions/statement/2026/11/u_user1_test.png?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=dummycred%2F20261105%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=20261105T120000Z&X-Amz-Expires=300&X-Amz-Signature=abcdef1234567890abcdef1234567890";
+      "https://1846f4ebdc83584d68d52e103e77f6c5.r2.cloudflarestorage.com/prefix4mock/questions/statement/2026/11/u_user1_test.png?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=d3285cbc9eef%2F20261105%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=20261105T120000Z&X-Amz-Expires=300&X-Amz-Signature=abcdef1234567890abcdef1234567890";
     const sanitizedString = sanitizeString(samplePresignedUrl);
     assert(!sanitizedString.includes("abcdef1234567890abcdef1234567890"), "sanitizeString redacts AWS signature hash");
     assert(sanitizedString.includes("X-Amz-Signature=[REDACTED]"), "sanitizeString replaces AWS signature with [REDACTED]");

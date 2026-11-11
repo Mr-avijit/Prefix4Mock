@@ -4,9 +4,11 @@ import { config, validateEnv } from "./config/env";
 import { closeDbPool } from "./config/db";
 import { logger } from "./utils/logger";
 import { EmailService } from "./services/email.service";
+import { QuizKeyService } from "./services/quiz-key.service";
 
-// Validate environment variables at application startup
+// Validate environment variables and cryptographic configuration at application startup
 validateEnv();
+QuizKeyService.validateConfig();
 
 const app = createApp();
 const PORT = Number(config.PORT) || 4000;

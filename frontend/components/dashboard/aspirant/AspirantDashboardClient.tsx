@@ -21,6 +21,7 @@ import {
   Shuffle
 } from "lucide-react";
 import TestHubClient from "@/components/dashboard/student/mock/TestHubClient";
+import { AspirantDashboardSkeleton } from "@/components/dashboard/shared/DashboardSkeletons";
 
 export default function AspirantDashboardClient() {
   const router = useRouter();
@@ -145,20 +146,7 @@ export default function AspirantDashboardClient() {
 
   // Skeleton Loader View
   if (loading) {
-    return (
-      <div className="space-y-6 animate-pulse">
-        <div className="flex items-center justify-between h-8 bg-slate-100 dark:bg-slate-900/60 rounded-lg w-full"></div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="h-[120px] bg-slate-100 dark:bg-slate-900/40 rounded-xl border border-slate-200/40 dark:border-slate-800/40"></div>
-          ))}
-        </div>
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 h-[320px] bg-slate-100 dark:bg-slate-900/40 rounded-xl border border-slate-200/40 dark:border-slate-800/40"></div>
-          <div className="h-[320px] bg-slate-100 dark:bg-slate-900/40 rounded-xl border border-slate-200/40 dark:border-slate-800/40"></div>
-        </div>
-      </div>
-    );
+    return <AspirantDashboardSkeleton />;
   }
 
   const { stats, chartData, syllabusTracker, schedule, entitlement } = data || {};

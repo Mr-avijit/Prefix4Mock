@@ -23,6 +23,7 @@ import {
   Shuffle
 } from "lucide-react";
 import TestHubClient from "@/components/dashboard/student/mock/TestHubClient";
+import { StudentDashboardSkeleton } from "@/components/dashboard/shared/DashboardSkeletons";
 
 export default function StudentDashboardClient() {
   const router = useRouter();
@@ -150,25 +151,7 @@ export default function StudentDashboardClient() {
 
   // Skeleton Loader View
   if (loading) {
-    return (
-      <div className="space-y-6 animate-pulse">
-        {/* Header Bar Skeleton */}
-        <div className="flex items-center justify-between h-8 bg-slate-100 dark:bg-slate-900/60 rounded-lg w-full"></div>
-
-        {/* KPI Grid Skeleton */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="h-[120px] bg-slate-100 dark:bg-slate-900/40 rounded-xl border border-slate-200/40 dark:border-slate-800/40"></div>
-          ))}
-        </div>
-
-        {/* Analytics Grid Skeleton */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 h-[320px] bg-slate-100 dark:bg-slate-900/40 rounded-xl border border-slate-200/40 dark:border-slate-800/40"></div>
-          <div className="h-[320px] bg-slate-100 dark:bg-slate-900/40 rounded-xl border border-slate-200/40 dark:border-slate-800/40"></div>
-        </div>
-      </div>
-    );
+    return <StudentDashboardSkeleton />;
   }
 
   const { stats, chartData, schedule, entitlement } = data || {};

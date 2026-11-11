@@ -110,6 +110,14 @@ export const dashboardNavigation: DashboardNavItem[] = [
     section: "main"
   },
   {
+    label: "Test Hub / Mocks",
+    href: "/aspirant/mocks",
+    icon: BookOpen,
+    roles: ["aspirant"],
+    section: "main",
+    badge: "Live"
+  },
+  {
     label: "Exam Prep",
     href: "/aspirant/preparation",
     icon: GraduationCap,

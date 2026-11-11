@@ -1648,6 +1648,8 @@ model mocks {
   users                                        public_users?                @relation(fields: [created_by], references: [id], onUpdate: NoAction)
   test_sessions                                test_sessions[]
   mock_submission_buckets                      mock_submission_buckets[]
+  quiz_entry_keys                              quiz_entry_keys?
+  quiz_key_rate_limits                         quiz_key_rate_limits[]
 
   @@index([created_by], map: "idx_mocks_created_by")
   @@index([created_by], map: "idx_mocks_creator")
@@ -1705,7 +1707,35 @@ model session_registrations {
   @@schema("public")
 }
 
-/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model quiz_entry_keys {
+  mock_id       String   @id @db.Uuid
+  key_hash      String   @db.VarChar(64)
+  key_encrypted String   @db.Text
+  created_at    DateTime @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime @default(now()) @db.Timestamptz(6)
+  mocks         mocks    @relation(fields: [mock_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([key_hash], map: "uq_active_quiz_key_hash")
+  @@schema("public")
+}
+
+model quiz_key_rate_limits {
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  mock_id         String       @db.Uuid
+  user_id         String       @db.Uuid
+  client_ip       String       @db.VarChar(45)
+  failed_attempts Int          @default(0)
+  locked_until    DateTime?    @db.Timestamptz(6)
+  last_attempt_at DateTime     @default(now()) @db.Timestamptz(6)
+  mocks           mocks        @relation(fields: [mock_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users           public_users @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([mock_id, user_id], map: "uq_quiz_key_user_mock")
+  @@index([client_ip, last_attempt_at], map: "idx_quiz_key_ip")
+  @@index([mock_id, user_id], map: "idx_quiz_key_mock_user")
+  @@schema("public")
+}
+
 model notification_preferences {
   id                  String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   user_id             String       @unique @db.Uuid
@@ -2861,6 +2891,7 @@ model public_users {
   user_sessions                                                               user_sessions[]
   user_subscriptions                                                          user_subscriptions[]
   session_registrations                                                       session_registrations[]
+  quiz_key_rate_limits                                                        quiz_key_rate_limits[]
 
   @@index([account_status], map: "idx_users_account_status")
   @@index([created_at(sort: Desc)], map: "idx_users_created_at")

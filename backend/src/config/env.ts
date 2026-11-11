@@ -45,6 +45,8 @@ export interface BackendConfig {
   R2_BUCKET_NAME: string;
   R2_ENDPOINT?: string;
   R2_PUBLIC_URL?: string;
+  QUIZ_KEY_HMAC_SECRET: string;
+  QUIZ_KEY_ENCRYPTION_SECRET: string;
 }
 
 const rawBackendUrl = process.env.BACKEND_URL || process.env.BACKEND_BASE_URL || `http://localhost:${process.env.PORT || "4000"}`;
@@ -95,6 +97,8 @@ export const config: BackendConfig = {
   R2_BUCKET_NAME: process.env.R2_BUCKET_NAME || "prefix4mock",
   R2_ENDPOINT: process.env.R2_ENDPOINT,
   R2_PUBLIC_URL: process.env.R2_PUBLIC_URL || process.env.R2_PUBLIC_BASE_URL,
+  QUIZ_KEY_HMAC_SECRET: process.env.QUIZ_KEY_HMAC_SECRET || "",
+  QUIZ_KEY_ENCRYPTION_SECRET: process.env.QUIZ_KEY_ENCRYPTION_SECRET || "",
 };
 
 export function validateEnv() {
@@ -114,6 +118,15 @@ export function validateEnv() {
   }
   if (!config.OTP_HMAC_SECRET || config.OTP_HMAC_SECRET.length < 32) {
     missing.push("OTP_HMAC_SECRET (must be >= 32 characters)");
+  }
+  if (!config.QUIZ_KEY_HMAC_SECRET || config.QUIZ_KEY_HMAC_SECRET.length < 32) {
+    missing.push("QUIZ_KEY_HMAC_SECRET (must be >= 32 characters or 32 bytes hex)");
+  }
+  if (!config.QUIZ_KEY_ENCRYPTION_SECRET || config.QUIZ_KEY_ENCRYPTION_SECRET.length < 32) {
+    missing.push("QUIZ_KEY_ENCRYPTION_SECRET (must be >= 32 characters or 64 hex chars decoding to 32 bytes)");
+  }
+  if (config.QUIZ_KEY_HMAC_SECRET && config.QUIZ_KEY_ENCRYPTION_SECRET && config.QUIZ_KEY_HMAC_SECRET === config.QUIZ_KEY_ENCRYPTION_SECRET) {
+    missing.push("QUIZ_KEY_HMAC_SECRET and QUIZ_KEY_ENCRYPTION_SECRET must be independent distinct values");
   }
 
   const smtpUser = config.GMAIL_SMTP_USER;

@@ -1,6 +1,6 @@
 import { Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
-import { AuthenticatedRequest, UserRole } from "../types";
+import { AuthenticatedRequest, AuthenticatedUser, UserRole } from "../types";
 import { SessionService } from "../services/session.service";
 import { sendError } from "../utils/response";
 import { logger } from "../utils/logger";
@@ -39,13 +39,15 @@ export async function authenticateToken(
     }
   }
 
-  if (!token) {
+  const rawRefreshToken = req.cookies ? req.cookies[SessionService.REFRESH_COOKIE_NAME] : null;
+
+  if (!token && !rawRefreshToken) {
     sendError(res, "Authorization required. Please log in.", 401);
     return;
   }
 
   // CSRF Defense: Validate origin for cookie-authenticated mutating requests
-  if (tokenFromCookie && ["POST", "PUT", "DELETE", "PATCH"].includes(req.method)) {
+  if ((tokenFromCookie || Boolean(rawRefreshToken)) && ["POST", "PUT", "DELETE", "PATCH"].includes(req.method)) {
     const origin = req.headers.origin || req.headers.referer;
     if (origin) {
       try {
@@ -69,19 +71,61 @@ export async function authenticateToken(
 
   try {
     // 3. Verify Native Application Session Token
-    const appUser = await SessionService.verifySessionToken(token);
-    if (appUser) {
-      req.user = appUser;
-      req.token = token;
-      req.authType = "app_session";
-      const decoded = jwt.decode(token) as any;
-      if (decoded && typeof decoded === "object" && decoded.sid) {
-        req.sessionId = decoded.sid;
+    let appUser: AuthenticatedUser | null = null;
+    if (token) {
+      appUser = await SessionService.verifySessionToken(token);
+      if (appUser) {
+        req.user = appUser;
+        req.token = token;
+        req.authType = "app_session";
+        const decoded = jwt.decode(token) as any;
+        if (decoded && typeof decoded === "object" && decoded.sid) {
+          req.sessionId = decoded.sid;
+        }
+        return next();
       }
-      return next();
     }
 
-    // 4. Reject with 401 if invalid or expired (Zero GoTrue / Supabase Auth dependency)
+    // 4. Transparent Session Renewal:
+    // If access token is expired/invalid (or was missing) but valid HttpOnly refresh cookie is present,
+    // rotate and refresh session transparently without disrupting in-flight API calls or browser sessions.
+    if (!appUser && rawRefreshToken && typeof rawRefreshToken === "string") {
+      try {
+        const refreshResult = await SessionService.rotateRefreshToken(rawRefreshToken.trim(), req);
+        if (refreshResult.success && refreshResult.user && refreshResult.accessToken) {
+          req.user = refreshResult.user;
+          req.token = refreshResult.accessToken;
+          req.sessionId = refreshResult.sessionId;
+          req.authType = "app_session";
+
+          SessionService.setAuthCookies(
+            res,
+            refreshResult.accessToken,
+            refreshResult.refreshToken!,
+            refreshResult.expiresAt,
+            refreshResult.refreshExpiresAt,
+            refreshResult.user.role
+          );
+          return next();
+        } else {
+          if (refreshResult.error === "token_reuse_detected") {
+            logger.warn("[authenticateToken] Token reuse detected during transparent renewal. Revoking session family.");
+            SessionService.clearAuthCookies(res);
+            sendError(res, "Security alert: token reuse detected. All sessions revoked for safety.", 401);
+            return;
+          }
+          if (refreshResult.error === "user_blocked") {
+            SessionService.clearAuthCookies(res);
+            sendError(res, "Account is suspended or blocked. Please contact support.", 403);
+            return;
+          }
+        }
+      } catch (refreshErr: any) {
+        logger.warn("[authenticateToken] Transparent refresh failed:", refreshErr.message || refreshErr);
+      }
+    }
+
+    // 5. Reject with 401 if invalid or expired
     sendError(res, "Invalid or expired authorization token. Please sign in again.", 401);
   } catch (err: any) {
     logger.error("[authenticateToken] Error:", err.message || err);
@@ -120,6 +164,31 @@ export async function optionalAuth(
         const decoded = jwt.decode(token) as any;
         if (decoded && typeof decoded === "object" && decoded.sid) {
           req.sessionId = decoded.sid;
+        }
+        return next();
+      }
+    } catch (_) {}
+  }
+
+  // Attempt transparent renewal from refresh token cookie if present
+  if (!req.user && req.cookies && req.cookies[SessionService.REFRESH_COOKIE_NAME]) {
+    try {
+      const rawRefreshToken = req.cookies[SessionService.REFRESH_COOKIE_NAME];
+      if (typeof rawRefreshToken === "string") {
+        const refreshResult = await SessionService.rotateRefreshToken(rawRefreshToken.trim(), req);
+        if (refreshResult.success && refreshResult.user && refreshResult.accessToken) {
+          req.user = refreshResult.user;
+          req.token = refreshResult.accessToken;
+          req.sessionId = refreshResult.sessionId;
+          req.authType = "app_session";
+          SessionService.setAuthCookies(
+            res,
+            refreshResult.accessToken,
+            refreshResult.refreshToken!,
+            refreshResult.expiresAt,
+            refreshResult.refreshExpiresAt,
+            refreshResult.user.role
+          );
         }
       }
     } catch (_) {}

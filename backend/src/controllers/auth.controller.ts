@@ -541,10 +541,11 @@ export class AuthController {
           [req.user.id]
         ),
         query(
-          `SELECT r.code AS role_code, r.name AS role_name
+          `SELECT r.code AS role_code, r.name AS role_name, ur.is_primary
            FROM public.user_roles ur
            JOIN public.roles r ON ur.role_id = r.id
-           WHERE ur.user_id = $1`,
+           WHERE ur.user_id = $1
+           ORDER BY ur.is_primary DESC, ur.created_at ASC`,
           [req.user.id]
         ),
       ]);
@@ -552,6 +553,7 @@ export class AuthController {
       const parsedRoles = (rolesRes.rows || []).map((r: any) => ({
         role_code: r.role_code,
         role_name: r.role_name,
+        is_primary: Boolean(r.is_primary),
       }));
 
       // Resolve authentic identity provider for Last Used auth method
@@ -577,6 +579,7 @@ export class AuthController {
           user: req.user,
           profile: profileRes.rows[0] || null,
           roles: parsedRoles,
+          activeRole: req.user.role,
           authType: req.authType,
           authMethod,
           sessionId: req.sessionId,
@@ -632,9 +635,10 @@ export class AuthController {
       SessionService.setAuthCookies(
         res,
         result.accessToken!,
-        result.refreshToken!,
+        result.refreshToken,
         result.expiresAt,
-        result.refreshExpiresAt
+        result.refreshExpiresAt,
+        result.user?.role
       );
 
       sendSuccess(
@@ -642,8 +646,10 @@ export class AuthController {
         {
           accessToken: result.accessToken,
           token: result.accessToken,
+          ...(result.refreshToken ? { refreshToken: result.refreshToken } : {}),
           expiresAt: result.expiresAt,
           user: result.user,
+          activeRole: result.user?.role,
         },
         "Token rotated and refreshed successfully."
       );
@@ -693,6 +699,88 @@ export class AuthController {
     } catch (err: any) {
       logger.error("[refreshSession] Error:", err.message || err);
       sendError(res, "Failed to refresh session.", 500);
+    }
+  }
+
+  /**
+   * POST /api/auth/switch-role
+   * Explicit user action to switch active role among their authorized roles.
+   */
+  static async switchRole(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { targetRole } = req.body;
+      const validRoles: UserRole[] = ["admin", "expert", "student", "aspirant"];
+      if (!targetRole || !validRoles.includes(targetRole)) {
+        sendError(res, "Invalid target role.", 400);
+        return;
+      }
+
+      const userId = req.user?.id;
+      if (!userId) {
+        sendError(res, "Unauthorized.", 401);
+        return;
+      }
+
+      // Check if user is authorized for targetRole
+      const { rows: roleRows } = await query(
+        `SELECT ur.id, r.id as role_id, r.code
+         FROM public.user_roles ur
+         JOIN public.roles r ON ur.role_id = r.id
+         WHERE ur.user_id = $1 AND r.code = $2
+         LIMIT 1`,
+        [userId, targetRole]
+      );
+
+      if (roleRows.length === 0) {
+        sendError(res, `User is not authorized for role '${targetRole}'.`, 403);
+        return;
+      }
+
+      const targetRoleId = roleRows[0].role_id;
+
+      // Update public.user_roles to set targetRole as primary
+      await query(
+        `UPDATE public.user_roles
+         SET is_primary = (role_id = $1)
+         WHERE user_id = $2`,
+        [targetRoleId, userId]
+      );
+
+      // Re-issue fresh access token with targetRole
+      const updatedUser: AuthenticatedUser = {
+        ...req.user,
+        role: targetRole,
+      };
+
+      const sessionId = req.sessionId || crypto.randomUUID();
+      const freshToken = SessionService.createAccessToken(updatedUser, sessionId);
+
+      // Update cookies
+      SessionService.setSessionCookie(res, freshToken.token, freshToken.expiresAt);
+      res.cookie("app_user_role", targetRole, {
+        httpOnly: false,
+        secure: config.NODE_ENV === "production",
+        sameSite: "lax",
+        path: "/",
+        expires: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      });
+
+      logger.info(`[switchRole] User ${userId} explicitly switched active role to ${targetRole}`);
+
+      sendSuccess(
+        res,
+        {
+          activeRole: targetRole,
+          user: updatedUser,
+          accessToken: freshToken.token,
+          token: freshToken.token,
+          expiresAt: freshToken.expiresAt,
+        },
+        `Role successfully switched to ${targetRole}.`
+      );
+    } catch (err: any) {
+      logger.error("[switchRole] Error switching role:", err.message || err);
+      sendError(res, "Failed to switch role.", 500);
     }
   }
 

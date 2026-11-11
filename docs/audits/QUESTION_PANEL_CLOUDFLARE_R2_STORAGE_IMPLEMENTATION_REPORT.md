@@ -5,7 +5,7 @@
 We have completed the production-readiness corrections and security hardening for the Prefix4Mock Question Panel image storage architecture using **Cloudflare R2 (S3-compatible)** object storage and **Prisma ORM with PostgreSQL**.
 
 - **Bucket**: `prefix4mock` (Region: Asia-Pacific / APAC).
-- **Endpoint**: `https://<R2_ACCOUNT_ID>.r2.cloudflarestorage.com`.
+- **Endpoint**: `https://1846f4ebdc83584d68d52e103e77f6c5.r2.cloudflarestorage.com`.
 - **Public URL**: `https://pub-2af4d52e2cb44c6f9be982b416f786f6.r2.dev` (Configured, but **strictly disabled for private/draft media**; see production recommendation to disable completely).
 - **Upload Flow**: Client-side compression (`browser-image-compression`) → Direct presigned upload to R2 (`PutObjectCommand` with AWS Signature v4) → Backend binary validation and EXIF sanitization (`sharp`) → Persistence confirmation via `HeadObject` → Metadata persistence in `public.question_media` via Prisma.
 - **Base64 Fallback**: **Completely eliminated**. All images are stored as compressed binaries in Cloudflare R2 with references tracked in PostgreSQL.

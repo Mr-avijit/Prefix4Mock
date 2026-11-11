@@ -9,10 +9,11 @@ export function errorHandler(
   res: Response,
   next: NextFunction
 ): void {
-  logger.error(`[UnhandledError] ${req.method} ${req.originalUrl}:`, err.message || err);
+  // Preserve full error details in server-side logs
+  logger.error(`[UnhandledError] ${req.method} ${req.originalUrl}:`, err.stack || err.message || err);
 
   const statusCode = err.status || err.statusCode || 500;
-  const message = config.NODE_ENV === "production" && statusCode === 500
+  const message = statusCode >= 500
     ? "Internal server error"
     : err.message || "An unexpected error occurred";
 

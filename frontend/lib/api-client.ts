@@ -25,7 +25,17 @@ class ApiClient {
             credentials: "include",
             headers: { "Content-Type": "application/json" },
           });
-          return refreshRes.ok;
+          if (refreshRes.ok) {
+            try {
+              if (typeof window !== "undefined" && "BroadcastChannel" in window) {
+                const bc = new BroadcastChannel("prefix4mock_auth_channel");
+                bc.postMessage({ type: "TOKEN_REFRESHED", payload: { timestamp: Date.now() } });
+                bc.close();
+              }
+            } catch (_) {}
+            return true;
+          }
+          return false;
         } catch (_) {
           return false;
         } finally {
@@ -121,3 +131,7 @@ class ApiClient {
 }
 
 export const apiClient = new ApiClient();
+
+export async function apiFetch<T = any>(endpoint: string, options?: RequestOptions): Promise<T> {
+  return apiClient.request<T>(endpoint, options);
+}

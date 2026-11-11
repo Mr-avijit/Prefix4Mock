@@ -956,6 +956,7 @@ export default function LiveMockBuilder({ initialMock, role }: LiveMockBuilderPr
           isOpen={isWizardModalOpen}
           onClose={() => setIsWizardModalOpen(false)}
           mockData={{
+            id: initialMock?.id || undefined,
             session_type: 'mock',
             title: formData.title,
             language: formData.language,

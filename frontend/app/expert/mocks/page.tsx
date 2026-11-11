@@ -9,6 +9,7 @@ import {
   Radio, BookOpen, ShieldAlert
 } from 'lucide-react';
 import { LiveMock, SessionSummary } from '@/types/mock';
+import QuizEntryKeyBadge from '@/components/shared/QuizEntryKeyBadge';
 
 export default function ExpertLiveSessionStudioPage() {
   const [sessionTypeTab, setSessionTypeTab] = useState<'mock' | 'quiz'>('mock');
@@ -426,6 +427,9 @@ export default function ExpertLiveSessionStudioPage() {
                     <span className="font-mono text-xs text-slate-400 font-semibold">
                       #{session.mock_code}
                     </span>
+                    {session.session_type === 'quiz' && (
+                      <QuizEntryKeyBadge mockId={session.id} role="expert" status={session.status} />
+                    )}
                   </div>
 
                   <h4 className="text-sm font-bold text-white">{session.title}</h4>
@@ -472,21 +476,36 @@ export default function ExpertLiveSessionStudioPage() {
 
                 {/* Actions */}
                 <div className="col-span-3 text-right flex items-center justify-end gap-2">
-                  {['draft', 'rejected'].includes(session.status) ? (
+                  {(session.session_type === 'quiz' ? ['draft', 'scheduled', 'approved', 'rejected'].includes(session.status) : ['draft', 'rejected'].includes(session.status)) && (
                     <Link
                       href={`/expert/mocks/${session.id}/edit`}
-                      className="px-3 py-1.5 bg-purple-600 hover:bg-purple-500 text-white rounded-lg text-xs font-bold transition flex items-center gap-1 shadow"
+                      className="px-2.5 py-1.5 bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/30 rounded-lg text-xs font-bold transition flex items-center gap-1 shadow"
+                      title="Edit Session"
                     >
-                      <Edit2 className="w-3.5 h-3.5" /> Edit / Submit
+                      <Edit2 className="w-3.5 h-3.5" />
+                      <span>Edit</span>
                     </Link>
-                  ) : (
-                    <button
-                      onClick={() => setSelectedMockModal(session)}
-                      className="px-3 py-1.5 bg-[#1b2438] hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold transition flex items-center gap-1"
-                    >
-                      <Eye className="w-3.5 h-3.5" /> Details
-                    </button>
                   )}
+
+                  {/* Control Center link for Expert's Quizzes and Approved Mocks */}
+                  {((session.session_type === 'quiz' && ['scheduled', 'live', 'in_progress', 'completed'].includes(session.status)) ||
+                    (session.session_type === 'mock' && ['approved', 'live', 'in_progress', 'completed'].includes(session.status))) && (
+                    <Link
+                      href={`/expert/mocks/${session.id}/control-room`}
+                      className="px-3 py-1.5 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-[0_0_15px_rgba(16,185,129,0.25)]"
+                    >
+                      <Radio className="w-3.5 h-3.5 animate-pulse" />
+                      <span>Control Center</span>
+                    </Link>
+                  )}
+
+                  <button
+                    onClick={() => setSelectedMockModal(session)}
+                    className="p-1.5 bg-[#1b2438] hover:bg-slate-700 text-slate-300 rounded-lg text-xs transition"
+                    title="View Details"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
             ))}

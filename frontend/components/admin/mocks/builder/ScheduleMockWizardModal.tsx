@@ -109,15 +109,24 @@ export default function ScheduleMockWizardModal({
         },
       };
 
-      const endpoint = role === 'admin' ? '/api/admin/mocks' : '/api/expert/mocks';
+      const isEdit = Boolean((mockData as any).id);
+      const endpoint = isEdit
+        ? role === 'admin'
+          ? `/api/admin/mocks/${(mockData as any).id}`
+          : `/api/expert/mocks/${(mockData as any).id}`
+        : role === 'admin'
+        ? '/api/admin/mocks'
+        : '/api/expert/mocks';
+      const method = isEdit ? 'PUT' : 'POST';
+
       const res = await fetch(endpoint, {
-        method: 'POST',
+        method,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
 
       const resData = await res.json();
-      if (!res.ok) throw new Error(resData.error || 'Failed to create Mock Session');
+      if (!res.ok) throw new Error(resData.error || (isEdit ? 'Failed to update Mock Session' : 'Failed to create Mock Session'));
 
       onSuccess(resData);
     } catch (err: any) {

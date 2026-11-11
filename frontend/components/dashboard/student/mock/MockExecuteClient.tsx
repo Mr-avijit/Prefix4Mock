@@ -55,7 +55,8 @@ export default function MockExecuteClient({ sessionId, role }: MockExecuteClient
         return;
       }
 
-      const { state, mock_session_type, wizard_data, result_id } = data;
+      const payload = data.data || data;
+      const { state, mock_session_type, wizard_data, result_id } = payload;
       setSessionType(mock_session_type || "live");
 
       if (state === "completed") {

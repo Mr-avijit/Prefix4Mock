@@ -102,6 +102,7 @@ export const API_ENDPOINTS = {
     sessionById: (id: string) => buildApiUrl(`/auth/sessions/${id}`),
     logout: () => buildApiUrl("/auth/logout"),
     logoutAll: () => buildApiUrl("/auth/logout-all"),
+    switchRole: () => buildApiUrl("/auth/switch-role"),
     onboardingState: () => buildApiUrl("/auth/onboarding/state"),
     onboardingComplete: () => buildApiUrl("/auth/onboarding/complete"),
     registrationDraft: () => buildApiUrl("/auth/registration-draft"),

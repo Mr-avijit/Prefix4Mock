@@ -115,10 +115,50 @@ export class SessionService {
 
   // 60-second in-memory grace cache for concurrent refresh race-conditions
   private static recentRotationCache = new Map<string, RotationGraceCacheEntry>();
+  private static inFlightRefreshes = new Map<string, Promise<RefreshResult>>();
 
   public static ACCESS_COOKIE_NAME = "app_access_token";
   public static COOKIE_NAME = "app_session"; // Backward compatibility cookie alias
   public static REFRESH_COOKIE_NAME = "app_refresh_token";
+
+  /**
+   * Derives a dedicated 256-bit encryption key for refresh token envelopes.
+   */
+  private static getSessionEncryptionKey(): Buffer {
+    const rawSecret = config.APP_SESSION_SECRET || config.QUIZ_KEY_ENCRYPTION_SECRET || config.JWT_ACCESS_SECRET;
+    return crypto.createHmac("sha256", rawSecret).update("prefix4mock_session_refresh_token_encryption_key_v1").digest();
+  }
+
+  /**
+   * Encrypts an opaque refresh token using authenticated AES-256-GCM for distributed recovery.
+   */
+  public static encryptRefreshToken(token: string): string {
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv("aes-256-gcm", this.getSessionEncryptionKey(), iv);
+    let ciphertext = cipher.update(token, "utf8", "base64");
+    ciphertext += cipher.final("base64");
+    const tag = cipher.getAuthTag();
+    return `${iv.toString("base64")}:${tag.toString("base64")}:${ciphertext}`;
+  }
+
+  /**
+   * Decrypts an authenticated AES-256-GCM refresh token envelope.
+   */
+  public static decryptRefreshToken(envelope: string): string | null {
+    try {
+      const parts = envelope.split(":");
+      if (parts.length !== 3) return null;
+      const iv = Buffer.from(parts[0], "base64");
+      const tag = Buffer.from(parts[1], "base64");
+      const decipher = crypto.createDecipheriv("aes-256-gcm", this.getSessionEncryptionKey(), iv);
+      decipher.setAuthTag(tag);
+      let decrypted = decipher.update(parts[2], "base64", "utf8");
+      decrypted += decipher.final("utf8");
+      return decrypted;
+    } catch {
+      return null;
+    }
+  }
 
   /**
    * Hashes an opaque refresh token using HMAC-SHA256 with the server refresh pepper.
@@ -191,10 +231,11 @@ export class SessionService {
     const { deviceLabel, browserName, osName } = parseDeviceMetadata(userAgent);
 
     // 2. Insert into public.user_sessions directly via Prisma
+    const encryptedToken = this.encryptRefreshToken(rawRefreshToken);
     const createdSession = await prisma.user_sessions.create({
       data: {
         user_id: user.id,
-        session_token_hash: refreshHash,
+        session_token_hash: encryptedToken,
         refresh_token_hash: refreshHash,
         family_id: familyId,
         ip_address: ipAddress || undefined,
@@ -229,8 +270,8 @@ export class SessionService {
 
   /**
    * Rotates a Refresh Token atomically with reuse detection.
-   * Includes a 60-second in-memory and database grace period to safely
-   * handle concurrent refresh race-conditions without false-positive reuse revocation.
+   * Includes an in-flight promise deduplicator, in-memory 60s cache, and database grace period
+   * to safely handle concurrent refresh race-conditions without false-positive reuse revocation.
    */
   static async rotateRefreshToken(
     rawRefreshToken: string,
@@ -240,17 +281,40 @@ export class SessionService {
       return { success: false, error: "invalid_token" };
     }
 
-    const oldHash = this.hashRefreshToken(rawRefreshToken.trim());
+    const trimmedToken = rawRefreshToken.trim();
+    const oldHash = this.hashRefreshToken(trimmedToken);
+
+    // If there is already an in-flight rotation for this exact refresh token hash, join it
+    const existingFlight = this.inFlightRefreshes.get(oldHash);
+    if (existingFlight) {
+      logger.info(`[SessionService] Joining in-flight refresh execution for hash prefix ${oldHash.slice(0, 8)}`);
+      return existingFlight;
+    }
+
+    const flightPromise = this.performRotateRefreshToken(trimmedToken, oldHash, req);
+    this.inFlightRefreshes.set(oldHash, flightPromise);
+    try {
+      return await flightPromise;
+    } finally {
+      this.inFlightRefreshes.delete(oldHash);
+    }
+  }
+
+  private static async performRotateRefreshToken(
+    rawRefreshToken: string,
+    oldHash: string,
+    req?: Request
+  ): Promise<RefreshResult> {
     const now = Date.now();
 
-    // 1. Check in-memory 60-second grace cache for concurrent duplicate refresh requests
+    // 1. Check in-memory 20-second grace cache for concurrent duplicate refresh requests
     const cached = this.recentRotationCache.get(oldHash);
-    if (cached && (now - cached.rotatedAt) < 60_000) {
-      logger.info(`[SessionService] Serving concurrent refresh from 60s grace cache for session ${cached.sessionId}`);
+    if (cached && (now - cached.rotatedAt) < 20_000) {
+      logger.info(`[SessionService] Serving concurrent refresh from grace cache for session ${cached.sessionId}`);
       return {
         success: true,
         accessToken: cached.accessToken,
-        refreshToken: cached.refreshToken,
+        refreshToken: undefined, // Zero-disclosure: never return refresh token on replay
         sessionId: cached.sessionId,
         user: cached.user,
         expiresAt: cached.expiresAt,
@@ -258,9 +322,9 @@ export class SessionService {
       };
     }
 
-    // Prune stale cache entries older than 2 minutes
+    // Prune stale cache entries older than 60 seconds
     for (const [key, entry] of this.recentRotationCache.entries()) {
-      if (now - entry.rotatedAt > 120_000) {
+      if (now - entry.rotatedAt > 60_000) {
         this.recentRotationCache.delete(key);
       }
     }
@@ -304,10 +368,10 @@ export class SessionService {
 
     const result = rows[0];
 
-    // Handle benign concurrent refresh within 60s grace period
+    // Handle benign concurrent refresh within 20s grace period
     if (result.out_status === "grace_period_replay") {
       logger.info(
-        `[SessionService] Database recognized concurrent refresh within 60s grace window for session ${result.out_session_id}`
+        `[SessionService] Database recognized concurrent refresh within grace window for session ${result.out_session_id}`
       );
       const user: AuthenticatedUser = {
         id: result.out_user_id,
@@ -317,6 +381,11 @@ export class SessionService {
         onboardingCompleted: result.out_onboarding_completed,
       };
 
+      // ZERO-DISCLOSURE SECURITY ARCHITECTURE:
+      // When an already-rotated old refresh token is replayed within the grace window,
+      // the server NEVER discloses the canonical active refresh token or any refresh token.
+      // Sibling tabs in legitimate browsers already hold the canonical active token in their shared cookie jar.
+      // An adversary holding a stolen old token receives ZERO refresh tokens and CANNOT hijack or refresh the session.
       const { token: newAccessToken, expiresAt: accessExpiresAt } = this.createAccessToken(
         user,
         result.out_session_id
@@ -325,7 +394,7 @@ export class SessionService {
       return {
         success: true,
         accessToken: newAccessToken,
-        refreshToken: newRefreshToken,
+        refreshToken: undefined, // Zero disclosure: never disclose canonical token to old token presenter
         sessionId: result.out_session_id,
         user,
         expiresAt: accessExpiresAt,
@@ -355,6 +424,13 @@ export class SessionService {
     const { token: newAccessToken, expiresAt: accessExpiresAt } = this.createAccessToken(
       user,
       result.out_session_id
+    );
+
+    // Persist encrypted canonical token to public.user_sessions for distributed multi-instance recovery
+    const encryptedToken = this.encryptRefreshToken(newRefreshToken);
+    await query(
+      `UPDATE public.user_sessions SET session_token_hash = $1 WHERE id = $2`,
+      [encryptedToken, result.out_session_id]
     );
 
     const refreshResult: RefreshResult = {
@@ -449,7 +525,11 @@ export class SessionService {
           select: { account_status: true },
         }),
         prisma.user_roles.findFirst({
-          where: { user_id: decoded.sub },
+          where: {
+            user_id: decoded.sub,
+            ...(decoded.role ? { roles: { code: decoded.role } } : {}),
+          },
+          orderBy: { is_primary: "desc" },
           include: { roles: true },
         }),
         prisma.user_profiles.findFirst({
@@ -463,7 +543,22 @@ export class SessionService {
         return null;
       }
 
-      const role: UserRole = (roleRecord?.roles?.code as UserRole) || decoded.role || "student";
+      let activeRole = roleRecord?.roles?.code;
+      if (!activeRole) {
+        const primaryRoleRecord = await prisma.user_roles.findFirst({
+          where: { user_id: decoded.sub },
+          orderBy: { is_primary: "desc" },
+          include: { roles: true },
+        });
+        activeRole = primaryRoleRecord?.roles?.code;
+      }
+
+      if (!activeRole) {
+        logger.warn(`[verifySessionToken] User ${decoded.sub} has no assigned roles in public.user_roles`);
+        return null;
+      }
+
+      const role: UserRole = activeRole as UserRole;
       const onboardingCompleted = profileRecord?.onboarding_completed ?? decoded.onboardingCompleted ?? false;
 
       // Touch last_seen_at asynchronously via Prisma (updateMany prevents P2025 error if session was cleaned up)
@@ -492,9 +587,10 @@ export class SessionService {
   static setAuthCookies(
     res: Response,
     accessToken: string,
-    refreshToken: string,
+    refreshToken?: string,
     accessExpiresAt?: Date,
-    refreshExpiresAt?: Date
+    refreshExpiresAt?: Date,
+    explicitRole?: string
   ): void {
     const isProd = config.NODE_ENV === "production";
     const cookieDomain = process.env.COOKIE_DOMAIN || undefined;
@@ -513,15 +609,39 @@ export class SessionService {
     // Keep app_session in sync for backward compatibility
     res.cookie(this.COOKIE_NAME, accessToken, accessCookieOptions);
 
-    // 2. Refresh Token Cookie (7 days TTL, path: /)
-    res.cookie(this.REFRESH_COOKIE_NAME, refreshToken, {
-      httpOnly: true,
-      secure: isProd,
-      sameSite: "lax" as const,
-      path: "/",
-      ...(cookieDomain ? { domain: cookieDomain } : {}),
-      expires: refreshExpiresAt || new Date(Date.now() + this.REFRESH_TOKEN_DURATION_DAYS * 24 * 60 * 60 * 1000),
-    });
+    const refreshExpiry = refreshExpiresAt || new Date(Date.now() + this.REFRESH_TOKEN_DURATION_DAYS * 24 * 60 * 60 * 1000);
+
+    // 2. Refresh Token Cookie (7 days TTL, path: /) - strictly guarded so grace replays do NOT alter refresh token
+    if (refreshToken) {
+      res.cookie(this.REFRESH_COOKIE_NAME, refreshToken, {
+        httpOnly: true,
+        secure: isProd,
+        sameSite: "lax" as const,
+        path: "/",
+        ...(cookieDomain ? { domain: cookieDomain } : {}),
+        expires: refreshExpiry,
+      });
+    }
+
+    // 3. User Role Cookie (7 days TTL, path: /, accessible by middleware & frontend)
+    let roleToSet = explicitRole;
+    if (!roleToSet && accessToken) {
+      try {
+        const decoded = jwt.decode(accessToken) as any;
+        if (decoded?.role) roleToSet = decoded.role;
+      } catch (_) {}
+    }
+
+    if (roleToSet) {
+      res.cookie("app_user_role", roleToSet, {
+        httpOnly: false,
+        secure: isProd,
+        sameSite: "lax" as const,
+        path: "/",
+        ...(cookieDomain ? { domain: cookieDomain } : {}),
+        expires: refreshExpiry,
+      });
+    }
   }
 
   /**
@@ -540,6 +660,20 @@ export class SessionService {
     };
     res.cookie(this.ACCESS_COOKIE_NAME, token, options);
     res.cookie(this.COOKIE_NAME, token, options);
+
+    try {
+      const decoded = jwt.decode(token) as any;
+      if (decoded?.role) {
+        res.cookie("app_user_role", decoded.role, {
+          httpOnly: false,
+          secure: isProd,
+          sameSite: "lax" as const,
+          path: "/",
+          ...(cookieDomain ? { domain: cookieDomain } : {}),
+          expires: new Date(Date.now() + this.REFRESH_TOKEN_DURATION_DAYS * 24 * 60 * 60 * 1000),
+        });
+      }
+    } catch (_) {}
   }
 
   /**
@@ -557,8 +691,10 @@ export class SessionService {
     res.clearCookie(this.ACCESS_COOKIE_NAME, { ...baseOptions, path: "/" });
     res.clearCookie(this.COOKIE_NAME, { ...baseOptions, path: "/" });
     res.clearCookie(this.REFRESH_COOKIE_NAME, { ...baseOptions, path: "/" });
+    res.clearCookie("app_user_role", { ...baseOptions, httpOnly: false, path: "/" });
     // Also clear legacy path /api/auth just in case the browser has an old cookie cached
     res.clearCookie(this.REFRESH_COOKIE_NAME, { ...baseOptions, path: "/api/auth" });
+    res.clearCookie("app_user_role", { ...baseOptions, httpOnly: false, path: "/api/auth" });
   }
 
   /**

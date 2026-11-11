@@ -16,6 +16,7 @@ import {
   AlertCircle
 } from "lucide-react";
 import { logger } from "@/lib/logger";
+import { ExpertDashboardSkeleton } from "@/components/dashboard/shared/DashboardSkeletons";
 
 export default function ExpertDashboardClient() {
   const [selectedInsightsTab, setSelectedInsightsTab] = useState<"participation" | "earnings">("participation");
@@ -101,14 +102,7 @@ export default function ExpertDashboardClient() {
     : "";
 
   if (loading) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[350px] space-y-3">
-        <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
-        <span className="text-xs text-muted-foreground font-medium tracking-wide">
-          Loading creator workspace...
-        </span>
-      </div>
-    );
+    return <ExpertDashboardSkeleton />;
   }
 
   if (error) {

@@ -34,6 +34,8 @@ adminRouter.delete("/mocks/:id", AdminController.deleteMock);
 adminRouter.get("/mocks/:id/control-room", AdminController.getControlRoom);
 adminRouter.post("/mocks/:id/control-room", AdminController.postControlRoom);
 adminRouter.get("/mocks/:id/analytics", AdminController.getMockAnalytics);
+adminRouter.get("/mocks/:id/entry-key", AdminController.getEntryKey);
+adminRouter.post("/mocks/:id/regenerate-entry-key", AdminController.regenerateEntryKey);
 
 // Questions
 adminRouter.get("/questions", AdminController.getQuestions);

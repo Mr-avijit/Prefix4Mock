@@ -1,6 +1,15 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { SERVER_ENV } from "@/lib/constants/env";
+import { getCanonicalBackendOrigin } from "../api-config";
+import {
+  resolveAccountAccess,
+  AccessDecisionParams,
+  AccessAction,
+} from "../auth/accessDecision";
+
+export { resolveAccountAccess };
+export type { AccessDecisionParams, AccessAction };
 
 /**
  * Supabase SSR middleware: refreshes auth session on every request
@@ -40,15 +49,106 @@ export async function updateSession(request: NextRequest) {
   const appToken =
     request.cookies.get("app_access_token")?.value ||
     request.cookies.get("app_session")?.value;
-  const refreshToken = request.cookies.get("app_refresh_token")?.value;
+  let refreshToken = request.cookies.get("app_refresh_token")?.value;
+  const appUserRoleCookie = request.cookies.get("app_user_role")?.value;
 
   let appSessionPayload: any = null;
+  let isTokenExpired = false;
   if (appToken && appToken.includes(".")) {
-    appSessionPayload = await verifyAppSessionToken(appToken);
+    const tokenResult = await verifyAppSessionToken(appToken, {
+      allowExpired: Boolean(refreshToken),
+    });
+    if (tokenResult) {
+      appSessionPayload = tokenResult.payload;
+      isTokenExpired = tokenResult.isExpired;
+    }
+  }
+
+  // Transparent Session Renewal in Middleware:
+  // If access token is expired or missing, but valid refresh token is present, perform authoritative renewal
+  // and set fresh cookies on BOTH outgoing response and incoming request before rendering Server Components.
+  if ((isTokenExpired || !appSessionPayload) && refreshToken) {
+    try {
+      const backendOrigin = getCanonicalBackendOrigin();
+      const refreshRes = await fetch(`${backendOrigin}/api/auth/refresh`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: request.headers.get("cookie") || "",
+        },
+        body: JSON.stringify({ refreshToken }),
+        cache: "no-store",
+      });
+
+      if (refreshRes.ok) {
+        const refreshData = await refreshRes.json();
+        const data = refreshData?.data;
+        if (data?.accessToken && data?.user) {
+          appSessionPayload = {
+            sub: data.user.id,
+            email: data.user.email,
+            role: data.user.role,
+            accountStatus: data.user.accountStatus,
+            onboardingCompleted: data.user.onboardingCompleted,
+          };
+          isTokenExpired = false;
+          if (data.refreshToken) {
+            refreshToken = data.refreshToken;
+          }
+
+          const isProd = process.env.NODE_ENV === "production";
+          // 1. Set cookies on outgoing response for the browser
+          supabaseResponse.cookies.set("app_access_token", data.accessToken, {
+            httpOnly: true,
+            secure: isProd,
+            sameSite: "lax",
+            path: "/",
+            maxAge: 15 * 60,
+          });
+          supabaseResponse.cookies.set("app_session", data.accessToken, {
+            httpOnly: true,
+            secure: isProd,
+            sameSite: "lax",
+            path: "/",
+            maxAge: 15 * 60,
+          });
+          if (data.refreshToken) {
+            supabaseResponse.cookies.set("app_refresh_token", data.refreshToken, {
+              httpOnly: true,
+              secure: isProd,
+              sameSite: "lax",
+              path: "/",
+              maxAge: 7 * 24 * 60 * 60,
+            });
+          }
+          if (data.user?.role) {
+            supabaseResponse.cookies.set("app_user_role", data.user.role, {
+              httpOnly: false,
+              secure: isProd,
+              sameSite: "lax",
+              path: "/",
+              maxAge: 7 * 24 * 60 * 60,
+            });
+          }
+
+          // 2. Propagate cookies into request so downstream Server Components receive fresh token
+          request.cookies.set("app_access_token", data.accessToken);
+          request.cookies.set("app_session", data.accessToken);
+          if (data.refreshToken) {
+            request.cookies.set("app_refresh_token", data.refreshToken);
+          }
+          if (data.user?.role) {
+            request.cookies.set("app_user_role", data.user.role);
+          }
+        }
+      }
+    } catch (refreshErr) {
+      console.warn("[middleware] Transparent refresh call failed:", refreshErr);
+    }
   }
 
   // User is authenticated if valid access token payload exists or valid refresh token exists
-  const isAuthenticated = !!appSessionPayload || !!refreshToken;
+  const isAuthenticated = (!!appSessionPayload && !isTokenExpired) || !!refreshToken;
 
   // 1. Unauthenticated decision
   if (!isAuthenticated) {
@@ -78,13 +178,13 @@ export async function updateSession(request: NextRequest) {
     isRegistered = true;
     accountStatus = appSessionPayload.accountStatus || "active";
     onboardingCompleted = appSessionPayload.onboardingCompleted ?? false;
-    userRole = appSessionPayload.role || "student";
+    userRole = appSessionPayload.role || appUserRoleCookie || null;
   } else if (refreshToken) {
-    // Access token expired but valid refresh token present; allow downstream transparent refresh
+    // Access token expired or missing but valid refresh token present; allow downstream transparent refresh
     isRegistered = true;
     accountStatus = "active";
     onboardingCompleted = true;
-    userRole = "student";
+    userRole = appUserRoleCookie || null;
   }
 
   // 3. Centralized decision logic
@@ -113,133 +213,14 @@ export async function updateSession(request: NextRequest) {
   return supabaseResponse;
 }
 
-interface AccessDecisionParams {
-  isAuthenticated: boolean;
-  isRegistered: boolean;
-  accountStatus: string | null;
-  onboardingCompleted: boolean;
-  role: string | null;
-  pathname: string;
-}
-
-type AccessAction =
-  | { action: "ALLOW" }
-  | { action: "REDIRECT"; destination: string };
-
-/**
- * Enforces the strict 9-point account lifecycle & onboarding access decision matrix.
- */
-export function resolveAccountAccess({
-  isAuthenticated,
-  isRegistered,
-  accountStatus,
-  onboardingCompleted,
-  role,
-  pathname,
-}: AccessDecisionParams): AccessAction {
-  // Redirect old full-screen status routes to landing page modal triggers
-  if (
-    pathname === "/auth/pending" ||
-    pathname === "/auth/rejected" ||
-    pathname === "/auth/suspended"
-  ) {
-    const statusParam = pathname.split("/").pop();
-    return { action: "REDIRECT", destination: `/?auth=${statusParam}` };
-  }
-
-  if (!isAuthenticated) {
-    const protectedPrefixes = ["/student", "/aspirant", "/expert", "/admin", "/onboarding"];
-    const isProtected = protectedPrefixes.some((prefix) => pathname.startsWith(prefix));
-    if (isProtected) {
-      return { action: "REDIRECT", destination: "/" };
-    }
-    return { action: "ALLOW" };
-  }
-
-  // Exempt auth callbacks, static assets, and dev endpoints
-  if (
-    pathname.startsWith("/auth/callback") ||
-    pathname.startsWith("/api") ||
-    pathname.startsWith("/dev") ||
-    pathname.includes(".")
-  ) {
-    return { action: "ALLOW" };
-  }
-
-  // Identity Verified but Registration Incomplete
-  if (!isRegistered) {
-    if (pathname === "/") {
-      return { action: "ALLOW" };
-    }
-    return { action: "REDIRECT", destination: "/" };
-  }
-
-  // Status-based Routing Logic
-  if (accountStatus === "pending") {
-    if (pathname === "/") {
-      return { action: "ALLOW" };
-    }
-    return { action: "REDIRECT", destination: "/?auth=pending" };
-  }
-
-  if (accountStatus === "rejected") {
-    if (pathname === "/") {
-      return { action: "ALLOW" };
-    }
-    return { action: "REDIRECT", destination: "/?auth=rejected" };
-  }
-
-  if (accountStatus === "suspended" || accountStatus === "blocked") {
-    if (pathname === "/") {
-      return { action: "ALLOW" };
-    }
-    return { action: "REDIRECT", destination: "/?auth=suspended" };
-  }
-
-  if (accountStatus === "deleted") {
-    return { action: "REDIRECT", destination: "/" };
-  }
-
-  // Approved or Active Account Routing
-  if (accountStatus === "approved" || accountStatus === "active") {
-    const activeRole = role || "student";
-
-    // If onboarding is incomplete
-    if (!onboardingCompleted) {
-      if (pathname !== "/onboarding") {
-        return { action: "REDIRECT", destination: "/onboarding" };
-      }
-      return { action: "ALLOW" };
-    }
-
-    // If onboarding is completed and user attempts to visit onboarding or status screens
-    if (
-      pathname === "/onboarding" ||
-      pathname.startsWith("/auth/pending") ||
-      pathname.startsWith("/auth/rejected") ||
-      pathname.startsWith("/auth/suspended")
-    ) {
-      return { action: "REDIRECT", destination: "/" };
-    }
-
-    // Enforce role-based prefix check
-    const rolePrefixes = ["/student", "/aspirant", "/expert", "/admin"];
-    const hasWrongPrefix = rolePrefixes.some(
-      (prefix) => pathname.startsWith(prefix) && !pathname.startsWith(`/${activeRole}`)
-    );
-    if (hasWrongPrefix) {
-      return { action: "REDIRECT", destination: `/${activeRole}/dashboard` };
-    }
-  }
-
-  return { action: "ALLOW" };
-}
-
 /**
  * Cryptographically verifies an application session JWT using Web Crypto API.
  * Validates HS256 signature against JWT_ACCESS_SECRET / APP_SESSION_SECRET and checks token expiration.
  */
-async function verifyAppSessionToken(token: string): Promise<any | null> {
+async function verifyAppSessionToken(
+  token: string,
+  options?: { allowExpired?: boolean }
+): Promise<{ payload: any; isExpired: boolean } | null> {
   const secrets = [
     SERVER_ENV.JWT_ACCESS_SECRET,
     SERVER_ENV.APP_SESSION_SECRET,
@@ -247,6 +228,8 @@ async function verifyAppSessionToken(token: string): Promise<any | null> {
     process.env.APP_SESSION_SECRET,
   ].filter(Boolean) as string[];
 
+  // STRICT SECURITY: Decoding an unverified JWT is NEVER treated as cryptographic authentication.
+  // If HMAC signing secrets are not available, reject immediately.
   if (secrets.length === 0) return null;
 
   try {
@@ -254,6 +237,7 @@ async function verifyAppSessionToken(token: string): Promise<any | null> {
     if (parts.length !== 3) return null;
     const [headerB64, payloadB64, signatureB64] = parts;
 
+    // 1. Mandatory HMAC cryptographic signature verification
     const enc = new TextEncoder();
     const base64 = signatureB64.replace(/-/g, "+").replace(/_/g, "/");
     const pad = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=");
@@ -267,29 +251,46 @@ async function verifyAppSessionToken(token: string): Promise<any | null> {
     let isSignatureValid = false;
 
     for (const secret of secrets) {
-      const key = await crypto.subtle.importKey(
-        "raw",
-        enc.encode(secret),
-        { name: "HMAC", hash: "SHA-256" },
-        false,
-        ["verify"]
-      );
+      try {
+        const key = await crypto.subtle.importKey(
+          "raw",
+          enc.encode(secret),
+          { name: "HMAC", hash: "SHA-256" },
+          false,
+          ["verify"]
+        );
 
-      const isValid = await crypto.subtle.verify("HMAC", key, sigBytes, dataBytes);
-      if (isValid) {
-        isSignatureValid = true;
-        break;
-      }
+        const isValid = await crypto.subtle.verify("HMAC", key, sigBytes, dataBytes);
+        if (isValid) {
+          isSignatureValid = true;
+          break;
+        }
+      } catch (_) {}
     }
 
+    // Cryptographic signature MUST be valid
     if (!isSignatureValid) return null;
 
-    const payloadJson = atob(payloadB64.replace(/-/g, "+").replace(/_/g, "/"));
+    // 2. Decode claims payload only after cryptographic verification
+    let b64 = payloadB64.replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    const payloadJson = decodeURIComponent(
+      atob(b64)
+        .split("")
+        .map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
+        .join("")
+    );
     const payload = JSON.parse(payloadJson);
-    if (!payload.sub || (payload.exp && payload.exp * 1000 <= Date.now())) {
+    if (!payload || !payload.sub) {
       return null;
     }
-    return payload;
+
+    const isExpired = Boolean(payload.exp && payload.exp * 1000 <= Date.now());
+    if (isExpired && !options?.allowExpired) {
+      return null;
+    }
+
+    return { payload, isExpired };
   } catch {
     return null;
   }

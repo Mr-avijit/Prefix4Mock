@@ -21,12 +21,14 @@ import {
   Sparkles,
   BookOpen,
 } from 'lucide-react';
+import { LiveMock } from '@/types/mock';
 
 interface QuizSessionBuilderProps {
   role: 'admin' | 'expert';
+  initialQuiz?: LiveMock | null;
 }
 
-export default function QuizSessionBuilder({ role }: QuizSessionBuilderProps) {
+export default function QuizSessionBuilder({ role, initialQuiz }: QuizSessionBuilderProps) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,30 +48,51 @@ export default function QuizSessionBuilder({ role }: QuizSessionBuilderProps) {
   const [isSearchingBank, setIsSearchingBank] = useState(false);
 
   // Form Configuration State
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [language, setLanguage] = useState('Bengali');
-  const [targetRole, setTargetRole] = useState<'student' | 'aspirant' | 'all'>('all');
-  const [difficulty, setDifficulty] = useState('Medium');
-  const [durationMins, setDurationMins] = useState(15);
-  const [correctMarks, setCorrectMarks] = useState('1.00');
-  const [negativeMarks, setNegativeMarks] = useState('0.00');
+  const [title, setTitle] = useState(initialQuiz?.title || '');
+  const [description, setDescription] = useState(initialQuiz?.description || '');
+  const [language, setLanguage] = useState(initialQuiz?.language || 'Bengali');
+  const [targetRole, setTargetRole] = useState<'student' | 'aspirant' | 'all'>(
+    (initialQuiz?.target_role as any) || 'all'
+  );
+  const [difficulty, setDifficulty] = useState(initialQuiz?.difficulty_level || 'Medium');
+  const [durationMins, setDurationMins] = useState(initialQuiz?.est_duration_mins || 15);
+  const [correctMarks, setCorrectMarks] = useState(
+    initialQuiz?.total_marks && (initialQuiz as any).questions?.length
+      ? (Number(initialQuiz.total_marks) / (initialQuiz as any).questions.length).toFixed(2)
+      : '1.00'
+  );
+  const [negativeMarks, setNegativeMarks] = useState(
+    initialQuiz ? String(initialQuiz.negative_marks || '0.00') : '0.00'
+  );
 
   // Taxonomy IDs
-  const [classId, setClassId] = useState('');
-  const [subjectId, setSubjectId] = useState('');
-  const [examId, setExamId] = useState('');
-  const [categoryId, setCategoryId] = useState('');
+  const [classId, setClassId] = useState(initialQuiz?.class_id || '');
+  const [subjectId, setSubjectId] = useState(initialQuiz?.subject_id || '');
+  const [examId, setExamId] = useState(initialQuiz?.exam_id || '');
+  const [categoryId, setCategoryId] = useState(initialQuiz?.exam_category_id || '');
 
   // Selected questions list
-  const [selectedQuestions, setSelectedQuestions] = useState<any[]>([]);
+  const [selectedQuestions, setSelectedQuestions] = useState<any[]>(
+    (initialQuiz as any)?.questions?.map((q: any) => ({
+      id: q.question_id || q.id,
+      statement: q.question?.statement || q.statement || `Question Item`,
+      question_code: q.question?.question_code || q.question_code || 'Q',
+      difficulty: q.question?.difficulty || { name: 'Medium' },
+    })) || []
+  );
 
   // Schedule state
   const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-  const [examDate, setExamDate] = useState(tomorrow);
-  const [startTime, setStartTime] = useState('12:00');
-  const [isInstantLive, setIsInstantLive] = useState(false);
-  const [visibility, setVisibility] = useState<'public' | 'private'>('public');
+  const [examDate, setExamDate] = useState(
+    initialQuiz?.scheduled_at ? new Date(initialQuiz.scheduled_at).toISOString().split('T')[0] : tomorrow
+  );
+  const [startTime, setStartTime] = useState(
+    initialQuiz?.scheduled_at ? new Date(initialQuiz.scheduled_at).toISOString().slice(11, 16) : '12:00'
+  );
+  const [isInstantLive, setIsInstantLive] = useState(initialQuiz?.status === 'live');
+  const [visibility, setVisibility] = useState<'public' | 'private'>(
+    initialQuiz?.visibility === 'private' ? 'private' : 'public'
+  );
 
   // 1. Fetch Taxonomy Options from Database
   useEffect(() => {
@@ -190,16 +213,25 @@ export default function QuizSessionBuilder({ role }: QuizSessionBuilderProps) {
         },
       };
 
-      const endpoint = role === 'admin' ? '/api/admin/mocks' : '/api/expert/mocks';
+      const isEdit = Boolean(initialQuiz?.id);
+      const endpoint = isEdit
+        ? role === 'admin'
+          ? `/api/admin/mocks/${initialQuiz!.id}`
+          : `/api/expert/mocks/${initialQuiz!.id}`
+        : role === 'admin'
+        ? '/api/admin/mocks'
+        : '/api/expert/mocks';
+      const method = isEdit ? 'PUT' : 'POST';
+
       const res = await fetch(endpoint, {
-        method: 'POST',
+        method,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
 
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || 'Failed to create Quiz Session.');
+        throw new Error(data.error || 'Failed to save Quiz Session.');
       }
 
       // Successfully created quiz session
@@ -224,7 +256,9 @@ export default function QuizSessionBuilder({ role }: QuizSessionBuilderProps) {
             </span>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-xl font-bold text-white tracking-tight">Quiz Session Studio</h1>
+                <h1 className="text-xl font-bold text-white tracking-tight">
+                  {initialQuiz?.id ? 'Edit Quiz Session' : 'Quiz Session Studio'}
+                </h1>
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-purple-950 text-purple-300 border border-purple-800 uppercase">
                   QUIZ MODE
                 </span>
@@ -233,7 +267,9 @@ export default function QuizSessionBuilder({ role }: QuizSessionBuilderProps) {
                 </span>
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
-                Fast-paced interactive quiz orchestration. Direct publishing enabled without administrative delays.
+                {initialQuiz?.id
+                  ? 'Update quiz parameters, modify question selections, and adjust schedule.'
+                  : 'Fast-paced interactive quiz orchestration. Direct publishing enabled without administrative delays.'}
               </p>
             </div>
           </div>
@@ -262,7 +298,9 @@ export default function QuizSessionBuilder({ role }: QuizSessionBuilderProps) {
             ) : (
               <>
                 <CheckCircle2 className="w-4 h-4 text-emerald-300" />
-                {role === 'admin'
+                {initialQuiz?.id
+                  ? 'Save Quiz Changes'
+                  : role === 'admin'
                   ? 'Publish & Schedule Quiz'
                   : 'Publish & Schedule Quiz (Direct Activation)'}
               </>

@@ -2,6 +2,7 @@
 import { getAdminClient } from '../config/supabase';
 import { prisma } from '../config/prisma';
 import { LiveMock, MockStatus, MockWorkflow } from '../types/mock';
+import { QuizKeyService } from './quiz-key.service';
 
 export class MockService {
   /**
@@ -300,8 +301,15 @@ export class MockService {
       .or(`id.eq.${id},mock_code.eq.${id}`)
       .single();
 
-    if (error || !mock) {
-      console.error('[MockService.getMockById] Error:', error);
+    if (error) {
+      if (error.code === 'PGRST116') {
+        return null;
+      }
+      console.error('[MockService.getMockById] Database Error:', error);
+      throw new Error(`Database error: ${error.message}`);
+    }
+
+    if (!mock) {
       return null;
     }
 
@@ -369,7 +377,15 @@ export class MockService {
     let initialStatus: MockStatus;
     if (sessionType === 'mock') {
       if (payload.owner_role === 'expert') {
-        initialStatus = 'pending_review';
+        if (
+          payload.status &&
+          ['live', 'scheduled', 'approved'].includes(payload.status)
+        ) {
+          throw new Error(
+            'Forbidden: Experts cannot directly approve, publish, schedule, activate, or create live/scheduled Mock Sessions. Mock sessions require Platform Admin approval.'
+          );
+        }
+        initialStatus = payload.status === 'draft' ? 'draft' : 'pending_review';
       } else {
         initialStatus = payload.status || 'approved';
       }
@@ -437,6 +453,15 @@ export class MockService {
       throw new Error(error?.message || `Failed to create ${sessionType} session.`);
     }
 
+    // Auto-generate 4-character Entry Key for scheduled or live Quiz sessions
+    if (sessionType === 'quiz' && (initialStatus === 'scheduled' || initialStatus === 'live')) {
+      try {
+        await QuizKeyService.ensureQuizKey(mock.id);
+      } catch (keyErr) {
+        console.error('[MockService.createMock] Quiz key generation error:', keyErr);
+      }
+    }
+
     // Insert questions into mock_questions with preserved question_order
     if (questionIds.length > 0) {
       const marksPerQuestion = Number(
@@ -486,15 +511,17 @@ export class MockService {
       mock_id: mock.id,
     });
 
-    // Add initial workflow audit entry
-    await supabase.from('mock_workflows').insert({
-      mock_id: mock.id,
-      from_status: null,
-      to_status: initialStatus,
-      changed_by: payload.created_by,
-      user_role: payload.owner_role,
-      notes: `${sessionType.toUpperCase()} session created with ${questionIds.length} questions. Status: ${initialStatus}.`,
-    });
+    // Add initial workflow audit entry (only for mock sessions, quiz sessions are direct-published)
+    if (sessionType !== 'quiz') {
+      await supabase.from('mock_workflows').insert({
+        mock_id: mock.id,
+        from_status: null,
+        to_status: initialStatus,
+        changed_by: payload.created_by,
+        user_role: payload.owner_role,
+        notes: `${sessionType.toUpperCase()} session created with ${questionIds.length} questions. Status: ${initialStatus}.`,
+      });
+    }
 
     return mock;
   }
@@ -535,8 +562,11 @@ export class MockService {
         throw new Error('Forbidden: You can only edit your own sessions.');
       }
       if (currentMock.session_type === 'quiz') {
-        if (['live', 'completed'].includes(currentMock.status)) {
-          throw new Error('Cannot edit an ongoing or completed quiz session.');
+        if (currentMock.status === 'completed') {
+          throw new Error('Cannot edit a completed quiz session.');
+        }
+        if (currentMock.status === 'live' && payload.status !== 'completed') {
+          throw new Error('Cannot edit question content or settings of an active live quiz session.');
         }
       } else {
         if (
@@ -546,6 +576,14 @@ export class MockService {
         ) {
           throw new Error(
             `Experts can only edit mock sessions in 'draft', 'pending_review' or 'rejected' status. Current status: ${currentMock.status}`
+          );
+        }
+        if (
+          payload.status &&
+          ['live', 'scheduled', 'approved'].includes(payload.status)
+        ) {
+          throw new Error(
+            'Forbidden: Experts cannot directly approve, publish, schedule, activate, or transition Mock Sessions to live. Mock sessions require Platform Admin approval.'
           );
         }
       }
@@ -692,6 +730,21 @@ export class MockService {
       }
     }
 
+    // Ensure Quiz Entry Key is generated if Quiz is scheduled or live (preserves existing key if already generated)
+    if (
+      currentMock.session_type === 'quiz' &&
+      (payload.status === 'scheduled' ||
+        payload.status === 'live' ||
+        currentMock.status === 'scheduled' ||
+        currentMock.status === 'live')
+    ) {
+      try {
+        await QuizKeyService.ensureQuizKey(id);
+      } catch (keyErr) {
+        console.error('[MockService.updateMock] Quiz key generation error:', keyErr);
+      }
+    }
+
     return this.getMockById(id);
   }
 
@@ -726,14 +779,31 @@ export class MockService {
   static async submitMockForReview(id: string, expertId: string) {
     const supabase = getAdminClient();
     const mock = await this.getMockById(id);
-    if (!mock) throw new Error('Mock test not found.');
-    if (mock.created_by !== expertId)
-      throw new Error('Unauthorized to submit this mock.');
+    if (!mock) {
+      const err: any = new Error('Mock test not found.');
+      err.statusCode = 404;
+      throw err;
+    }
+    if (mock.created_by !== expertId) {
+      const err: any = new Error('Unauthorized to submit this mock.');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    if (mock.session_type === 'quiz') {
+      const err: any = new Error(
+        'Quiz sessions are direct-published and do not require administrative review.'
+      );
+      err.statusCode = 409;
+      throw err;
+    }
 
     if (!['draft', 'rejected'].includes(mock.status)) {
-      throw new Error(
+      const err: any = new Error(
         `Only draft or rejected mocks can be submitted for review. Current status: ${mock.status}`
       );
+      err.statusCode = 409;
+      throw err;
     }
 
     const newStatus: MockStatus =
@@ -768,9 +838,11 @@ export class MockService {
     if (!mock) throw new Error('Mock test not found.');
 
     if (mock.session_type === 'quiz') {
-      throw new Error(
+      const err: any = new Error(
         'Quiz sessions are direct-published and do not require administrative approval.'
       );
+      err.statusCode = 409;
+      throw err;
     }
 
     if (

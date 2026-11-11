@@ -72,10 +72,11 @@ export default function AssessmentPlayerClient({ sessionId, role }: AssessmentPl
         }
         return res.json();
       })
-      .then((data) => {
+      .then((raw) => {
+        const data = raw.data || raw;
         setMock(data.mock);
-        setQuestions(data.questions);
-        setTimeRemaining(data.session.timeRemainingSeconds);
+        setQuestions(data.questions || []);
+        setTimeRemaining(data.time_remaining ?? data.session?.timeRemainingSeconds ?? 3600);
         
         // Restore pre-saved answers
         const initialAnswers: Record<string, string[]> = {};

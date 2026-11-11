@@ -1,5 +1,9 @@
 import { Response } from "express";
 import { MockService } from "../services/mock.service";
+import { MockAnalyticsService } from "../services/mock-analytics.service";
+import { QuizKeyService } from "../services/quiz-key.service";
+import { ControlRoomService } from "../services/control-room.service";
+import { prisma } from "../config/prisma";
 import { AuthenticatedRequest } from "../types";
 import { query } from "../config/db";
 import { sendSuccess, sendError } from "../utils/response";
@@ -17,7 +21,7 @@ export class ExpertController {
         `SELECT verification_status FROM public.expert_profiles WHERE user_id = $1`,
         [userId]
       );
-      return res.rows[0]?.verification_status === "approved";
+      return res.rows[0]?.verification_status === "approved" || res.rows[0]?.verification_status === "verified";
     } catch {
       return false;
     }
@@ -112,10 +116,25 @@ export class ExpertController {
         return;
       }
 
+      const sessionType = body.session_type === 'quiz' ? 'quiz' : 'mock';
+      if (
+        sessionType === 'mock' &&
+        body.status &&
+        ['live', 'scheduled', 'approved'].includes(body.status) &&
+        req.user.role !== 'admin'
+      ) {
+        sendError(
+          res,
+          'Forbidden: Experts cannot directly approve, publish, schedule, activate, or create live/scheduled Mock Sessions. Mock sessions require Platform Admin approval.',
+          403
+        );
+        return;
+      }
+
       const mock = await MockService.createMock({
         ...body,
         created_by: req.user.id,
-        owner_role: "expert",
+        owner_role: req.user.role,
       });
 
       sendSuccess(res, { mock }, "Mock created successfully");
@@ -186,8 +205,12 @@ export class ExpertController {
       }
 
       if (mock.session_type === "quiz") {
-        if (["live", "completed"].includes(mock.status) && req.user.role !== "admin") {
-          sendError(res, `Cannot edit quiz in '${mock.status}' status. Active or completed quizzes cannot be modified`, 400);
+        if (mock.status === "completed" && req.user.role !== "admin") {
+          sendError(res, "Cannot edit a completed quiz session", 400);
+          return;
+        }
+        if (mock.status === "live" && req.body.status !== "completed" && req.user.role !== "admin") {
+          sendError(res, "Cannot edit questions or settings of an active live quiz session", 400);
           return;
         }
       } else {
@@ -195,12 +218,24 @@ export class ExpertController {
           sendError(res, `Cannot edit mock in '${mock.status}' status. Only draft, pending review or rejected mocks can be edited`, 400);
           return;
         }
+        if (
+          req.body.status &&
+          ["live", "scheduled", "approved"].includes(req.body.status) &&
+          req.user.role !== "admin"
+        ) {
+          sendError(
+            res,
+            "Forbidden: Experts cannot directly approve, publish, schedule, activate, or transition Mock Sessions to live. Mock sessions require Platform Admin approval.",
+            403
+          );
+          return;
+        }
       }
 
       const updated = await MockService.updateMock(id, {
         ...req.body,
         updated_by: req.user.id,
-        user_role: "expert",
+        user_role: req.user.role,
       });
       sendSuccess(res, { mock: updated }, "Session updated successfully");
     } catch (err: any) {
@@ -219,7 +254,7 @@ export class ExpertController {
         return;
       }
       const { id } = req.params;
-      await MockService.deleteMock(id, req.user.id, "expert");
+      await MockService.deleteMock(id, req.user.id, req.user.role);
       sendSuccess(res, { success: true }, "Session deleted successfully");
     } catch (err: any) {
       logger.error("[ExpertController.deleteMock] Error:", err.message || err);
@@ -253,7 +288,79 @@ export class ExpertController {
       sendSuccess(res, result, "Mock test submitted for Admin review successfully");
     } catch (err: any) {
       logger.error("[ExpertController.submitMockForReview] Error:", err.message || err);
-      sendError(res, err.message || "Failed to submit mock for review", 500);
+      const status =
+        err.statusCode ||
+        (err.message?.includes("Quiz sessions are direct-published") ||
+        err.message?.includes("Only draft or rejected mocks")
+          ? 409
+          : err.message?.includes("Unauthorized") || err.message?.includes("Forbidden")
+          ? 403
+          : err.message?.includes("not found")
+          ? 404
+          : 500);
+      sendError(res, err.message || "Failed to submit mock for review", status);
+    }
+  }
+
+  /**
+   * GET /api/expert/mocks/:id/analytics
+   */
+  static async getMockAnalytics(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+      const { id } = req.params;
+      const mock = await MockService.getMockById(id);
+      if (!mock) {
+        sendError(res, "Session not found", 404);
+        return;
+      }
+      if (mock.created_by !== req.user.id && req.user.role !== "admin") {
+        sendError(res, "Forbidden: You can only access analytics for your own sessions", 403);
+        return;
+      }
+      const data = await MockAnalyticsService.getMockAnalytics(id);
+      sendSuccess(res, data);
+    } catch (err: any) {
+      logger.error("[ExpertController.getMockAnalytics] Error:", err.message || err);
+      sendError(res, err.message || "Failed to load session analytics", 500);
+    }
+  }
+
+  /**
+   * GET /api/expert/mocks/:id/participants
+   */
+  static async getMockParticipants(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+      const { id } = req.params;
+      const mock = await MockService.getMockById(id);
+      if (!mock) {
+        sendError(res, "Session not found", 404);
+        return;
+      }
+      if (mock.created_by !== req.user.id && req.user.role !== "admin") {
+        sendError(res, "Forbidden: You can only access participants for your own sessions", 403);
+        return;
+      }
+      const registrations = await prisma.session_registrations.findMany({
+        where: { mock_id: id },
+        include: {
+          users: {
+            select: { id: true, email: true },
+          },
+        },
+        orderBy: { registered_at: "desc" },
+      });
+      sendSuccess(res, { participants: registrations, total: registrations.length });
+    } catch (err: any) {
+      logger.error("[ExpertController.getMockParticipants] Error:", err.message || err);
+      sendError(res, err.message || "Failed to load session participants", 500);
     }
   }
 
@@ -349,6 +456,225 @@ export class ExpertController {
     } catch (err: any) {
       logger.error("[ExpertController.getDashboardSummary] Error:", err.message || err);
       sendError(res, "Failed to load expert dashboard summary", 500);
+    }
+  }
+
+  /**
+   * GET /api/expert/mocks/:id/entry-key
+   */
+  static async getEntryKey(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+      const { id } = req.params;
+      const mock = await MockService.getMockById(id);
+      if (!mock) {
+        sendError(res, "Session not found", 404);
+        return;
+      }
+
+      if (req.user.role !== "admin" && mock.created_by !== req.user.id) {
+        sendError(res, "Forbidden: You do not own this session.", 403);
+        return;
+      }
+
+      if (mock.session_type !== "quiz") {
+        sendError(res, "Entry Key is only applicable to Quiz sessions.", 400);
+        return;
+      }
+
+      let plaintextKey = await QuizKeyService.getPlaintextKey(id);
+      if (!plaintextKey && ["scheduled", "live"].includes(mock.status)) {
+        const keyRecord = await QuizKeyService.ensureQuizKey(id);
+        plaintextKey = keyRecord.plaintextKey || await QuizKeyService.getPlaintextKey(id);
+      }
+
+      sendSuccess(res, { entryKey: plaintextKey });
+    } catch (err: any) {
+      logger.error("[ExpertController.getEntryKey] Error:", err.message || err);
+      sendError(res, "Failed to retrieve Quiz Entry Key", 500);
+    }
+  }
+
+  /**
+   * POST /api/expert/mocks/:id/regenerate-entry-key
+   */
+  static async regenerateEntryKey(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+      const { id } = req.params;
+      const mock = await MockService.getMockById(id);
+      if (!mock) {
+        sendError(res, "Session not found", 404);
+        return;
+      }
+
+      if (req.user.role !== "admin" && mock.created_by !== req.user.id) {
+        sendError(res, "Forbidden: You do not own this session.", 403);
+        return;
+      }
+
+      if (mock.session_type !== "quiz") {
+        sendError(res, "Entry Key is only applicable to Quiz sessions.", 400);
+        return;
+      }
+
+      if (["completed", "archived"].includes(mock.status)) {
+        sendError(res, "Cannot regenerate key for completed or archived sessions.", 400);
+        return;
+      }
+
+      const newKey = await QuizKeyService.regenerateQuizKey(id);
+      sendSuccess(res, { entryKey: newKey.plaintextKey }, "Quiz Entry Key regenerated successfully");
+    } catch (err: any) {
+      logger.error("[ExpertController.regenerateEntryKey] Error:", err.message || err);
+      sendError(res, "Failed to regenerate Quiz Entry Key", 500);
+    }
+  }
+
+  /**
+   * GET /api/expert/mocks/:id/control-room
+   * Expert Control Room endpoint with strict ownership & role policy.
+   */
+  static async getControlRoom(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+
+      const { id } = req.params;
+      const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (!id || !UUID_REGEX.test(id)) {
+        sendError(res, "Invalid mock session ID format. A valid UUID is required.", 400);
+        return;
+      }
+
+      const mock = await MockService.getMockById(id);
+      if (!mock) {
+        sendError(res, "Mock session not found.", 404);
+        return;
+      }
+
+      // Ownership enforcement: Experts can only access their own sessions
+      if (req.user.role !== "admin" && mock.created_by !== req.user.id) {
+        sendError(res, "Forbidden: You do not have permission to access another user's session.", 403);
+        return;
+      }
+
+      // Mock vs Quiz approval policy:
+      // Expert-created Mocks require admin approval before live control room is unlocked
+      if (req.user.role !== "admin" && mock.session_type === "mock") {
+        if (["draft", "pending_review", "rejected"].includes(mock.status)) {
+          sendError(
+            res,
+            "Forbidden: Mock session requires administrative approval before live control room can be opened.",
+            403
+          );
+          return;
+        }
+      }
+
+      // Fetch overview with sanitized candidate PII and protected infrastructure internals
+      const data = await ControlRoomService.getControlRoomOverview(id, {
+        role: req.user.role,
+        maskCandidatePii: req.user.role !== "admin",
+        hideInfrastructureInternals: req.user.role !== "admin",
+      });
+
+      if (!data) {
+        sendError(res, "Mock session not found.", 404);
+        return;
+      }
+
+      sendSuccess(res, data);
+    } catch (err: any) {
+      logger.error("[ExpertController.getControlRoom] Error:", err.message || err);
+      sendError(res, "Failed to load expert control room overview", 500);
+    }
+  }
+
+  /**
+   * POST /api/expert/mocks/:id/control-room
+   * Expert Control Room actions endpoint with strict authorization.
+   */
+  static async postControlRoom(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+
+      const { id } = req.params;
+      const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (!id || !UUID_REGEX.test(id)) {
+        sendError(res, "Invalid mock session ID format. A valid UUID is required.", 400);
+        return;
+      }
+
+      const mock = await MockService.getMockById(id);
+      if (!mock) {
+        sendError(res, "Mock session not found.", 404);
+        return;
+      }
+
+      // Ownership enforcement
+      if (req.user.role !== "admin" && mock.created_by !== req.user.id) {
+        sendError(res, "Forbidden: You do not have permission to execute actions on another user's session.", 403);
+        return;
+      }
+
+      // Mock vs Quiz policy
+      if (req.user.role !== "admin" && mock.session_type === "mock") {
+        if (["draft", "pending_review", "rejected"].includes(mock.status)) {
+          sendError(
+            res,
+            "Forbidden: Mock session requires administrative approval before actions can be executed.",
+            403
+          );
+          return;
+        }
+      }
+
+      const { isBroadcast, action, payload, broadcast } = req.body;
+
+      if (isBroadcast) {
+        if (!broadcast?.message) {
+          sendError(res, "Broadcast message is required", 400);
+          return;
+        }
+        const broadcastRes = await ControlRoomService.sendBroadcast(id, req.user.id, broadcast);
+        sendSuccess(res, { broadcast: broadcastRes });
+        return;
+      }
+
+      if (!action) {
+        sendError(res, "Action is required", 400);
+        return;
+      }
+
+      // Force submit is strictly Admin-only
+      if (action === "force_submit" && req.user.role !== "admin") {
+        sendError(res, "Forbidden: Individual candidate force-submission is restricted to platform administrators.", 403);
+        return;
+      }
+
+      const actionRes = await ControlRoomService.executeAction(
+        id,
+        req.user.id,
+        action,
+        payload || {},
+        req.user.role
+      );
+      sendSuccess(res, actionRes);
+    } catch (err: any) {
+      logger.error("[ExpertController.postControlRoom] Error:", err.message || err);
+      sendError(res, err.message?.includes("Forbidden") ? err.message : "Failed to execute control room action", err.message?.includes("Forbidden") ? 403 : 500);
     }
   }
 }

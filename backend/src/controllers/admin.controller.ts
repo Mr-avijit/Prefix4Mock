@@ -3,6 +3,7 @@ import { getAdminClient } from "../config/supabase";
 import { prisma } from "../config/prisma";
 import { query } from "../config/db";
 import { MockService } from "../services/mock.service";
+import { QuizKeyService } from "../services/quiz-key.service";
 import { ControlRoomService } from "../services/control-room.service";
 import { MockAnalyticsService } from "../services/mock-analytics.service";
 import { SchoolService } from "../services/school.service";
@@ -135,17 +136,36 @@ export class AdminController {
   static async getControlRoom(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const { id } = req.params;
+
+      const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (!id || !UUID_REGEX.test(id)) {
+        sendError(res, "Invalid mock session ID format. A valid UUID is required.", 400);
+        return;
+      }
+
       const data = await ControlRoomService.getControlRoomOverview(id);
+      if (!data) {
+        sendError(res, "Mock session not found.", 404);
+        return;
+      }
+
       sendSuccess(res, data);
     } catch (err: any) {
       logger.error("[AdminController.getControlRoom] Error:", err.message || err);
-      sendError(res, err.message || "Failed to load control room overview", 500);
+      sendError(res, "Failed to load control room overview", 500);
     }
   }
 
   static async postControlRoom(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const { id } = req.params;
+
+      const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (!id || !UUID_REGEX.test(id)) {
+        sendError(res, "Invalid mock session ID format. A valid UUID is required.", 400);
+        return;
+      }
+
       const { isBroadcast, action, payload, broadcast } = req.body;
 
       if (isBroadcast) {
@@ -163,11 +183,21 @@ export class AdminController {
         return;
       }
 
-      const actionRes = await ControlRoomService.executeAction(id, req.user!.id, action, payload || {});
+      const actionRes = await ControlRoomService.executeAction(
+        id,
+        req.user!.id,
+        action,
+        payload || {},
+        req.user?.role || "admin"
+      );
       sendSuccess(res, actionRes);
     } catch (err: any) {
       logger.error("[AdminController.postControlRoom] Error:", err.message || err);
-      sendError(res, err.message || "Control room action failed", 500);
+      if (err.message && err.message.toLowerCase().includes("not found")) {
+        sendError(res, err.message, 404);
+        return;
+      }
+      sendError(res, "Control room action failed", 500);
     }
   }
 
@@ -179,6 +209,60 @@ export class AdminController {
     } catch (err: any) {
       logger.error("[AdminController.getMockAnalytics] Error:", err.message || err);
       sendError(res, err.message || "Failed to load mock analytics", 500);
+    }
+  }
+
+  static async getEntryKey(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { id } = req.params;
+      const mock = await MockService.getMockById(id);
+      if (!mock) {
+        sendError(res, "Session not found", 404);
+        return;
+      }
+
+      if (mock.session_type !== "quiz") {
+        sendError(res, "Entry Key is only applicable to Quiz sessions.", 400);
+        return;
+      }
+
+      let plaintextKey = await QuizKeyService.getPlaintextKey(id);
+      if (!plaintextKey && ["scheduled", "live"].includes(mock.status)) {
+        const keyRecord = await QuizKeyService.ensureQuizKey(id);
+        plaintextKey = keyRecord.plaintextKey || await QuizKeyService.getPlaintextKey(id);
+      }
+
+      sendSuccess(res, { entryKey: plaintextKey });
+    } catch (err: any) {
+      logger.error("[AdminController.getEntryKey] Error:", err.message || err);
+      sendError(res, "Failed to retrieve Quiz Entry Key", 500);
+    }
+  }
+
+  static async regenerateEntryKey(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { id } = req.params;
+      const mock = await MockService.getMockById(id);
+      if (!mock) {
+        sendError(res, "Session not found", 404);
+        return;
+      }
+
+      if (mock.session_type !== "quiz") {
+        sendError(res, "Entry Key is only applicable to Quiz sessions.", 400);
+        return;
+      }
+
+      if (["completed", "archived"].includes(mock.status)) {
+        sendError(res, "Cannot regenerate key for completed or archived sessions.", 400);
+        return;
+      }
+
+      const newKey = await QuizKeyService.regenerateQuizKey(id);
+      sendSuccess(res, { entryKey: newKey.plaintextKey }, "Quiz Entry Key regenerated successfully");
+    } catch (err: any) {
+      logger.error("[AdminController.regenerateEntryKey] Error:", err.message || err);
+      sendError(res, "Failed to regenerate Quiz Entry Key", 500);
     }
   }
 
@@ -205,7 +289,13 @@ export class AdminController {
       }
     } catch (err: any) {
       logger.error("[AdminController.handleMockApproval] Error:", err.message || err);
-      sendError(res, err.message || "Approval action failed", 500);
+      const status =
+        err.statusCode ||
+        (err.message?.includes("Quiz sessions are direct-published") ||
+        err.message?.includes("not in a reviewable status")
+          ? 409
+          : 500);
+      sendError(res, err.message || "Approval action failed", status);
     }
   }
 

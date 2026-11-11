@@ -26,6 +26,7 @@ authRouter.get("/sessions", requireAuth, AuthController.listSessions);
 authRouter.delete("/sessions/:id", requireAuth, AuthController.revokeSpecificSession);
 authRouter.post("/logout", optionalAuth, AuthController.logout);
 authRouter.post("/logout-all", requireAuth, AuthController.logoutAll);
+authRouter.post("/switch-role", requireAuth, AuthController.switchRole);
 
 // 4. Registration & Draft Lifecycle endpoints
 authRouter.post("/register/complete", requireAuth, AuthController.completeRegistration);
