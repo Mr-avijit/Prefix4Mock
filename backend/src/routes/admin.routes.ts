@@ -24,13 +24,20 @@ adminRouter.post("/users/:id/approval", AdminController.approveUser);
 
 // Mocks & Live Sessions
 adminRouter.get("/mocks/summary", AdminController.getSessionSummary);
+adminRouter.get("/mocks/creators", AdminController.getSessionCreators);
 adminRouter.get("/mocks", AdminController.getMocks);
+adminRouter.post("/mocks/draft", AdminController.saveDraftSession);
+adminRouter.post("/mocks/upload-media", AdminController.uploadMockMedia);
 adminRouter.post("/mocks", AdminController.createMock);
 adminRouter.get("/mocks/approval", AdminController.getPendingApprovalsCount);
 adminRouter.post("/mocks/approval", AdminController.handleMockApproval);
 adminRouter.get("/mocks/:id", AdminController.getMockById);
 adminRouter.put("/mocks/:id", AdminController.updateMock);
 adminRouter.delete("/mocks/:id", AdminController.deleteMock);
+adminRouter.post("/mocks/:id/discard", AdminController.discardDraftSession);
+adminRouter.post("/mocks/:id/questions/reserve", AdminController.reserveSessionQuestions);
+adminRouter.put("/mocks/:id/questions/reorder", AdminController.reorderSessionQuestions);
+adminRouter.delete("/mocks/:id/questions/:questionId", AdminController.releaseSessionQuestion);
 adminRouter.get("/mocks/:id/control-room", AdminController.getControlRoom);
 adminRouter.post("/mocks/:id/control-room", AdminController.postControlRoom);
 adminRouter.get("/mocks/:id/analytics", AdminController.getMockAnalytics);

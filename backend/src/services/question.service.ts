@@ -101,6 +101,28 @@ export class QuestionService {
       if ((params.filters as any)?.audience) {
         where.question_target = (params.filters as any).audience;
       }
+      if ((params.filters as any)?.question_type) {
+        where.question_type = (params.filters as any).question_type;
+      }
+      if ((params.filters as any)?.exam_category_id) {
+        where.exam_category_id = (params.filters as any).exam_category_id;
+      }
+      if ((params.filters as any)?.exclude_reserved === true || (params.filters as any)?.exclude_reserved === "true") {
+        const builderId = (params.filters as any)?.session_builder_id;
+        where.session_question_reservations = builderId
+          ? { none: { status: "active", session_id: { not: builderId } } }
+          : { none: { status: "active" } };
+      }
+
+      const sortBy = String((params.filters as any)?.sort_by || "relevance");
+      let orderByClause: any = { created_at: "desc" };
+      if (sortBy === "marks_desc") {
+        orderByClause = [{ marks: "desc" }, { created_at: "desc" }];
+      } else if (sortBy === "code_asc") {
+        orderByClause = [{ question_code: "asc" }];
+      } else if (sortBy === "difficulty_asc") {
+        orderByClause = [{ difficulties: { weight: "asc" } }, { created_at: "desc" }];
+      }
 
       const [rawQuestions, totalCount] = await Promise.all([
         prisma.questions.findMany({
@@ -129,6 +151,13 @@ export class QuestionService {
               }
             },
             question_media: true,
+            session_question_reservations: {
+              where: { status: "active" },
+              include: {
+                mocks: { select: { id: true, mock_code: true, title: true, status: true } }
+              },
+              take: 1,
+            },
             question_reviews: {
               orderBy: { created_at: "desc" },
               include: {
@@ -156,7 +185,7 @@ export class QuestionService {
               select: { id: true, bucket_code: true, status: true }
             }
           },
-          orderBy: { created_at: "desc" },
+          orderBy: orderByClause,
           skip,
           take: limit
         }),
@@ -279,6 +308,13 @@ export class QuestionService {
           bucket_id: q.bucket_id || null,
           bucket_status: q.mock_submission_buckets?.status || null,
           bucket_code: q.mock_submission_buckets?.bucket_code || null,
+
+          // Reservation / Locking State
+          is_reserved: Boolean(q.session_question_reservations?.[0]),
+          reserved_by_session_id: q.session_question_reservations?.[0]?.session_id || null,
+          reserved_by_session_code: q.session_question_reservations?.[0]?.mocks?.mock_code || null,
+          reserved_by_session_title: q.session_question_reservations?.[0]?.mocks?.title || null,
+          reserved_lock_reason: q.session_question_reservations?.[0]?.lock_reason || null,
 
           // Legacy UI compatibility
           unique_id: q.question_code,
@@ -877,13 +913,15 @@ export class QuestionService {
         });
 
         return question;
-      });
+      }, { maxWait: 15000, timeout: 25000 });
+
+      const hydrated = await QuestionService.getQuestionById(user, result.id);
 
       return {
         success: true,
         questionId: result.id,
         questionCode: result.question_code,
-        question: result,
+        question: hydrated?.success ? hydrated.question : result,
         bucketId: assignedBucketId,
         bucketCode: assignedBucketCode,
       };

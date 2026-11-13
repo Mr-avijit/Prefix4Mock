@@ -76,7 +76,7 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body className="min-h-full flex flex-col bg-background text-foreground overflow-x-hidden selection:bg-indigo-500 selection:text-white">
+      <body className="min-h-full flex flex-col bg-background text-foreground overflow-x-clip selection:bg-indigo-500 selection:text-white">
         <ThemeProvider>
           <AuthProvider>
             <GlobalLoader />

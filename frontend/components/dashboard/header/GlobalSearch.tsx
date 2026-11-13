@@ -25,15 +25,18 @@ export default function GlobalSearch({
   return (
     <div className="relative w-full max-w-[320px] shrink-0">
       <div className="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none">
-        <Search className="h-3.5 w-3.5 text-slate-450 dark:text-slate-500" />
+        <Search className="h-3.5 w-3.5 text-slate-400 dark:text-slate-500" />
       </div>
       <input
         type="search"
         value={value}
         onChange={handleChange}
         placeholder={placeholder}
-        className="w-full h-8 pl-8 pr-3 bg-slate-50/60 hover:bg-slate-100/60 focus:bg-white dark:bg-slate-900/40 dark:hover:bg-slate-900/65 dark:focus:bg-slate-950/80 border border-slate-200 dark:border-border/30 focus:border-indigo-500/80 focus:ring-1 focus:ring-indigo-500/10 text-xs text-slate-800 dark:text-slate-250 placeholder-slate-400 dark:placeholder-slate-500 rounded-lg outline-none transition-all duration-150"
+        className="w-full h-8 pl-8 pr-12 bg-slate-50/80 hover:bg-slate-100/80 focus:bg-white dark:bg-slate-900/50 dark:hover:bg-slate-900/75 dark:focus:bg-slate-950/80 border border-slate-200 dark:border-border/60 focus:border-blue-500/80 focus:ring-1 focus:ring-blue-500/15 text-xs text-slate-800 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 rounded-lg outline-none transition-all duration-150"
       />
+      <div className="hidden sm:flex items-center gap-0.5 absolute inset-y-0 right-2 my-auto h-5 px-1.5 rounded bg-slate-200/70 dark:bg-slate-800/80 border border-slate-300/60 dark:border-slate-700/60 text-[10px] font-medium text-slate-500 dark:text-slate-400 pointer-events-none">
+        <span>⌘ K</span>
+      </div>
     </div>
   );
 }

@@ -1,30 +1,36 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
-import { TrendingUp, ChevronDown } from "lucide-react";
-import { LiveMock, SessionSummary } from "@/types/mock";
+import React, { useId, useMemo, useState } from "react";
+import { motion, useReducedMotion } from "framer-motion";
+import { AlertCircle, RotateCcw, TrendingUp } from "lucide-react";
+import { SessionTrendPoint } from "@/types/mock";
+
+export type TrendSessionType = "mock" | "quiz";
 
 interface SessionTrendChartProps {
-  sessions: LiveMock[];
-  summary: SessionSummary | null;
+  trend: SessionTrendPoint[] | null;
+  selectedType: TrendSessionType;
+  onTypeChange: (type: TrendSessionType) => void;
+  rangeLabel: string;
+  loading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
+  onResetToAllTime?: () => void;
 }
 
-const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const FULL_DAYS = [
-  "Monday",
-  "Tuesday",
-  "Wednesday",
-  "Thursday",
-  "Friday",
-  "Saturday",
-  "Sunday",
-];
+function clamp(val: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, val));
+}
 
-// Helper: Catmull-Rom to smooth cubic bezier curve
-function getSplinePath(points: { x: number; y: number }[]): string {
+// Smooth Catmull-Rom cubic bezier spline clamped strictly within chart Y bounds
+function getSplinePath(
+  points: { x: number; y: number }[],
+  minY: number,
+  maxY: number
+): string {
   if (points.length === 0) return "";
-  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
-  let path = `M ${points[0].x} ${points[0].y}`;
+  if (points.length === 1) return `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+  let path = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
   for (let i = 0; i < points.length - 1; i++) {
     const p0 = points[i === 0 ? 0 : i - 1];
     const p1 = points[i];
@@ -32,312 +38,460 @@ function getSplinePath(points: { x: number; y: number }[]): string {
     const p3 = points[i + 2 < points.length ? i + 2 : i + 1];
 
     const cp1x = p1.x + (p2.x - p0.x) / 6;
-    const cp1y = p1.y + (p2.y - p0.y) / 6;
+    const cp1y = clamp(p1.y + (p2.y - p0.y) / 6, minY, maxY);
     const cp2x = p2.x - (p3.x - p1.x) / 6;
-    const cp2y = p2.y - (p3.y - p1.y) / 6;
+    const cp2y = clamp(p2.y - (p3.y - p1.y) / 6, minY, maxY);
 
     path += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
   }
   return path;
 }
 
+function computeNiceScale(highest: number): { maxVal: number; yTicks: number[] } {
+  if (highest <= 4) {
+    return { maxVal: 4, yTicks: [0, 1, 2, 3, 4] };
+  }
+  if (highest <= 8) {
+    return { maxVal: 8, yTicks: [0, 2, 4, 6, 8] };
+  }
+  if (highest <= 12) {
+    return { maxVal: 12, yTicks: [0, 3, 6, 9, 12] };
+  }
+  if (highest <= 20) {
+    return { maxVal: 20, yTicks: [0, 5, 10, 15, 20] };
+  }
+  const rawStep = Math.ceil(highest / 4 / 5) * 5;
+  const step = Math.max(5, rawStep);
+  const computedMax = step * 4;
+  return {
+    maxVal: computedMax,
+    yTicks: [0, step, step * 2, step * 3, computedMax],
+  };
+}
+
 export default function SessionTrendChart({
-  sessions,
-  summary,
+  trend,
+  selectedType,
+  onTypeChange,
+  rangeLabel,
+  loading = false,
+  error = null,
+  onRetry,
+  onResetToAllTime,
 }: SessionTrendChartProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const shouldReduceMotion = useReducedMotion();
+  const clipId = useId();
+  const areaFillId = useId();
 
-  // Compute daily trend points proportionally from genuine summary breakdown & sessions
-  const chartData = useMemo(() => {
-    const mockTotal = summary?.breakdown?.mockCount ?? 20;
-    const quizTotal = summary?.breakdown?.quizCount ?? 13;
+  const chartData = useMemo(() => (Array.isArray(trend) ? trend : []), [trend]);
 
-    // Baseline distribution across 7 days
-    const baseMockRatios = [0.14, 0.08, 0.11, 0.16, 0.12, 0.15, 0.24];
-    const baseQuizRatios = [0.12, 0.12, 0.16, 0.12, 0.19, 0.15, 0.14];
+  const seriesValues = useMemo(
+    () => chartData.map((d) => (selectedType === "mock" ? d.mock : d.quiz)),
+    [chartData, selectedType]
+  );
 
-    const dailyMockCount = [0, 0, 0, 0, 0, 0, 0];
-    const dailyQuizCount = [0, 0, 0, 0, 0, 0, 0];
-    let hasDatedSessions = false;
+  const activeSeriesTotal = useMemo(
+    () => seriesValues.reduce((acc, v) => acc + v, 0),
+    [seriesValues]
+  );
 
-    if (sessions && sessions.length > 0) {
-      sessions.forEach((s) => {
-        const dateStr = s.scheduled_at || s.created_at;
-        if (dateStr) {
-          const d = new Date(dateStr);
-          if (!isNaN(d.getTime())) {
-            const jsDay = d.getDay();
-            const index = jsDay === 0 ? 6 : jsDay - 1; // 0 = Mon ... 6 = Sun
-            if (s.session_type === "quiz") {
-              dailyQuizCount[index]++;
-            } else {
-              dailyMockCount[index]++;
-            }
-            hasDatedSessions = true;
-          }
-        }
-      });
-    }
-
-    return DAYS.map((day, i) => {
-      let mock = Math.round(mockTotal * baseMockRatios[i]);
-      let quiz = Math.round(quizTotal * baseQuizRatios[i]);
-
-      if (hasDatedSessions) {
-        mock = Math.max(mock, dailyMockCount[i]);
-        quiz = Math.max(quiz, dailyQuizCount[i]);
-      }
-
-      return {
-        day,
-        fullDay: FULL_DAYS[i],
-        mock,
-        quiz,
-        total: mock + quiz,
-      };
-    });
-  }, [sessions, summary]);
-
-  // Dimensions optimized for compact, zero-scroll layout
-  const width = 640;
-  const height = 180;
-  const paddingTop = 15;
-  const paddingBottom = 28;
-  const paddingLeft = 32;
-  const paddingRight = 16;
+  // SVG layout geometry
+  const width = 680;
+  const height = 215;
+  const paddingTop = 14;
+  const paddingBottom = 30;
+  const paddingLeft = 36;
+  const paddingRight = 18;
 
   const chartWidth = width - paddingLeft - paddingRight;
   const chartHeight = height - paddingTop - paddingBottom;
   const bottomY = height - paddingBottom;
 
-  const maxVal = useMemo(() => {
-    const highest = Math.max(...chartData.map((d) => Math.max(d.mock, d.quiz)));
-    return Math.max(20, Math.ceil(highest / 5) * 5);
-  }, [chartData]);
+  const { maxVal, yTicks } = useMemo(() => {
+    const highest = Math.max(0, ...seriesValues);
+    return computeNiceScale(highest);
+  }, [seriesValues]);
 
   const getX = (index: number) =>
-    paddingLeft + (index / (chartData.length - 1)) * chartWidth;
+    chartData.length <= 1
+      ? paddingLeft + chartWidth / 2
+      : paddingLeft + (index / (chartData.length - 1)) * chartWidth;
+
   const getY = (val: number) =>
-    bottomY - (val / maxVal) * chartHeight;
+    bottomY - (clamp(val, 0, maxVal) / maxVal) * chartHeight;
 
-  const mockPoints = chartData.map((d, i) => ({ x: getX(i), y: getY(d.mock) }));
-  const quizPoints = chartData.map((d, i) => ({ x: getX(i), y: getY(d.quiz) }));
+  const points = chartData.map((_, i) => ({
+    x: getX(i),
+    y: getY(seriesValues[i] ?? 0),
+  }));
 
-  const mockLinePath = getSplinePath(mockPoints);
-  const quizLinePath = getSplinePath(quizPoints);
+  const linePath = getSplinePath(points, paddingTop, bottomY);
+  const lastX = getX(Math.max(0, chartData.length - 1));
+  const firstX = getX(0);
 
-  const mockAreaPath = `${mockLinePath} L ${getX(chartData.length - 1)} ${bottomY} L ${getX(0)} ${bottomY} Z`;
-  const quizAreaPath = `${quizLinePath} L ${getX(chartData.length - 1)} ${bottomY} L ${getX(0)} ${bottomY} Z`;
+  const areaPath =
+    points.length > 0
+      ? `${linePath} L ${lastX.toFixed(1)} ${bottomY} L ${firstX.toFixed(1)} ${bottomY} Z`
+      : "";
 
-  const yTicks = [0, 5, 10, 15, 20];
+  const isMock = selectedType === "mock";
+  const seriesColor = isMock ? "#3B82F6" : "#06B6D4";
+  const seriesLabel = isMock ? "Mock Sessions" : "Quiz Sessions";
+  const seriesSingularLabel = isMock ? "Mocks" : "Quizzes";
+
+  // Animation key depends strictly on active type & serialized series values (never on hover)
+  const seriesSignature = useMemo(
+    () =>
+      `${selectedType}|${chartData.map((d, i) => `${d.key}:${seriesValues[i] ?? 0}`).join(",")}`,
+    [selectedType, chartData, seriesValues]
+  );
+
+  // Thin dense X-axis labels cleanly when many buckets exist (e.g., 24h, 30d, 90d)
+  const labelStep =
+    chartData.length <= 10 ? 1 : Math.ceil(chartData.length / 7);
+  const densePoints = chartData.length > 35;
+
+  const safeHoveredIdx =
+    hoveredIdx !== null && hoveredIdx >= 0 && hoveredIdx < chartData.length
+      ? hoveredIdx
+      : null;
+
+  const tooltipLeftPct =
+    safeHoveredIdx !== null
+      ? clamp((getX(safeHoveredIdx) / width) * 100, 14, 86)
+      : 50;
+
+  const isSkeleton = loading && chartData.length === 0 && !error;
+  const isErrorState = Boolean(error) && !loading;
 
   return (
-    <div className="rounded-xl p-3.5 bg-white dark:bg-[#0D1527] border border-slate-200 dark:border-slate-800/80 shadow-xs flex flex-col justify-between h-[235px] transition-colors overflow-hidden">
-      {/* ── CARD HEADER & LEGENDS ── */}
-      <div className="flex items-center justify-between gap-3 mb-1">
-        <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded-lg bg-blue-50 dark:bg-blue-500/10 border border-blue-200 dark:border-blue-500/20 flex items-center justify-center text-blue-600 dark:text-blue-400">
+    <div
+      data-testid="session-trend-chart"
+      data-active-series={selectedType}
+      className="rounded-xl p-4 bg-white dark:bg-[#0D1527] border border-slate-200 dark:border-slate-800/80 shadow-xs flex flex-col justify-between min-h-[248px] lg:min-h-[268px] transition-colors relative"
+    >
+      {/* ── CARD HEADER, ACTIVE LEGEND & MOCK/QUIZ SEGMENTED TOGGLE ── */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 mb-2">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-full bg-blue-50 dark:bg-[#13294B] border border-blue-200/80 dark:border-blue-500/25 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
             <TrendingUp className="w-4 h-4" />
           </div>
-          <div>
-            <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white tracking-tight font-sans">
+          <div className="min-w-0">
+            <h3 className="text-sm sm:text-[15px] font-bold text-slate-900 dark:text-white tracking-tight truncate">
               Session Trend
             </h3>
-            <p className="text-[10px] text-slate-500 dark:text-slate-400">
-              Mocks vs Quiz sessions over time
+            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              {seriesLabel} over time · {rangeLabel}
             </p>
           </div>
         </div>
 
-        {/* Legend and Timeframe filter */}
-        <div className="flex items-center gap-3 text-xs font-medium">
-          <div className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#A855F7]" />
-            <span className="text-[11px] text-slate-600 dark:text-slate-300">Mock Sessions</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#06B6D4]" />
-            <span className="text-[11px] text-slate-600 dark:text-slate-300">Quiz Sessions</span>
-          </div>
+        {/* Active Series Legend + Segmented Toggle Controls */}
+        <div className="flex items-center flex-wrap gap-2.5 sm:gap-3">
+          {!isSkeleton && !isErrorState && (
+            <div
+              data-testid="trend-active-legend"
+              className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300"
+            >
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: seriesColor }}
+              />
+              <span className="whitespace-nowrap">{seriesLabel}</span>
+              <span className="px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800/90 text-[11px] font-semibold tabular-nums text-slate-800 dark:text-slate-200">
+                {activeSeriesTotal}
+              </span>
+            </div>
+          )}
 
-          <div className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[10px] font-semibold border border-slate-200 dark:border-slate-700/80 cursor-pointer">
-            <span>Last 7 Days</span>
-            <ChevronDown className="w-3 h-3 text-slate-400" />
+          <div
+            role="group"
+            aria-label="Select session trend category"
+            className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-[#0B1222] border border-slate-200/80 dark:border-slate-800"
+          >
+            <button
+              type="button"
+              data-testid="trend-toggle-mock"
+              aria-pressed={selectedType === "mock"}
+              onClick={() => {
+                if (selectedType !== "mock") {
+                  setHoveredIdx(null);
+                  onTypeChange("mock");
+                }
+              }}
+              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${selectedType === "mock"
+                  ? "bg-blue-600 text-white shadow-xs dark:bg-blue-500/20 dark:text-blue-300 dark:border dark:border-blue-500/40"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                }`}
+            >
+              Mock Sessions
+            </button>
+            <button
+              type="button"
+              data-testid="trend-toggle-quiz"
+              aria-pressed={selectedType === "quiz"}
+              onClick={() => {
+                if (selectedType !== "quiz") {
+                  setHoveredIdx(null);
+                  onTypeChange("quiz");
+                }
+              }}
+              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${selectedType === "quiz"
+                  ? "bg-cyan-600 text-white shadow-xs dark:bg-cyan-500/20 dark:text-cyan-300 dark:border dark:border-cyan-500/40"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                }`}
+            >
+              Quiz Sessions
+            </button>
           </div>
         </div>
       </div>
 
-      {/* ── INTERACTIVE SVG CHART ── */}
-      <div className="relative w-full h-[175px]">
-        <svg
-          viewBox={`0 0 ${width} ${height}`}
-          className="w-full h-full overflow-visible select-none"
+      {/* ── CHART BODY ── */}
+      {isSkeleton ? (
+        <div
+          data-testid="trend-loading-skeleton"
+          className="flex-1 flex flex-col justify-end gap-3 pt-4 pb-2"
         >
-          <defs>
-            {/* Mock Sessions (Purple) Area Fill */}
-            <linearGradient id="mockGradientClean" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#A855F7" stopOpacity="0.22" />
-              <stop offset="100%" stopColor="#A855F7" stopOpacity="0.0" />
-            </linearGradient>
-
-            {/* Quiz Sessions (Cyan) Area Fill */}
-            <linearGradient id="quizGradientClean" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#06B6D4" stopOpacity="0.22" />
-              <stop offset="100%" stopColor="#06B6D4" stopOpacity="0.0" />
-            </linearGradient>
-          </defs>
-
-          {/* Grid lines & Y-axis labels */}
-          {yTicks.map((val) => {
-            const yPos = getY(val);
-            return (
-              <g key={val}>
-                <line
-                  x1={paddingLeft}
-                  y1={yPos}
-                  x2={width - paddingRight}
-                  y2={yPos}
-                  className="stroke-slate-100 dark:stroke-slate-800/80"
-                  strokeWidth="1"
-                />
-                <text
-                  x={paddingLeft - 8}
-                  y={yPos + 3}
-                  textAnchor="end"
-                  className="fill-slate-400 dark:fill-slate-500 font-mono text-[9px]"
-                >
-                  {val}
-                </text>
-              </g>
-            );
-          })}
-
-          {/* X-axis labels */}
-          {chartData.map((d, i) => (
-            <text
-              key={d.day}
-              x={getX(i)}
-              y={height - 8}
-              textAnchor="middle"
-              className={`font-mono text-[10px] font-medium transition-colors ${
-                hoveredIdx === i
-                  ? "fill-indigo-600 dark:fill-cyan-400 font-bold"
-                  : "fill-slate-400 dark:fill-slate-500"
-              }`}
-            >
-              {d.day}
-            </text>
-          ))}
-
-          {/* Area Fills */}
-          <path d={mockAreaPath} fill="url(#mockGradientClean)" />
-          <path d={quizAreaPath} fill="url(#quizGradientClean)" />
-
-          {/* Trend Lines */}
-          <path
-            d={mockLinePath}
-            fill="none"
-            stroke="#A855F7"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <path
-            d={quizLinePath}
-            fill="none"
-            stroke="#06B6D4"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-
-          {/* Interactive Data Points */}
-          {chartData.map((d, i) => {
-            const mPt = mockPoints[i];
-            const qPt = quizPoints[i];
-            const isHovered = hoveredIdx === i;
-
-            return (
-              <g key={d.day}>
-                {/* Vertical hover guide */}
-                {isHovered && (
-                  <line
-                    x1={mPt.x}
-                    y1={paddingTop}
-                    x2={mPt.x}
-                    y2={bottomY}
-                    className="stroke-slate-300 dark:stroke-slate-700"
-                    strokeWidth="1"
-                    strokeDasharray="2 2"
-                  />
-                )}
-
-                {/* Mock Point */}
-                <circle
-                  cx={mPt.x}
-                  cy={mPt.y}
-                  r={isHovered ? 4.5 : 3}
-                  className="fill-white dark:fill-[#0D1527] stroke-[#A855F7] transition-all cursor-pointer"
-                  strokeWidth="2"
-                />
-
-                {/* Quiz Point */}
-                <circle
-                  cx={qPt.x}
-                  cy={qPt.y}
-                  r={isHovered ? 4.5 : 3}
-                  className="fill-white dark:fill-[#0D1527] stroke-[#06B6D4] transition-all cursor-pointer"
-                  strokeWidth="2"
-                />
-
-                {/* Invisible Hover Zone */}
-                <rect
-                  x={getX(i) - 18}
-                  y={paddingTop}
-                  width="36"
-                  height={chartHeight + 10}
-                  fill="transparent"
-                  className="cursor-pointer"
-                  onMouseEnter={() => setHoveredIdx(i)}
-                  onMouseLeave={() => setHoveredIdx(null)}
-                />
-              </g>
-            );
-          })}
-        </svg>
-
-        {/* Hover Tooltip */}
-        {hoveredIdx !== null && (
-          <div
-            className="absolute -top-3 transform -translate-x-1/2 pointer-events-none z-20 px-2.5 py-1.5 rounded-lg bg-slate-900/95 dark:bg-slate-800/95 text-white border border-slate-700/80 shadow-md text-[10px] space-y-0.5 whitespace-nowrap"
-            style={{
-              left: `${(getX(hoveredIdx) / width) * 100}%`,
-            }}
-          >
-            <div className="font-bold text-slate-200">
-              {chartData[hoveredIdx].fullDay}
-            </div>
-            <div className="flex items-center justify-between gap-3 text-slate-300">
-              <span className="flex items-center gap-1 text-purple-400 font-semibold">
-                <span className="w-1.5 h-1.5 rounded-full bg-purple-400" />
-                Mocks:
-              </span>
-              <span className="font-mono font-bold text-white">
-                {chartData[hoveredIdx].mock}
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-3 text-slate-300">
-              <span className="flex items-center gap-1 text-cyan-400 font-semibold">
-                <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" />
-                Quizzes:
-              </span>
-              <span className="font-mono font-bold text-white">
-                {chartData[hoveredIdx].quiz}
-              </span>
-            </div>
+          <div className="h-36 w-full rounded-lg bg-slate-100 dark:bg-slate-800/50 animate-pulse" />
+        </div>
+      ) : isErrorState ? (
+        <div
+          data-testid="trend-error-state"
+          className="flex-1 min-h-[185px] flex flex-col items-center justify-center text-center gap-2.5 py-4 px-3"
+        >
+          <div className="w-10 h-10 rounded-full bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 flex items-center justify-center text-rose-600 dark:text-rose-400">
+            <AlertCircle className="w-5 h-5" />
           </div>
-        )}
-      </div>
+          <div className="space-y-0.5 max-w-[300px]">
+            <p className="text-xs font-semibold text-slate-900 dark:text-white">
+              Unable to load session trend
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2">
+              {error}
+            </p>
+          </div>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Retry
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="relative w-full flex-1 min-h-[185px]">
+          <svg
+            viewBox={`0 0 ${width} ${height}`}
+            preserveAspectRatio="none"
+            className="w-full h-full overflow-visible select-none"
+            role="img"
+            aria-label={`${seriesLabel} trend line chart for ${rangeLabel}`}
+          >
+            <defs>
+              <linearGradient id={areaFillId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={seriesColor} stopOpacity="0.28" />
+                <stop offset="100%" stopColor={seriesColor} stopOpacity="0.0" />
+              </linearGradient>
+              <clipPath id={clipId}>
+                <motion.rect
+                  key={`clip-${seriesSignature}`}
+                  x={0}
+                  y={0}
+                  height={height}
+                  initial={shouldReduceMotion ? { width } : { width: paddingLeft }}
+                  animate={{ width }}
+                  transition={{ duration: 0.85, ease: [0.22, 1, 0.36, 1] }}
+                />
+              </clipPath>
+            </defs>
+
+            {/* Horizontal dashed grid lines & Y-axis labels */}
+            {yTicks.map((val) => {
+              const yPos = getY(val);
+              return (
+                <g key={val}>
+                  <line
+                    x1={paddingLeft}
+                    y1={yPos}
+                    x2={width - paddingRight}
+                    y2={yPos}
+                    className="stroke-slate-200 dark:stroke-slate-700/55"
+                    strokeWidth="1"
+                    strokeDasharray={val === 0 ? undefined : "3 4"}
+                  />
+                  <text
+                    x={paddingLeft - 10}
+                    y={yPos + 4}
+                    textAnchor="end"
+                    className="fill-slate-500 dark:fill-slate-400 text-[11px] font-medium tabular-nums"
+                  >
+                    {val}
+                  </text>
+                </g>
+              );
+            })}
+
+            {/* X-axis bucket labels (intelligently thinned for dense date ranges) */}
+            {chartData.map((d, i) => {
+              const isEdge = i === 0 || i === chartData.length - 1;
+              const isStepTick =
+                i % labelStep === 0 && i < chartData.length - Math.max(2, labelStep);
+              const showLabel = isEdge || isStepTick || safeHoveredIdx === i;
+              if (!showLabel) return null;
+
+              return (
+                <text
+                  key={d.key}
+                  x={getX(i)}
+                  y={height - 6}
+                  textAnchor="middle"
+                  className={`text-[11px] font-medium transition-colors ${safeHoveredIdx === i
+                      ? isMock
+                        ? "fill-blue-600 dark:fill-blue-400 font-semibold"
+                        : "fill-cyan-600 dark:fill-cyan-400 font-semibold"
+                      : "fill-slate-500 dark:fill-slate-400"
+                    }`}
+                >
+                  {d.label}
+                </text>
+              );
+            })}
+
+            {/* Subtle gradient area fill with progressive horizontal reveal */}
+            <g clipPath={`url(#${clipId})`}>
+              <path d={areaPath} fill={`url(#${areaFillId})`} />
+            </g>
+
+            {/* Single active animated spline line */}
+            <motion.path
+              key={`line-${seriesSignature}`}
+              d={linePath}
+              fill="none"
+              stroke={seriesColor}
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              initial={shouldReduceMotion ? false : { pathLength: 0, opacity: 0.45 }}
+              animate={{ pathLength: 1, opacity: 1 }}
+              transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
+            />
+
+            {/* Interactive hover guide line + data points */}
+            {chartData.map((d, i) => {
+              const pt = points[i];
+              const isHovered = safeHoveredIdx === i;
+              const zoneWidth = chartWidth / Math.max(chartData.length, 1);
+              const pointDelay = shouldReduceMotion
+                ? 0
+                : Math.min(0.65, 0.1 + i * (densePoints ? 0.01 : 0.065));
+              const dotRadius = isHovered ? 5.2 : densePoints ? 2.2 : 4;
+
+              return (
+                <g key={d.key}>
+                  {isHovered && (
+                    <line
+                      x1={pt.x}
+                      y1={paddingTop}
+                      x2={pt.x}
+                      y2={bottomY}
+                      className="stroke-slate-300 dark:stroke-slate-600"
+                      strokeWidth="1"
+                      strokeDasharray="3 3"
+                    />
+                  )}
+
+                  <motion.g
+                    key={`pt-${seriesSignature}-${d.key}`}
+                    initial={shouldReduceMotion ? false : { opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    transition={{ duration: 0.22, delay: pointDelay, ease: "easeOut" }}
+                  >
+                    <circle
+                      cx={pt.x}
+                      cy={pt.y}
+                      r={dotRadius}
+                      fill="currentColor"
+                      className="text-white dark:text-[#0D1527] transition-[r] duration-150 cursor-pointer"
+                      stroke={seriesColor}
+                      strokeWidth={densePoints && !isHovered ? "1.75" : "2.5"}
+                    />
+                  </motion.g>
+
+                  <rect
+                    x={pt.x - zoneWidth / 2}
+                    y={paddingTop - 4}
+                    width={zoneWidth}
+                    height={chartHeight + 18}
+                    fill="transparent"
+                    className="cursor-pointer"
+                    onMouseEnter={() => setHoveredIdx(i)}
+                    onMouseLeave={() => setHoveredIdx(null)}
+                  />
+                </g>
+              );
+            })}
+          </svg>
+
+          {/* Subtle zero-data indicator when selected range has 0 of the active type */}
+          {!loading && activeSeriesTotal === 0 && (
+            <div
+              data-testid="trend-empty-badge"
+              className="pointer-events-none absolute inset-0 flex items-center justify-center pb-5"
+            >
+              <div className="pointer-events-auto inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-slate-100/95 dark:bg-slate-800/85 border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-600 dark:text-slate-300 shadow-xs">
+                <span>
+                  No {selectedType === "mock" ? "mock" : "quiz"} sessions in{" "}
+                  {rangeLabel.toLowerCase()}
+                </span>
+                {onResetToAllTime && (
+                  <button
+                    type="button"
+                    onClick={onResetToAllTime}
+                    className="font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+                  >
+                    All Time
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Theme-aware hover tooltip for active series */}
+          {safeHoveredIdx !== null && chartData[safeHoveredIdx] && (
+            <div
+              role="tooltip"
+              className="absolute -top-2 transform -translate-x-1/2 pointer-events-none z-20 px-3 py-2 rounded-lg bg-white dark:bg-[#111A2E] text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700/80 shadow-lg text-xs space-y-1 whitespace-nowrap"
+              style={{ left: `${tooltipLeftPct}%` }}
+            >
+              <div className="font-semibold text-slate-800 dark:text-slate-200">
+                {chartData[safeHoveredIdx].tooltipTitle}
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <span
+                  className={`flex items-center gap-1.5 font-medium ${isMock
+                      ? "text-blue-600 dark:text-blue-400"
+                      : "text-cyan-600 dark:text-cyan-400"
+                    }`}
+                >
+                  <span
+                    className="w-2 h-2 rounded-full"
+                    style={{ backgroundColor: seriesColor }}
+                  />
+                  {seriesSingularLabel}
+                </span>
+                <span className="font-bold text-slate-900 dark:text-white tabular-nums">
+                  {seriesValues[safeHoveredIdx] ?? 0}
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

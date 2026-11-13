@@ -2,27 +2,23 @@
 
 import React, { Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import LiveMockBuilder from '@/components/admin/mocks/builder/LiveMockBuilder';
-import QuizSessionBuilder from '@/components/admin/mocks/builder/QuizSessionBuilder';
+import UniversalSessionBuilder from '@/components/admin/mocks/universal-builder/UniversalSessionBuilder';
 
 function CreateSessionContent() {
   const searchParams = useSearchParams();
   const sessionType = searchParams.get('type');
 
-  if (sessionType === 'quiz') {
-    return <QuizSessionBuilder role="admin" />;
-  }
-
   return (
-    <div className="p-6">
-      <LiveMockBuilder role="admin" />
-    </div>
+    <UniversalSessionBuilder
+      initialSessionType={sessionType === 'quiz' ? 'quiz' : 'mock'}
+      role="admin"
+    />
   );
 }
 
 export default function AdminCreateMockPage() {
   return (
-    <Suspense fallback={<div className="p-8 text-center text-slate-400">Loading session builder...</div>}>
+    <Suspense fallback={<div className="p-8 text-center text-slate-400">Loading Universal Session Builder...</div>}>
       <CreateSessionContent />
     </Suspense>
   );

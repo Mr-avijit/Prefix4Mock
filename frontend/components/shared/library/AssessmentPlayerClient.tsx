@@ -56,6 +56,7 @@ export default function AssessmentPlayerClient({ sessionId, role }: AssessmentPl
   const [submittedResult, setSubmittedResult] = useState<any>(null);
   const [showSubmitModal, setShowSubmitModal] = useState(false);
   const [tabSwitchCount, setTabSwitchCount] = useState(0);
+  const [saveStatus, setSaveStatus] = useState<"saved" | "saving" | "offline">("saved");
 
   // Time spent per question tracking
   const [timeSpent, setTimeSpent] = useState<Record<string, number>>({});
@@ -78,19 +79,33 @@ export default function AssessmentPlayerClient({ sessionId, role }: AssessmentPl
         setQuestions(data.questions || []);
         setTimeRemaining(data.time_remaining ?? data.session?.timeRemainingSeconds ?? 3600);
         
-        // Restore pre-saved answers
-        const initialAnswers: Record<string, string[]> = {};
-        const initialTimeSpent: Record<string, number> = {};
-        data.questions.forEach((q: Question) => {
-          if (q.savedAnswer) {
+        // Restore pre-saved answers from answers map and q.savedAnswer
+        const initialAnswers: Record<string, string[]> = { ...(data.answers || data.session?.answers || {}) };
+        const initialTimeSpent: Record<string, number> = { ...(data.question_timings || {}) };
+        (data.questions || []).forEach((q: any) => {
+          if (q.savedAnswer?.selected_option_ids?.length && !initialAnswers[q.id]) {
             initialAnswers[q.id] = q.savedAnswer.selected_option_ids;
-            initialTimeSpent[q.id] = q.savedAnswer.time_spent_seconds || 0;
-          } else {
+          }
+          if (q.savedAnswer?.time_spent_seconds && !initialTimeSpent[q.id]) {
+            initialTimeSpent[q.id] = q.savedAnswer.time_spent_seconds;
+          } else if (initialTimeSpent[q.id] === undefined) {
             initialTimeSpent[q.id] = 0;
           }
         });
         setAnswers(initialAnswers);
         setTimeSpent(initialTimeSpent);
+
+        // Restore review flags and visited questions
+        if (data.review_flags && Array.isArray(data.review_flags)) {
+          const flags: Record<string, boolean> = {};
+          data.review_flags.forEach((qid: string) => { flags[qid] = true; });
+          setMarkedForReview(flags);
+        }
+        if (data.visited_questions && Array.isArray(data.visited_questions)) {
+          const vis: Record<string, boolean> = {};
+          data.visited_questions.forEach((qid: string) => { vis[qid] = true; });
+          setVisited(vis);
+        }
 
         // Mark first question visited
         if (data.questions.length > 0) {
@@ -152,6 +167,7 @@ export default function AssessmentPlayerClient({ sessionId, role }: AssessmentPl
   // 4. Save Answer to DB (Async Debounced or instant on selection)
   const saveAnswerToDB = (qId: string, selectedOptions: string[]) => {
     const qTimeSpent = timeSpent[qId] || 0;
+    setSaveStatus("saving");
     fetch("/api/student/mocks/save-answer", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -163,9 +179,17 @@ export default function AssessmentPlayerClient({ sessionId, role }: AssessmentPl
       })
     })
       .then((res) => {
-        if (!res.ok) console.warn("Failed to backup answer on backend");
+        if (res.ok) {
+          setSaveStatus("saved");
+        } else {
+          setSaveStatus("offline");
+          console.warn("Failed to backup answer on backend");
+        }
       })
-      .catch((e) => console.error("Error backing up answer:", e));
+      .catch((e) => {
+        setSaveStatus("offline");
+        console.error("Error backing up answer:", e);
+      });
   };
 
   const handleSelectOption = (qId: string, optId: string) => {
@@ -356,7 +380,26 @@ export default function AssessmentPlayerClient({ sessionId, role }: AssessmentPl
           </div>
         </div>
 
-        <div className="flex items-center gap-6">
+        <div className="flex items-center gap-3 sm:gap-6">
+          {/* Autosave Status Pill */}
+          <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[10px] font-bold border border-slate-800 bg-slate-900/60 select-none">
+            {saveStatus === "saved" && (
+              <span className="flex items-center gap-1 text-emerald-400">
+                <Check className="w-3 h-3 text-emerald-400 stroke-[3]" /> Saved
+              </span>
+            )}
+            {saveStatus === "saving" && (
+              <span className="flex items-center gap-1 text-amber-400">
+                <Loader2 className="w-3 h-3 text-amber-400 animate-spin" /> Saving...
+              </span>
+            )}
+            {saveStatus === "offline" && (
+              <span className="flex items-center gap-1 text-rose-400">
+                <AlertCircle className="w-3 h-3 text-rose-400" /> Offline
+              </span>
+            )}
+          </div>
+
           {/* Timer element */}
           <div className="flex items-center gap-2 bg-slate-900 border border-slate-850 px-3 py-1.5 rounded-lg text-white font-mono font-bold text-xs select-none">
             <Timer className="w-3.5 h-3.5 text-indigo-400 shrink-0" />

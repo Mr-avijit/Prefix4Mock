@@ -61,7 +61,7 @@ export default function ActivityLogsTab({
         eventType: log.event_type || "telemetry_event",
         actor: actorEmail,
         actorType: log.user ? "Candidate" : "System",
-        description: log.details || `Event ${log.event_type} registered`,
+        description: log.message || log.details || `Event ${log.event_type} registered`,
         target: log.user_id ? `Candidate #${log.user_id.slice(0, 8)}` : "Session Scope",
         severity: log.severity || "info",
         source: "Control Room Ingestion",

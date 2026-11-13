@@ -66,25 +66,25 @@ export default function Breadcrumb({ role }: BreadcrumbProps) {
   const breadcrumbs = getBreadcrumbs();
 
   return (
-    <div className="hidden sm:flex items-center gap-1.5 text-[10px] font-medium text-[#7A8EAC] select-none uppercase tracking-wider">
-      <Link href={`/${role.toLowerCase()}`} className="hover:text-white transition-colors font-semibold text-[#7A8EAC]">
+    <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-[#7A8EAC] select-none tracking-wide">
+      <Link href={`/${role.toLowerCase()}`} className="hover:text-slate-900 dark:hover:text-white transition-colors font-semibold text-slate-500 dark:text-[#7A8EAC] capitalize">
         {role}
       </Link>
-      {breadcrumbs.length > 0 && <span className="text-slate-600 mx-0.5">›</span>}
+      {breadcrumbs.length > 0 && <span className="text-slate-400 dark:text-slate-600 mx-0.5">›</span>}
       {breadcrumbs.map((crumb, index) => (
         <React.Fragment key={crumb.href}>
-          {index > 0 && <span className="text-slate-600 mx-0.5">›</span>}
+          {index > 0 && <span className="text-slate-400 dark:text-slate-600 mx-0.5">›</span>}
           {crumb.isLast ? (
             <Link
               href={crumb.href}
-              className="text-white font-bold truncate max-w-[120px] tracking-wide hover:text-white transition-colors"
+              className="text-slate-900 dark:text-white font-semibold truncate max-w-[140px] tracking-wide hover:text-slate-900 dark:hover:text-white transition-colors"
             >
               {crumb.label}
             </Link>
           ) : (
             <Link
               href={crumb.href}
-              className="hover:text-white transition-colors truncate max-w-[120px]"
+              className="hover:text-slate-900 dark:hover:text-white transition-colors truncate max-w-[140px]"
             >
               {crumb.label}
             </Link>

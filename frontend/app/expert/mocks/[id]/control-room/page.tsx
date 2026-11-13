@@ -1,12 +1,20 @@
 'use client';
 
-import React, { useState, useEffect, use } from 'react';
+import React, { useState, useEffect, use, useRef, useCallback } from 'react';
 import Link from 'next/link';
-import { 
-  ArrowLeft, Shield, CheckCircle2, AlertTriangle, Users
+import {
+  ArrowLeft, Shield, CheckCircle2, AlertTriangle, X, RefreshCw,
 } from 'lucide-react';
-import { LiveMock, ControlRoomLiveLog, ControlRoomBroadcast } from '@/types/mock';
-import AtmosphereBackdrop from '@/components/admin/mocks/analytics/AtmosphereBackdrop';
+import {
+  LiveMock,
+  ControlRoomLiveLog,
+  ControlRoomBroadcast,
+  ControlRoomStats,
+  ControlRoomCandidate,
+  ControlRoomTrendPoint,
+  ControlRoomProgressDistribution,
+  ControlRoomSystemHealth,
+} from '@/types/mock';
 import ControlRoomHeader from '@/components/admin/mocks/control-room/ControlRoomHeader';
 import ControlRoomTabs, { ControlRoomTabKey } from '@/components/admin/mocks/control-room/ControlRoomTabs';
 import OverviewTab from '@/components/admin/mocks/control-room/tabs/OverviewTab';
@@ -25,31 +33,21 @@ export default function ExpertMockControlRoomPage({ params }: { params: Promise<
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<number | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   // Control Room Data State
   const [mock, setMock] = useState<LiveMock | null>(null);
-  const [stats, setStats] = useState<any>({
-    totalRegistered: 0,
-    totalJoined: 0,
-    active: 0,
-    completed: 0,
-    disconnected: 0,
-    notStarted: 0,
-    attention: 0,
-    submitted: 0,
-    joinedPct: '0.0',
-    activePct: '0.0',
-    completedPct: '0.0',
-    disconnectedPct: '0.0',
-    attentionPct: '0.0',
-    submittedPct: '0.0',
-    paused: 0,
-  });
-  const [candidates, setCandidates] = useState<any[]>([]);
+  const [stats, setStats] = useState<ControlRoomStats | null>(null);
+  const [candidates, setCandidates] = useState<ControlRoomCandidate[]>([]);
   const [questions, setQuestions] = useState<any[]>([]);
-  const [progressDistribution, setProgressDistribution] = useState<any>(null);
-  const [participationTrend, setParticipationTrend] = useState<any[]>([]);
+  const [progressDistribution, setProgressDistribution] = useState<ControlRoomProgressDistribution | null>(null);
+  const [participationTrend, setParticipationTrend] = useState<ControlRoomTrendPoint[]>([]);
+  const [systemHealth, setSystemHealth] = useState<ControlRoomSystemHealth | null>(null);
   const [logs, setLogs] = useState<ControlRoomLiveLog[]>([]);
   const [broadcasts, setBroadcasts] = useState<ControlRoomBroadcast[]>([]);
   const [adminActions, setAdminActions] = useState<any[]>([]);
@@ -69,11 +67,24 @@ export default function ExpertMockControlRoomPage({ params }: { params: Promise<
   // Broadcast preselection
   const [broadcastCandidateId, setBroadcastCandidateId] = useState<string | null>(null);
 
+  const hasLoadedRef = useRef(false);
+  const requestSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+
   // Data fetching from expert endpoint
-  const fetchControlRoomData = async () => {
+  const fetchControlRoomData = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     try {
-      const res = await fetch(`/api/expert/mocks/${id}/control-room`);
+      const res = await fetch(`/api/expert/mocks/${id}/control-room`, {
+        signal: controller.signal,
+        cache: 'no-store',
+      });
       const json = await res.json();
+      if (seq !== requestSeqRef.current) return;
 
       if (!res.ok) {
         setErrorCode(res.status);
@@ -87,30 +98,52 @@ export default function ExpertMockControlRoomPage({ params }: { params: Promise<
       }
 
       setMock(payload.mock);
-      if (payload.stats) setStats(payload.stats);
-      if (payload.candidates) setCandidates(payload.candidates);
-      if (payload.questions) setQuestions(payload.questions);
-      if (payload.progressDistribution) setProgressDistribution(payload.progressDistribution);
-      if (payload.participationTrend) setParticipationTrend(payload.participationTrend);
-      if (payload.logs) setLogs(payload.logs);
-      if (payload.broadcasts) setBroadcasts(payload.broadcasts);
-      if (payload.adminActions) setAdminActions(payload.adminActions);
-      if (payload.incidents) setIncidents(payload.incidents);
+      if ('stats' in payload) setStats(payload.stats ?? null);
+      if (Array.isArray(payload.candidates)) setCandidates(payload.candidates);
+      if (Array.isArray(payload.questions)) setQuestions(payload.questions);
+      if ('progressDistribution' in payload) setProgressDistribution(payload.progressDistribution ?? null);
+      if (Array.isArray(payload.participationTrend)) setParticipationTrend(payload.participationTrend);
+      if ('systemHealth' in payload) setSystemHealth(payload.systemHealth ?? null);
+      if (Array.isArray(payload.logs)) setLogs(payload.logs);
+      if (Array.isArray(payload.broadcasts)) setBroadcasts(payload.broadcasts);
+      if (Array.isArray(payload.adminActions)) setAdminActions(payload.adminActions);
+      if (Array.isArray(payload.incidents)) setIncidents(payload.incidents);
 
+      hasLoadedRef.current = true;
       setError(null);
+      setRefreshError(null);
       setErrorCode(null);
     } catch (err: any) {
-      setError(err.message || 'Error loading Control Room');
+      if (err?.name === 'AbortError' || seq !== requestSeqRef.current) return;
+      const msg = err?.message || 'Error loading Control Room';
+      if (hasLoadedRef.current) {
+        setRefreshError(msg);
+      } else {
+        setError(msg);
+      }
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
-  };
+  }, [id]);
 
   useEffect(() => {
+    hasLoadedRef.current = false;
+    setLoading(true);
     fetchControlRoomData();
     const interval = setInterval(fetchControlRoomData, 4000);
-    return () => clearInterval(interval);
-  }, [id]);
+    return () => {
+      clearInterval(interval);
+      abortRef.current?.abort();
+    };
+  }, [fetchControlRoomData]);
+
+  useEffect(() => {
+    if (!actionFeedback) return;
+    const t = setTimeout(() => setActionFeedback(null), 5000);
+    return () => clearTimeout(t);
+  }, [actionFeedback]);
 
   // Execute control action via expert endpoint
   const handleControlAction = async (action: string, payload: any = {}) => {
@@ -123,13 +156,23 @@ export default function ExpertMockControlRoomPage({ params }: { params: Promise<
       });
       const data = await res.json();
       if (!res.ok) {
-        alert(data.error || 'Control action failed');
+        setActionFeedback({
+          type: 'error',
+          message: data.error || data.message || 'Control action failed',
+        });
       } else {
+        setActionFeedback({
+          type: 'success',
+          message: data.message || `Action "${action.replace(/_/g, ' ')}" executed successfully.`,
+        });
         await fetchControlRoomData();
       }
     } catch (err: any) {
       console.error(err);
-      alert(err.message || 'Error executing control action');
+      setActionFeedback({
+        type: 'error',
+        message: err?.message || 'Error executing control action',
+      });
     } finally {
       setActionLoading(false);
     }
@@ -182,8 +225,8 @@ export default function ExpertMockControlRoomPage({ params }: { params: Promise<
     const isForbidden = errorCode === 403 || error?.includes('Forbidden') || error?.includes('permission') || error?.includes('own sessions') || error?.includes('approved');
 
     return (
-      <div className="min-h-screen bg-[#070d19] flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-[#0f172a] border border-slate-800 rounded-2xl p-6 space-y-5 shadow-2xl">
+      <div className="flex-1 bg-[#060B18] flex items-center justify-center p-6 rounded-xl">
+        <div className="max-w-md w-full bg-[#0B1222] border border-[#1E293B] rounded-2xl p-6 space-y-5 shadow-2xl">
           <div className="p-4 bg-red-950/40 border border-red-800/80 rounded-xl space-y-2">
             <div className="flex items-center gap-2 text-red-400 font-bold text-sm">
               <Shield className="w-5 h-5" />
@@ -222,53 +265,98 @@ export default function ExpertMockControlRoomPage({ params }: { params: Promise<
   }
 
   return (
-    <div className="relative min-h-screen bg-[#070d19] text-slate-100 p-4 sm:p-6 space-y-5 overflow-hidden">
-      {/* Liquid Glass Ambient Backdrop with Ethereal Flowing Light Ribbons */}
-      <AtmosphereBackdrop />
-
+    <div className="w-full flex-1 flex flex-col bg-[#060B18] text-slate-100 px-3 sm:px-4 lg:px-5 py-3.5 space-y-3.5">
       {/* Main Control Room Session Header */}
-      <div className="relative z-10">
-        <ControlRoomHeader
-          mock={mock}
-          actionLoading={actionLoading}
-          onControlAction={handleControlAction}
-          onOpenBroadcast={() => setActiveTab('broadcast')}
-          role="expert"
-        />
-      </div>
+      <ControlRoomHeader
+        mock={mock}
+        actionLoading={actionLoading}
+        onControlAction={handleControlAction}
+        onOpenBroadcast={() => setActiveTab('broadcast')}
+        role="expert"
+      />
 
-      {/* 8-Tab Navigation Bar (Health Tab omitted for Experts) */}
-      <div className="relative z-10">
-        <ControlRoomTabs
-          activeTab={activeTab}
-          onTabChange={setActiveTab}
-          candidateCount={candidates.length || stats.totalJoined}
-          questionCount={questions.length}
-          role="expert"
-        />
-      </div>
+      {actionFeedback && (
+        <div
+          role="status"
+          className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border text-xs ${
+            actionFeedback.type === 'success'
+              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+              : 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {actionFeedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+            )}
+            <span className="truncate">{actionFeedback.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionFeedback(null)}
+            className="text-slate-400 hover:text-white transition shrink-0"
+            aria-label="Dismiss notification"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {refreshError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 px-3.5 py-2 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-200 text-xs"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+            <span className="truncate">
+              Live polling interrupted ({refreshError}). Showing last confirmed snapshot.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={fetchControlRoomData}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 font-semibold shrink-0 transition"
+          >
+            <RefreshCw className="w-3 h-3" /> Retry
+          </button>
+        </div>
+      )}
+
+      {/* 7-Tab Navigation Bar (Health Tab omitted for Experts) */}
+      <ControlRoomTabs
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        candidateCount={stats?.totalRegistered ?? stats?.totalJoined ?? candidates.length}
+        questionCount={questions.length}
+        role="expert"
+      />
 
       {/* Tab Contents View */}
-      <div className="relative z-10">
+      <div className="flex-1 min-w-0">
         {activeTab === 'overview' && (
           <OverviewTab
             stats={stats}
             candidates={candidates}
-            questions={questions}
-            progressDistribution={progressDistribution}
             participationTrend={participationTrend}
-            systemHealth={{
-              serverEngine: { status: 'HEALTHY', latencyMs: 14, message: 'Node.js Express cluster running optimally' },
-              databaseInstance: { status: 'ONLINE', latencyMs: 18, message: 'Database operational' },
-              restApiStatus: { status: 'ONLINE', latencyMs: 16, message: 'All endpoints 200 OK' },
-              websocketSignal: { status: 'ACTIVE', latencyMs: 8, message: 'Channels operational' },
-              storageEngine: { status: 'READY', latencyMs: 32, message: 'Ready' },
-              autosaveService: { status: 'HEALTHY', latencyMs: 12, message: 'Candidate answer sync operational' },
-            }}
+            progressDistribution={progressDistribution}
+            systemHealth={systemHealth}
             logs={logs}
+            sessionCode={mock.mock_code}
+            sessionType={mock.session_type}
+            role="expert"
+            loading={loading}
+            error={refreshError}
+            onRetry={fetchControlRoomData}
             onSelectCandidate={(c) => {
               setSelectedCandidate(c);
               setIsCandidateDrawerOpen(true);
+            }}
+            onAction={handleControlAction}
+            onSendMessage={(candidateId) => {
+              setBroadcastCandidateId(candidateId);
+              setActiveTab('broadcast');
             }}
             onNavigateToTab={(tabKey) => setActiveTab(tabKey)}
           />

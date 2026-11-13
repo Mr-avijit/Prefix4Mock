@@ -3,6 +3,7 @@ import { getAdminClient } from "../config/supabase";
 import { prisma } from "../config/prisma";
 import { query } from "../config/db";
 import { MockService } from "../services/mock.service";
+import { ReservationService } from "../services/reservation.service";
 import { QuizKeyService } from "../services/quiz-key.service";
 import { ControlRoomService } from "../services/control-room.service";
 import { MockAnalyticsService } from "../services/mock-analytics.service";
@@ -16,6 +17,7 @@ import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { AuthenticatedRequest } from "../types";
 import { sendSuccess, sendError } from "../utils/response";
 import { logger } from "../utils/logger";
+import { DateRangeValidationError } from "../utils/dateRange";
 
 export class AdminController {
   // ── Mocks & Sessions Management ──
@@ -26,12 +28,27 @@ export class AdminController {
         sendError(res, "Unauthorized", 401);
         return;
       }
-      const result = await MockService.getSessionDashboardSummary({
-        userId: req.user.id,
-        role: req.user.role,
-      });
+      const date_range = (req.query.date_range as string) || undefined;
+      const start_date = (req.query.start_date as string) || undefined;
+      const end_date = (req.query.end_date as string) || undefined;
+
+      const result = await MockService.getSessionDashboardSummary(
+        {
+          userId: req.user.id,
+          role: req.user.role,
+        },
+        {
+          date_range,
+          start_date,
+          end_date,
+        }
+      );
       sendSuccess(res, result.summary);
     } catch (err: any) {
+      if (err instanceof DateRangeValidationError) {
+        sendError(res, err.message, 400);
+        return;
+      }
       logger.error("[AdminController.getSessionSummary] Error:", err.message || err);
       sendError(res, err.message || "Failed to load session summary", 500);
     }
@@ -47,7 +64,12 @@ export class AdminController {
       const exam_category_id = (req.query.exam_category_id as string) || undefined;
       const target_role = (req.query.target_role as string) || undefined;
       const creator_role = (req.query.creator_role as string) || undefined;
+      const created_by = (req.query.created_by as string) || undefined;
+      const creator_scope = (req.query.creator_scope as string) || undefined;
       const date = (req.query.date as string) || undefined;
+      const date_range = (req.query.date_range as string) || undefined;
+      const start_date = (req.query.start_date as string) || undefined;
+      const end_date = (req.query.end_date as string) || undefined;
       const page = parseInt((req.query.page as string) || "1", 10);
       const limit = parseInt((req.query.limit as string) || "10", 10);
 
@@ -62,14 +84,133 @@ export class AdminController {
         exam_category_id,
         target_role,
         creator_role,
+        created_by,
+        creator_scope,
         date,
+        date_range,
+        start_date,
+        end_date,
         page,
         limit,
       });
       sendSuccess(res, result);
     } catch (err: any) {
+      if (err instanceof DateRangeValidationError) {
+        sendError(res, err.message, 400);
+        return;
+      }
       logger.error("[AdminController.getMocks] Error:", err.message || err);
       sendError(res, err.message || "Failed to load mocks", 500);
+    }
+  }
+
+  static async getSessionCreators(_req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const creators = await MockService.getSessionCreators();
+      sendSuccess(res, { creators });
+    } catch (err: any) {
+      logger.error("[AdminController.getSessionCreators] Error:", err.message || err);
+      sendError(res, err.message || "Failed to load creators", 500);
+    }
+  }
+
+  static async saveDraftSession(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const mock = await MockService.saveDraftSession({
+        ...req.body,
+        userId: req.user!.id,
+        role: "admin",
+      });
+      sendSuccess(res, { mock }, "Draft session saved successfully");
+    } catch (err: any) {
+      logger.error("[AdminController.saveDraftSession] Error:", err.message || err);
+      const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
+      if (status === 409) {
+        res.status(409).json({
+          success: false,
+          error: err.message,
+          conflicts: err.conflicts || [],
+        });
+        return;
+      }
+      sendError(res, err.message || "Failed to save draft session", status);
+    }
+  }
+
+  static async reserveSessionQuestions(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { id } = req.params;
+      const questionIds = Array.isArray(req.body?.question_ids)
+        ? req.body.question_ids
+        : req.body?.question_id
+        ? [req.body.question_id]
+        : [];
+      const result = await ReservationService.reserveQuestionsForSession({
+        sessionId: id,
+        questionIds,
+        userId: req.user!.id,
+        role: "admin",
+      });
+      sendSuccess(res, result, "Questions reserved for session");
+    } catch (err: any) {
+      logger.error("[AdminController.reserveSessionQuestions] Error:", err.message || err);
+      const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
+      if (status === 409) {
+        res.status(409).json({
+          success: false,
+          error: err.message,
+          conflicts: err.conflicts || [],
+        });
+        return;
+      }
+      sendError(res, err.message || "Failed to reserve questions", status);
+    }
+  }
+
+  static async releaseSessionQuestion(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { id, questionId } = req.params;
+      const result = await ReservationService.removeQuestionFromSession({
+        sessionId: id,
+        questionId,
+        userId: req.user!.id,
+        role: "admin",
+      });
+      sendSuccess(res, result, "Question removed and unlocked");
+    } catch (err: any) {
+      logger.error("[AdminController.releaseSessionQuestion] Error:", err.message || err);
+      const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
+      sendError(res, err.message || "Failed to remove question", status);
+    }
+  }
+
+  static async reorderSessionQuestions(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { id } = req.params;
+      const orderedIds = Array.isArray(req.body?.question_ids) ? req.body.question_ids : [];
+      const result = await ReservationService.reorderSessionQuestions({
+        sessionId: id,
+        orderedQuestionIds: orderedIds,
+        userId: req.user!.id,
+        role: "admin",
+      });
+      sendSuccess(res, result, "Questions reordered");
+    } catch (err: any) {
+      logger.error("[AdminController.reorderSessionQuestions] Error:", err.message || err);
+      const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
+      sendError(res, err.message || "Failed to reorder questions", status);
+    }
+  }
+
+  static async discardDraftSession(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { id } = req.params;
+      await MockService.discardDraftSession(id, req.user!.id, "admin");
+      sendSuccess(res, { success: true }, "Draft discarded and questions unlocked");
+    } catch (err: any) {
+      logger.error("[AdminController.discardDraftSession] Error:", err.message || err);
+      const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
+      sendError(res, err.message || "Failed to discard draft", status);
     }
   }
 
@@ -88,7 +229,16 @@ export class AdminController {
       sendSuccess(res, { mock }, "Mock created successfully");
     } catch (err: any) {
       logger.error("[AdminController.createMock] Error:", err.message || err);
-      sendError(res, err.message || "Failed to create mock", 500);
+      const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
+      if (status === 409) {
+        res.status(409).json({
+          success: false,
+          error: err.message,
+          conflicts: err.conflicts || [],
+        });
+        return;
+      }
+      sendError(res, err.message || "Failed to create mock", status);
     }
   }
 
@@ -118,7 +268,16 @@ export class AdminController {
       sendSuccess(res, { mock: updated }, "Session updated successfully");
     } catch (err: any) {
       logger.error("[AdminController.updateMock] Error:", err.message || err);
-      sendError(res, err.message || "Failed to update session", 500);
+      const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
+      if (status === 409) {
+        res.status(409).json({
+          success: false,
+          error: err.message,
+          conflicts: err.conflicts || [],
+        });
+        return;
+      }
+      sendError(res, err.message || "Failed to update session", status);
     }
   }
 
@@ -129,7 +288,8 @@ export class AdminController {
       sendSuccess(res, { success: true }, "Session deleted successfully");
     } catch (err: any) {
       logger.error("[AdminController.deleteMock] Error:", err.message || err);
-      sendError(res, err.message || "Failed to delete session", 500);
+      const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
+      sendError(res, err.message || "Failed to delete session", status);
     }
   }
 
@@ -204,11 +364,24 @@ export class AdminController {
   static async getMockAnalytics(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const { id } = req.params;
-      const data = await MockAnalyticsService.getMockAnalytics(id);
+      const data = await MockAnalyticsService.getMockAnalytics(id, {
+        role: "admin",
+        maskCandidatePii: false,
+      });
       sendSuccess(res, data);
     } catch (err: any) {
       logger.error("[AdminController.getMockAnalytics] Error:", err.message || err);
-      sendError(res, err.message || "Failed to load mock analytics", 500);
+      const status =
+        typeof err?.statusCode === "number"
+          ? err.statusCode
+          : String(err?.message || "").toLowerCase().includes("not found")
+          ? 404
+          : 500;
+      sendError(
+        res,
+        status === 404 ? "Session not found." : err.message || "Failed to load session analytics",
+        status
+      );
     }
   }
 
@@ -268,7 +441,8 @@ export class AdminController {
 
   static async handleMockApproval(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
-      const { id, action, feedback } = req.body;
+      const id = req.body.id || req.body.mock_id;
+      const { action, feedback } = req.body;
       if (!id || !action) {
         sendError(res, "Mock ID and action (approve/reject) are required", 400);
         return;
@@ -1208,6 +1382,31 @@ export class AdminController {
     } catch (err: any) {
       logger.error("[AdminController.getTaxonomyOptions] Error:", err.message || err);
       sendError(res, err.message || "Failed to load taxonomy options", 500);
+    }
+  }
+
+  static async uploadMockMedia(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { mockId, mediaType, fileName, mimeType, base64Data } = req.body;
+      if (!base64Data || !fileName || !mediaType) {
+        sendError(res, "base64Data, fileName, and mediaType ('poster' | 'banner') are required", 400);
+        return;
+      }
+      const buffer = Buffer.from(base64Data, "base64");
+      const result = await MockService.uploadMockMedia({
+        mockId: mockId || null,
+        mediaType: mediaType === "banner" ? "banner" : "poster",
+        fileName,
+        mimeType: mimeType || "image/png",
+        buffer,
+        userId: req.user!.id,
+        role: req.user!.role,
+      });
+      sendSuccess(res, result, "Media uploaded successfully to Cloudflare R2");
+    } catch (err: any) {
+      logger.error("[AdminController.uploadMockMedia] Error:", err.message || err);
+      const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
+      sendError(res, err.message || "Failed to upload session media", status);
     }
   }
 

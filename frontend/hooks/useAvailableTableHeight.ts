@@ -1,97 +1,67 @@
-"use client";
-
 import { useState, useEffect, useRef, useCallback } from "react";
 
 interface UseAvailableTableHeightOptions {
-  rowHeight?: number; // Average row height in px (default 48px)
-  headerHeight?: number; // Table header row height in px (default 34px)
-  footerHeight?: number; // Pagination footer height in px (default 40px)
-  minRows?: number; // Minimum page size (default 5)
-  maxRows?: number; // Maximum page size (default 15)
-  buffer?: number; // Bottom spacing/breathing room in px (default 28px)
+  rowHeight?: number;
+  headerHeight?: number;
+  footerHeight?: number;
+  paginationHeight?: number;
+  minRows?: number;
+  maxRows?: number;
+  defaultRows?: number;
+  buffer?: number;
 }
 
+/**
+ * Tracks the available vertical space for desktop session tables while keeping
+ * the default rows-per-page aligned cleanly at 10 (and preserving user selection).
+ */
 export function useAvailableTableHeight({
-  rowHeight = 48,
-  headerHeight = 34,
-  footerHeight = 40,
   minRows = 5,
-  maxRows = 15,
-  buffer = 28,
+  maxRows = 20,
+  defaultRows = 10,
+  buffer = 24,
 }: UseAvailableTableHeightOptions = {}) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const [pageSize, setPageSize] = useState<number>(10);
-  const [tableHeight, setTableHeight] = useState<number | undefined>(undefined);
-  const isManualRef = useRef<boolean>(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [pageSize, setPageSizeState] = useState<number>(defaultRows);
+  const [tableHeight, setTableHeight] = useState<number | null>(null);
 
-  const calculatePageSize = useCallback(() => {
+  const calculateLayout = useCallback(() => {
     if (!containerRef.current || typeof window === "undefined") return;
-
     const rect = containerRef.current.getBoundingClientRect();
-    const windowHeight = window.innerHeight;
-    const scrollY = window.scrollY || 0;
-    const offsetTop = rect.top + scrollY;
+    const available = Math.max(260, Math.floor(window.innerHeight - rect.top - buffer));
+    setTableHeight(available);
+  }, [buffer]);
 
-    // Available space from table top to bottom of screen (absolute viewport constraint)
-    const availableVerticalSpace = windowHeight - offsetTop - buffer;
-
-    // Remaining space for row body after header and pagination footer
-    const bodyHeight = availableVerticalSpace - headerHeight - footerHeight;
-
-    if (bodyHeight > 0) {
-      const calculatedRows = Math.floor(bodyHeight / rowHeight);
-      const clampedRows = Math.min(maxRows, Math.max(minRows, calculatedRows));
-      if (!isManualRef.current) {
-        setPageSize(clampedRows);
-      }
-
-      // Exact table height calculation to keep pagination pinned cleanly
-      const effectiveRows = isManualRef.current ? pageSize : clampedRows;
-      const exactHeight = headerHeight + effectiveRows * rowHeight + footerHeight;
-      setTableHeight(exactHeight);
-    } else {
-      if (!isManualRef.current) {
-        setPageSize(minRows);
-      }
-      setTableHeight(headerHeight + minRows * rowHeight + footerHeight);
-    }
-  }, [rowHeight, headerHeight, footerHeight, minRows, maxRows, buffer, pageSize]);
-
-  const handleManualPageSizeChange = useCallback((newSize: number) => {
-    isManualRef.current = true;
-    setPageSize(newSize);
-  }, []);
+  const setPageSize = useCallback(
+    (nextSize: number) => {
+      const clamped = Math.max(minRows, Math.min(maxRows, nextSize));
+      setPageSizeState(clamped);
+    },
+    [minRows, maxRows]
+  );
 
   useEffect(() => {
-    calculatePageSize();
+    calculateLayout();
 
-    // ResizeObserver tracks container layout and window resize
     const observer = new ResizeObserver(() => {
-      calculatePageSize();
+      calculateLayout();
     });
 
     if (containerRef.current) {
       observer.observe(containerRef.current);
     }
 
-    const onResize = () => {
-      isManualRef.current = false; // Reset manual override on window resize to ensure zero scroll
-      calculatePageSize();
-    };
-
-    window.addEventListener("resize", onResize);
-
+    window.addEventListener("resize", calculateLayout);
     return () => {
       observer.disconnect();
-      window.removeEventListener("resize", onResize);
+      window.removeEventListener("resize", calculateLayout);
     };
-  }, [calculatePageSize]);
+  }, [calculateLayout]);
 
   return {
     containerRef,
     pageSize,
+    setPageSize,
     tableHeight,
-    setPageSize: handleManualPageSizeChange,
-    recalculate: calculatePageSize,
   };
 }

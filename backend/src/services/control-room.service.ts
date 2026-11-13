@@ -1,7 +1,78 @@
 // src/services/control-room.service.ts
+import v8 from 'v8';
+import { HeadBucketCommand } from '@aws-sdk/client-s3';
 import { getAdminClient } from '../config/supabase';
+import { prisma } from '../config/prisma';
+import { r2Client, R2_BUCKET, isR2Configured } from '../config/r2';
 import { MockService } from './mock.service';
+import { ReservationService } from './reservation.service';
 import { ControlRoomSession, ControlRoomBroadcast, ControlRoomLiveLog } from '../types/mock';
+
+interface HealthProbeItem {
+  status: 'HEALTHY' | 'ONLINE' | 'ACTIVE' | 'READY' | 'STANDBY' | 'DEGRADED' | 'UNKNOWN';
+  latencyMs: number | null;
+  message: string;
+}
+
+let cachedR2Health: { checkedAt: number; item: HealthProbeItem } | null = null;
+const R2_HEALTH_CACHE_MS = 15_000;
+
+async function probeStorageHealth(): Promise<HealthProbeItem> {
+  if (!isR2Configured()) {
+    return {
+      status: 'UNKNOWN',
+      latencyMs: null,
+      message: 'Object storage credentials not configured on server',
+    };
+  }
+
+  const now = Date.now();
+  if (cachedR2Health && now - cachedR2Health.checkedAt < R2_HEALTH_CACHE_MS) {
+    return cachedR2Health.item;
+  }
+
+  const start = Date.now();
+  try {
+    await Promise.race([
+      r2Client.send(new HeadBucketCommand({ Bucket: R2_BUCKET })),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Storage probe timeout')), 800)),
+    ]);
+    const item: HealthProbeItem = {
+      status: 'READY',
+      latencyMs: Math.max(1, Date.now() - start),
+      message: 'Object storage bucket reachable and ready',
+    };
+    cachedR2Health = { checkedAt: now, item };
+    return item;
+  } catch (err: any) {
+    const latency = Math.max(1, Date.now() - start);
+    const isTimeout = String(err?.message || '').includes('timeout');
+    const item: HealthProbeItem = {
+      status: isTimeout ? 'UNKNOWN' : 'DEGRADED',
+      latencyMs: isTimeout ? null : latency,
+      message: isTimeout
+        ? 'Object storage probe timed out; status unverified'
+        : `Object storage check failed (${err?.name || 'Error'})`,
+    };
+    cachedR2Health = { checkedAt: now, item };
+    return item;
+  }
+}
+
+function formatIstClock(ms: number): string {
+  return new Date(ms).toLocaleTimeString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
+function maskEmailAddress(email: string): string {
+  const [local, domain] = String(email || '').split('@');
+  if (!local) return '***';
+  return `${local.slice(0, 2)}***@${domain || 'domain.com'}`;
+}
 
 export class ControlRoomService {
   /**
@@ -17,13 +88,28 @@ export class ControlRoomService {
   ) {
     const supabase = getAdminClient();
 
-    const mock = await MockService.getMockById(mockId);
-    if (!mock) return null;
+    const rawMock = await MockService.getMockById(mockId);
+    if (!rawMock) return null;
 
-    // 1. Measure real database latency for System Health
+    // Normalize nested 1:1 relations that Supabase may return as single-element arrays
+    const normalizedSchedule = Array.isArray((rawMock as any).schedule)
+      ? (rawMock as any).schedule[0] || null
+      : rawMock.schedule || null;
+    const normalizedRules = Array.isArray((rawMock as any).rules_and_security)
+      ? (rawMock as any).rules_and_security[0] || null
+      : rawMock.rules_and_security || null;
+
+    const mock = {
+      ...rawMock,
+      schedule: normalizedSchedule,
+      rules_and_security: normalizedRules,
+      isLocked: normalizedRules ? normalizedRules.resume_allowed === false : false,
+    };
+
+    // 1. Measure real database latency & check errors for System Health
     const dbPingStart = Date.now();
-    await supabase.from('mocks').select('id').eq('id', mock.id).limit(1);
-    const dbLatencyMs = Math.max(5, Date.now() - dbPingStart);
+    const { error: dbPingError } = await supabase.from('mocks').select('id').eq('id', mock.id).limit(1);
+    const dbLatencyMs = Math.max(1, Date.now() - dbPingStart);
 
     // 2. Fetch live participant telemetry sessions
     const { data: participantSessions } = await supabase
@@ -35,14 +121,31 @@ export class ControlRoomService {
       .eq('mock_id', mock.id);
 
     // 3. Fetch candidate test exam runtime sessions
-    const { data: testSessions } = await supabase
+    const autosaveStart = Date.now();
+    const { data: testSessions, error: testSessionsError } = await supabase
       .from('test_sessions')
       .select(`
-        id, user_id, status, started_at, submitted_at, expires_at, last_activity_at,
+        id, user_id, status, created_at, started_at, submitted_at, expires_at, last_activity_at,
         score, accuracy, time_spent_seconds, answers_snapshot, review_flags,
         visited_questions, current_question_id
       `)
       .eq('mock_id', mock.id);
+    const autosaveLatencyMs = Math.max(1, Date.now() - autosaveStart);
+
+    // 3b. Count persisted answer rows in test_answers for active/submitted sessions
+    const testSessionIds = (testSessions || []).map((ts: any) => ts.id).filter(Boolean);
+    const dbAnswerCountMap = new Map<string, number>();
+    if (testSessionIds.length > 0) {
+      const { data: testAnswerRows } = await supabase
+        .from('test_answers')
+        .select('session_id')
+        .in('session_id', testSessionIds);
+      (testAnswerRows || []).forEach((row: any) => {
+        if (row?.session_id) {
+          dbAnswerCountMap.set(row.session_id, (dbAnswerCountMap.get(row.session_id) || 0) + 1);
+        }
+      });
+    }
 
     // 4. Fetch session registrations (eligible candidates)
     const { data: registrations } = await supabase
@@ -130,10 +233,14 @@ export class ControlRoomService {
         regUser?.user_profiles;
 
       const email = crUser?.email || regUser?.email || `candidate_${idx + 1}@example.com`;
-      const name =
+      const profileName =
         userProfile?.display_name ||
-        `${userProfile?.first_name || ''} ${userProfile?.last_name || ''}`.trim() ||
-        email.split('@')[0];
+        `${userProfile?.first_name || ''} ${userProfile?.last_name || ''}`.trim();
+      const name =
+        profileName ||
+        (options?.maskCandidatePii
+          ? `${email.slice(0, 2)}***`
+          : email.split('@')[0]);
 
       const studentCode = `STU-${userId.slice(-5).toUpperCase()}`;
 
@@ -153,7 +260,8 @@ export class ControlRoomService {
 
       // Progress & answers calculation
       const answersMap = (ts?.answers_snapshot as Record<string, any>) || {};
-      const answeredCount = Object.keys(answersMap).length;
+      const rowAnswerCount = ts?.id ? dbAnswerCountMap.get(ts.id) || 0 : 0;
+      const answeredCount = Math.max(Object.keys(answersMap).length, rowAnswerCount);
       const reviewFlags = Array.isArray(ts?.review_flags) ? ts.review_flags : [];
       const reviewCount = reviewFlags.length;
       const unansweredCount = Math.max(0, totalQuestionsCount - answeredCount);
@@ -176,24 +284,29 @@ export class ControlRoomService {
         }
       }
 
-      // Time Remaining calculation
+      // Time Remaining calculation (strictly derived from real timestamps; never fabricated)
       let timeRemaining = '—';
-      let timeRemainingSecs = 0;
+      let timeRemainingSecs: number | null = null;
       if (status === 'Completed') {
         timeRemaining = 'Submitted';
+        timeRemainingSecs = 0;
       } else if (status === 'Not Started') {
-        const estMins = mock.est_duration_mins || (mock.schedule?.duration_mins ?? 60);
-        timeRemaining = `${estMins}m 00s`;
-        timeRemainingSecs = estMins * 60;
+        timeRemaining = '—';
+        timeRemainingSecs = null;
       } else if (ts?.expires_at) {
         const diffMs = new Date(ts.expires_at).getTime() - Date.now();
         timeRemainingSecs = Math.max(0, Math.floor(diffMs / 1000));
         const mins = Math.floor(timeRemainingSecs / 60);
         const secs = timeRemainingSecs % 60;
         timeRemaining = `${mins}m ${secs.toString().padStart(2, '0')}s`;
-      } else {
-        timeRemaining = '42m 18s';
-        timeRemainingSecs = 2538;
+      } else if (ts?.started_at || cr?.login_time) {
+        const estMins = mock.est_duration_mins || (mock.schedule?.duration_mins ?? 60);
+        const baseStartMs = new Date(ts?.started_at || cr?.login_time).getTime();
+        const computedEndMs = baseStartMs + estMins * 60 * 1000;
+        timeRemainingSecs = Math.max(0, Math.floor((computedEndMs - Date.now()) / 1000));
+        const mins = Math.floor(timeRemainingSecs / 60);
+        const secs = timeRemainingSecs % 60;
+        timeRemaining = `${mins}m ${secs.toString().padStart(2, '0')}s`;
       }
 
       // Connection state
@@ -232,6 +345,7 @@ export class ControlRoomService {
         status,
         progressPct,
         answeredCount,
+        totalQuestions: totalQuestionsCount,
         unansweredCount,
         reviewCount,
         currentQ,
@@ -239,6 +353,8 @@ export class ControlRoomService {
         timeRemainingSecs,
         lastActivity,
         joinTime,
+        joinedAtIso: cr?.login_time || ts?.started_at || ts?.created_at || null,
+        submittedAtIso: ts?.submitted_at || null,
         connection,
         device: options?.maskCandidatePii
           ? 'Standard Device'
@@ -353,12 +469,13 @@ export class ControlRoomService {
       };
     });
 
-    // 12. Exam Progress Distribution (Donut Chart Segments)
-    const p0_25 = candidates.filter((c) => c.progressPct <= 25).length;
-    const p26_50 = candidates.filter((c) => c.progressPct > 25 && c.progressPct <= 50).length;
-    const p51_75 = candidates.filter((c) => c.progressPct > 50 && c.progressPct <= 75).length;
-    const p76_100 = candidates.filter((c) => c.progressPct > 75).length;
-    const progressTotal = candidates.length;
+    // 12. Exam Progress Distribution (Joined Candidates only, matching Donut center total)
+    const joinedCandidates = candidates.filter((c) => c.status !== 'Not Started');
+    const p0_25 = joinedCandidates.filter((c) => c.progressPct <= 25).length;
+    const p26_50 = joinedCandidates.filter((c) => c.progressPct > 25 && c.progressPct <= 50).length;
+    const p51_75 = joinedCandidates.filter((c) => c.progressPct > 50 && c.progressPct <= 75).length;
+    const p76_100 = joinedCandidates.filter((c) => c.progressPct > 75).length;
+    const progressTotal = joinedCandidates.length;
 
     const progressDistribution = {
       total: joinedCount,
@@ -370,63 +487,166 @@ export class ControlRoomService {
       ],
     };
 
-    // 13. Live Participation Trend (60-minute interval points)
-    const trendTimeLabels = ['10:00', '10:10', '10:20', '10:30', '10:40', '10:50', '11:00'];
-    const participationTrend = trendTimeLabels.map((time, idx) => {
-      if (joinedCount === 0) {
-        return { time, joined: 0, active: 0, completed: 0 };
+    // 13. Live Participation Trend (Real timestamped buckets derived from session & candidate activity)
+    const nowMs = Date.now();
+    const durationMins = mock.est_duration_mins || mock.schedule?.duration_mins || 60;
+    const candidateJoinTimes = joinedCandidates
+      .map((c: any) => (c.joinedAtIso ? new Date(c.joinedAtIso).getTime() : NaN))
+      .filter((ms: number) => Number.isFinite(ms));
+
+    const rawStartMs = mock.starts_at
+      ? new Date(mock.starts_at).getTime()
+      : mock.scheduled_at
+      ? new Date(mock.scheduled_at).getTime()
+      : candidateJoinTimes.length > 0
+      ? Math.min(...candidateJoinTimes)
+      : mock.created_at
+      ? new Date(mock.created_at).getTime()
+      : nowMs - durationMins * 60_000;
+
+    const scheduledEndMs = mock.ends_at
+      ? new Date(mock.ends_at).getTime()
+      : rawStartMs + durationMins * 60_000;
+
+    let windowStartMs = rawStartMs;
+    let windowEndMs =
+      mock.status === 'live'
+        ? Math.max(windowStartMs + 6 * 60_000, Math.min(nowMs, scheduledEndMs))
+        : Math.max(windowStartMs + 6 * 60_000, scheduledEndMs);
+
+    if (candidateJoinTimes.length > 0) {
+      const earliestJoin = Math.min(...candidateJoinTimes);
+      const latestJoin = Math.max(...candidateJoinTimes);
+      if (earliestJoin < windowStartMs) windowStartMs = earliestJoin;
+      if (latestJoin > windowEndMs) windowEndMs = latestJoin;
+    }
+
+    const bucketCount = 7;
+    const stepMs = Math.max(60_000, Math.floor((windowEndMs - windowStartMs) / (bucketCount - 1)));
+
+    const participationTrend = Array.from({ length: bucketCount }, (_, idx) => {
+      const bucketMs = idx === bucketCount - 1 ? windowEndMs : windowStartMs + stepMs * idx;
+      let joinedAtBucket = 0;
+      let completedAtBucket = 0;
+      let activeAtBucket = 0;
+
+      for (const cand of joinedCandidates as any[]) {
+        const joinMs = cand.joinedAtIso ? new Date(cand.joinedAtIso).getTime() : windowStartMs;
+        if (joinMs <= bucketMs) {
+          joinedAtBucket++;
+          const submitMs = cand.submittedAtIso ? new Date(cand.submittedAtIso).getTime() : null;
+          if (cand.status === 'Completed' && submitMs !== null && submitMs <= bucketMs) {
+            completedAtBucket++;
+          } else if (cand.status === 'Completed' && submitMs === null && idx === bucketCount - 1) {
+            completedAtBucket++;
+          } else if (cand.status !== 'Disconnected' && cand.status !== 'Not Started') {
+            if (!submitMs || submitMs > bucketMs) {
+              activeAtBucket++;
+            }
+          }
+        }
       }
-      const ratio = (idx + 1) / trendTimeLabels.length;
+
+      // On final bucket, reconcile exactly with live snapshot counts
+      if (idx === bucketCount - 1) {
+        joinedAtBucket = joinedCount;
+        activeAtBucket = activeCount;
+        completedAtBucket = completedCount;
+      }
+
       return {
-        time,
-        joined: Math.round(joinedCount * Math.min(1, 0.35 + ratio * 0.65)),
-        active: Math.round(activeCount * Math.min(1, 0.2 + ratio * 0.8)),
-        completed: Math.round(completedCount * Math.pow(ratio, 2)),
+        time: formatIstClock(bucketMs),
+        isoTimestamp: new Date(bucketMs).toISOString(),
+        joined: joinedAtBucket,
+        active: activeAtBucket,
+        completed: completedAtBucket,
       };
     });
 
-    // 14. Real System Health & Diagnostics
+    // 14. Real System Health & Diagnostics (Never report HEALTHY/ONLINE without verification)
     const memUsage = Math.round(process.memoryUsage().heapUsed / 1024 / 1024);
+    const heapLimitMb = Math.max(1, Math.round(v8.getHeapStatistics().heap_size_limit / 1024 / 1024));
     const uptimeSecs = Math.round(process.uptime());
-    const isDbOnline = dbLatencyMs < 400;
+    const dbStatus: HealthProbeItem['status'] = dbPingError
+      ? 'DEGRADED'
+      : dbLatencyMs < 500
+      ? 'ONLINE'
+      : 'DEGRADED';
 
-    const systemHealth = {
+    const storageHealth = await probeStorageHealth();
+
+    const autosaveStatus: HealthProbeItem['status'] = testSessionsError
+      ? 'DEGRADED'
+      : autosaveLatencyMs < 500
+      ? 'HEALTHY'
+      : 'DEGRADED';
+
+    const serverHealthy = memUsage / heapLimitMb < 0.9;
+
+    // WebSocket telemetry server is not attached; Control Room operates over 4s HTTP polling
+    const websocketSignal: HealthProbeItem = {
+      status: 'UNKNOWN',
+      latencyMs: null,
+      message: 'WebSocket gateway unverified; 4s HTTP telemetry polling active',
+    };
+
+    const rawHealthItems = {
       serverEngine: {
-        status: 'HEALTHY' as const,
-        latencyMs: 14,
+        status: (serverHealthy ? 'HEALTHY' : 'DEGRADED') as HealthProbeItem['status'],
+        latencyMs: 1,
         message: options?.hideInfrastructureInternals
-          ? 'Application cluster operational'
-          : `Express cluster operational (${memUsage}MB heap, ${uptimeSecs}s uptime)`
+          ? 'Application service responding'
+          : `Express runtime active (${memUsage}MB/${heapLimitMb}MB heap, ${uptimeSecs}s uptime)`,
       },
       databaseInstance: {
-        status: isDbOnline ? ('ONLINE' as const) : ('DEGRADED' as const),
-        latencyMs: dbLatencyMs,
-        message: options?.hideInfrastructureInternals
-          ? 'Database operational'
-          : `Supabase PostgreSQL responding in ${dbLatencyMs}ms`
+        status: dbStatus,
+        latencyMs: dbPingError ? null : dbLatencyMs,
+        message: dbPingError
+          ? 'Database health query returned an error'
+          : options?.hideInfrastructureInternals
+          ? `Database responding (${dbLatencyMs}ms)`
+          : `Supabase PostgreSQL responding in ${dbLatencyMs}ms`,
       },
       restApiStatus: {
-        status: 'ONLINE' as const,
-        latencyMs: 16,
-        message: 'All endpoints reporting 200 OK'
+        status: (dbPingError ? 'DEGRADED' : 'ONLINE') as HealthProbeItem['status'],
+        latencyMs: dbLatencyMs,
+        message: dbPingError
+          ? 'REST API running with degraded downstream DB dependency'
+          : 'Control Room REST API verified (200 OK)',
       },
-      websocketSignal: {
-        status: (activeCount > 0 || mock.status === 'live') ? ('ACTIVE' as const) : ('STANDBY' as const),
-        latencyMs: 8,
-        message: (activeCount > 0 || mock.status === 'live')
-          ? 'Realtime telemetry channels active'
-          : 'Realtime telemetry channels on standby'
-      },
-      storageEngine: {
-        status: 'READY' as const,
-        latencyMs: 32,
-        message: 'Object storage read/write available'
-      },
+      websocketSignal,
+      storageEngine: options?.hideInfrastructureInternals
+        ? {
+            status: storageHealth.status,
+            latencyMs: storageHealth.latencyMs,
+            message:
+              storageHealth.status === 'READY'
+                ? 'Media storage verified'
+                : 'Media storage status unverified',
+          }
+        : storageHealth,
       autosaveService: {
-        status: 'HEALTHY' as const,
-        latencyMs: 12,
-        message: 'Candidate answer sync operational'
+        status: autosaveStatus,
+        latencyMs: testSessionsError ? null : autosaveLatencyMs,
+        message: testSessionsError
+          ? 'Autosave session store verification failed'
+          : `Session answer snapshot store verified (${autosaveLatencyMs}ms)`,
       },
+    };
+
+    const statuses = Object.values(rawHealthItems).map((h) => h.status);
+    const hasDegraded = statuses.some((s) => s === 'DEGRADED');
+    const hasUnknown = statuses.some((s) => s === 'UNKNOWN');
+    const overallStatus = hasDegraded
+      ? ('DEGRADED' as const)
+      : hasUnknown
+      ? ('PARTIAL' as const)
+      : ('OPERATIONAL' as const);
+
+    const systemHealth = {
+      overallStatus,
+      checkedAt: new Date().toISOString(),
+      ...rawHealthItems,
     };
 
     // 15. Operational Incidents Assembly (Persistent Lifecycle)
@@ -492,6 +712,26 @@ export class ControlRoomService {
 
     const incidents = [...candidateIncidents, ...customIncidents];
 
+    const sanitizedAdminActions = (adminActions || []).map((act: any) => {
+      if (!options?.maskCandidatePii) return act;
+      const adminObj = Array.isArray(act.admin) ? act.admin[0] : act.admin;
+      return {
+        ...act,
+        admin: adminObj ? { ...adminObj, email: maskEmailAddress(adminObj.email) } : undefined,
+      };
+    });
+
+    const sanitizedLogs = (logs || []).map((l: any) => {
+      if (!options?.maskCandidatePii || !l?.message) return l;
+      return {
+        ...l,
+        message: String(l.message).replace(
+          /([a-zA-Z0-9._%+-]{2})[a-zA-Z0-9._%+-]*@([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g,
+          '$1***@$2'
+        ),
+      };
+    });
+
     return {
       mock,
       stats,
@@ -502,9 +742,9 @@ export class ControlRoomService {
       participationTrend,
       systemHealth,
       incidents,
-      logs: (logs || []) as ControlRoomLiveLog[],
+      logs: sanitizedLogs as ControlRoomLiveLog[],
       broadcasts: (broadcasts || []) as ControlRoomBroadcast[],
-      adminActions: (adminActions || []) as any[],
+      adminActions: sanitizedAdminActions,
     };
   }
 
@@ -593,8 +833,7 @@ export class ControlRoomService {
         severity = 'warning';
         await supabase
           .from('mock_rules_and_security')
-          .update({ resume_allowed: false })
-          .eq('mock_id', mock.id);
+          .upsert({ mock_id: mock.id, resume_allowed: false }, { onConflict: 'mock_id' });
         break;
 
       case 'unlock_session':
@@ -602,8 +841,7 @@ export class ControlRoomService {
         eventType = 'session_unlocked';
         await supabase
           .from('mock_rules_and_security')
-          .update({ resume_allowed: true })
-          .eq('mock_id', mock.id);
+          .upsert({ mock_id: mock.id, resume_allowed: true }, { onConflict: 'mock_id' });
         break;
 
       case 'end_exam':
@@ -612,6 +850,9 @@ export class ControlRoomService {
         severity = 'critical';
 
         await supabase.from('mocks').update({ status: 'completed' }).eq('id', mock.id);
+        await prisma.$transaction(async (tx) => {
+          await ReservationService.releaseAllForSessionTx(tx, mock.id, 'session_completed');
+        });
         await supabase
           .from('control_room_sessions')
           .update({ status: 'completed' })

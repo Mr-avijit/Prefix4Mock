@@ -236,8 +236,53 @@ export default function CandidatesTab({
         </select>
 
         <button
-          onClick={() => alert("Exporting candidate records to CSV...")}
-          className="px-3.5 py-2 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-slate-300 hover:text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+          type="button"
+          onClick={() => {
+            const csvEscape = (v: unknown) => {
+              const s = String(v ?? "");
+              return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+            };
+            const headers = [
+              "Serial",
+              "Name",
+              "Student Code",
+              "Email",
+              "Status",
+              "Progress (%)",
+              "Answered",
+              "Total Questions",
+              "Current Q",
+              "Time Left",
+              "Connection",
+            ];
+            const rows = filteredCandidates.map((c, idx) => [
+              idx + 1,
+              c.name,
+              `#${c.studentCode}`,
+              c.email,
+              c.status,
+              c.progressPct ?? 0,
+              c.answeredCount ?? 0,
+              c.totalQuestions ?? 0,
+              c.currentQ || "—",
+              c.timeRemaining || "—",
+              c.connection || "Offline",
+            ]);
+            const csv = [headers, ...rows]
+              .map((line) => line.map(csvEscape).join(","))
+              .join("\n");
+            const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = `control-room-candidates-${new Date().toISOString().slice(0, 10)}.csv`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+          }}
+          disabled={filteredCandidates.length === 0}
+          className="px-3.5 py-2 bg-white/[0.04] hover:bg-white/[0.08] disabled:opacity-45 border border-white/[0.08] text-slate-300 hover:text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer disabled:cursor-not-allowed"
         >
           <Download className="w-3.5 h-3.5" />
           <span>Export</span>
@@ -306,26 +351,26 @@ export default function CandidatesTab({
               <div className="col-span-2 space-y-1">
                 <div className="flex items-center justify-between text-[11px] font-mono">
                   <span className="font-bold text-white">
-                    {c.answeredCount ?? 32} / {c.totalQuestions ?? 50}
+                    {c.answeredCount ?? 0} / {c.totalQuestions ?? 0}
                   </span>
-                  <span className="text-slate-400">({c.progressPct ?? 64}%)</span>
+                  <span className="text-slate-400">({c.progressPct ?? 0}%)</span>
                 </div>
                 <div className="w-full h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
                   <div
                     className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-emerald-400 transition-all"
-                    style={{ width: `${c.progressPct ?? 64}%` }}
+                    style={{ width: `${c.progressPct ?? 0}%` }}
                   />
                 </div>
               </div>
 
               {/* Current Q. */}
               <div className="col-span-1 text-center font-mono font-bold text-slate-300">
-                {c.currentQ || "Q. 33"}
+                {c.currentQ || "—"}
               </div>
 
               {/* Time Remaining */}
               <div className="col-span-1 text-center font-mono font-bold text-cyan-400">
-                {c.timeRemaining || "42m 18s"}
+                {c.timeRemaining || "—"}
               </div>
 
               {/* Connection */}

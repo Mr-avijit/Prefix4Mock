@@ -402,15 +402,24 @@ export class StudentController {
           id, mock_code, title, description, session_type, status,
           duration_seconds, est_duration_mins, total_marks, negative_marks,
           target_role, difficulty_level, scheduled_at, starts_at, ends_at,
-          visibility, instructions,
+          visibility, instructions, venue,
           classes:class_id(id, name),
           subjects:subject_id(id, name)
         `);
 
+      const allowedPublicStatuses = ["live", "scheduled", "completed"];
       if (status && status !== "all") {
+        if (!allowedPublicStatuses.includes(String(status))) {
+          sendSuccess(res, { mocks: [] });
+          return;
+        }
         query = query.eq("status", status);
       } else {
         query = query.in("status", ["live", "scheduled"]);
+      }
+
+      if (userRole !== "admin") {
+        query = query.neq("visibility", "private");
       }
 
       if (session_type && session_type !== "all") {
@@ -492,7 +501,7 @@ export class StudentController {
           id, mock_code, title, description, session_type, status,
           duration_seconds, est_duration_mins, total_marks, negative_marks,
           target_role, difficulty_level, scheduled_at, starts_at, ends_at,
-          visibility, instructions,
+          visibility, instructions, venue,
           classes:class_id(id, name),
           subjects:subject_id(id, name)
         `)
@@ -500,6 +509,11 @@ export class StudentController {
         .maybeSingle();
 
       if (error || !mock) {
+        sendError(res, "Session not found", 404);
+        return;
+      }
+
+      if (userRole !== "admin" && ["draft", "pending_review", "rejected", "archived"].includes(mock.status)) {
         sendError(res, "Session not found", 404);
         return;
       }
@@ -573,6 +587,11 @@ export class StudentController {
         return;
       }
 
+      if (userRole !== "admin" && ["draft", "pending_review", "rejected", "archived"].includes(mock.status)) {
+        sendError(res, "Session not found", 404);
+        return;
+      }
+
       if (mock.target_role !== userRole && mock.target_role !== "all") {
         sendError(res, "You are not eligible for this session category", 403);
         return;
@@ -632,7 +651,7 @@ export class StudentController {
       // 1. Fetch Mock session
       const { data: mock, error: mockErr } = await adminClient
         .from("mocks")
-        .select("id, status, target_role, duration_seconds, session_type, visibility")
+        .select("id, status, target_role, duration_seconds, session_type, visibility, starts_at")
         .eq("id", mockId)
         .maybeSingle();
 
@@ -640,6 +659,18 @@ export class StudentController {
         sendError(res, "Session not found", 404);
         return;
       }
+
+      // Check scheduled session start window
+      if (mock.status === "scheduled") {
+        if (mock.starts_at && new Date(mock.starts_at).getTime() > Date.now()) {
+          sendError(res, `This session is scheduled to start at ${new Date(mock.starts_at).toLocaleString()}`, 400);
+          return;
+        }
+        // If scheduled start time has passed, transition to live
+        await adminClient.from("mocks").update({ status: "live" }).eq("id", mockId);
+        mock.status = "live";
+      }
+
       if (mock.status !== "live") {
         sendError(res, "Selected session is not currently live or active", 400);
         return;
@@ -647,6 +678,21 @@ export class StudentController {
       if (mock.target_role !== userRole && mock.target_role !== "all") {
         sendError(res, "Unauthorized to access this session category", 403);
         return;
+      }
+
+      // Check registration for Mock sessions (Quiz verifies key below)
+      if (mock.session_type === "mock") {
+        const { data: registration } = await adminClient
+          .from("session_registrations")
+          .select("id")
+          .eq("mock_id", mockId)
+          .eq("user_id", req.user.id)
+          .maybeSingle();
+
+        if (!registration) {
+          sendError(res, "Registration is required before starting this Mock session. Please register first.", 403);
+          return;
+        }
       }
 
       // 2. Quiz Session: Mandatory Entry Key Verification & Distributed Rate Limiting
@@ -803,6 +849,14 @@ export class StudentController {
         return;
       }
 
+      // Server-side authoritative expiry check
+      const now = Date.now();
+      const expiresAtMs = session.expires_at ? new Date(session.expires_at).getTime() : now + (session.time_limit_seconds || 3600) * 1000;
+      if (now >= expiresAtMs) {
+        sendError(res, "Exam session has expired and is no longer accepting answers", 400);
+        return;
+      }
+
       // Upsert into canonical relational table: public.test_answers
       const { data: existingAnswer } = await adminClient
         .from("test_answers")
@@ -847,8 +901,6 @@ export class StudentController {
 
       await adminClient.from("test_sessions").update(updatePayload).eq("id", sessionId);
 
-      const now = Date.now();
-      const expiresAtMs = session.expires_at ? new Date(session.expires_at).getTime() : now + (session.time_limit_seconds || 3600) * 1000;
       const serverTimeRemaining = Math.max(0, Math.round((expiresAtMs - now) / 1000));
 
       sendSuccess(res, { server_time_remaining: serverTimeRemaining }, "Answer saved");
@@ -1205,7 +1257,7 @@ export class StudentController {
 
       const { data: session } = await adminClient
         .from("test_sessions")
-        .select("id, user_id, mock_id, mock_session_type, question_ids, question_timings, wizard_state, started_at, submitted_at")
+        .select("id, user_id, mock_id, mock_session_type, question_ids, question_timings, wizard_state, answers_snapshot, started_at, submitted_at")
         .eq("id", sessionId)
         .maybeSingle();
 
@@ -1233,7 +1285,10 @@ export class StudentController {
 
       const { data: questions } = await adminClient.from("questions").select("id, statement, statement_html").in("id", questionIds);
       const { data: options } = await adminClient.from("question_options").select("id, question_id, option_key, option_text, is_correct, sort_order").in("question_id", questionIds);
-      const { data: userResponses } = await adminClient.from("session_responses").select("question_id, selected_options, time_spent_seconds").eq("session_id", sessionId);
+      const { data: userAnswers } = await adminClient
+        .from("test_answers")
+        .select("question_id, selected_option_ids, time_spent_seconds, is_correct, marks_awarded")
+        .eq("session_id", sessionId);
 
       const optionsByQ: Record<string, any[]> = {};
       (options || []).forEach((opt: any) => {
@@ -1242,8 +1297,24 @@ export class StudentController {
       });
 
       const responseMap: Record<string, any> = {};
-      (userResponses || []).forEach((r: any) => {
-        responseMap[r.question_id] = r;
+      if (session.answers_snapshot && typeof session.answers_snapshot === "object") {
+        Object.entries(session.answers_snapshot).forEach(([qId, selected]) => {
+          responseMap[qId] = {
+            question_id: qId,
+            selected_options: Array.isArray(selected) ? selected : [],
+            time_spent_seconds: 0,
+          };
+        });
+      }
+
+      (userAnswers || []).forEach((r: any) => {
+        responseMap[r.question_id] = {
+          question_id: r.question_id,
+          selected_options: r.selected_option_ids || [],
+          time_spent_seconds: r.time_spent_seconds || 0,
+          is_correct: r.is_correct,
+          marks_awarded: r.marks_awarded,
+        };
       });
 
       const detailedQuestions = (questions || []).map((q: any) => ({
@@ -1349,6 +1420,23 @@ export class StudentController {
         });
       });
 
+      // Merge saved answers from answers_snapshot and test_answers
+      const answersMap: Record<string, string[]> = { ...((session.answers_snapshot as any) || {}) };
+      const { data: testAnswers } = await adminClient
+        .from("test_answers")
+        .select("question_id, selected_option_ids, time_spent_seconds")
+        .eq("session_id", sessionId);
+
+      const timingsMap: Record<string, number> = { ...((session.question_timings as any) || {}) };
+      (testAnswers || []).forEach((a: any) => {
+        if (a.selected_option_ids && Array.isArray(a.selected_option_ids) && a.selected_option_ids.length > 0) {
+          answersMap[a.question_id] = a.selected_option_ids;
+        }
+        if (a.time_spent_seconds) {
+          timingsMap[a.question_id] = a.time_spent_seconds;
+        }
+      });
+
       const sanitizedQuestions = (questions || []).map((q: any) => ({
         id: q.id,
         statement: q.statement,
@@ -1356,6 +1444,9 @@ export class StudentController {
         marks: q.marks,
         negative_marks: q.negative_marks,
         options: optionsByQ[q.id] || [],
+        savedAnswer: answersMap[q.id]
+          ? { selected_option_ids: answersMap[q.id], time_spent_seconds: timingsMap[q.id] || 0 }
+          : null,
       }));
 
       // Fetch mock metadata if available
@@ -1378,19 +1469,6 @@ export class StudentController {
           mockInfo = mockData;
         }
       }
-
-      // Merge saved answers from answers_snapshot and test_answers
-      const answersMap: Record<string, string[]> = { ...((session.answers_snapshot as any) || {}) };
-      const { data: testAnswers } = await adminClient
-        .from("test_answers")
-        .select("question_id, selected_option_ids")
-        .eq("session_id", sessionId);
-
-      (testAnswers || []).forEach((a: any) => {
-        if (a.selected_option_ids && Array.isArray(a.selected_option_ids) && a.selected_option_ids.length > 0) {
-          answersMap[a.question_id] = a.selected_option_ids;
-        }
-      });
 
       sendSuccess(res, {
         state: "running",

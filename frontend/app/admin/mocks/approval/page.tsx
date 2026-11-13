@@ -15,9 +15,10 @@ export default function ExpertApprovalCenterPage() {
   const fetchPendingMocks = async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/admin/mocks?status=pending_review');
+      const res = await fetch('/api/admin/mocks?status=pending_review&creator_scope=all');
       if (res.ok) {
-        const data = await res.json();
+        const json = await res.json();
+        const data = json.data || json;
         setMocks(data.mocks || []);
       }
     } catch (err) {
@@ -25,6 +26,23 @@ export default function ExpertApprovalCenterPage() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleOpenReview = async (mock: LiveMock) => {
+    try {
+      const res = await fetch(`/api/admin/mocks/${encodeURIComponent(mock.id)}`);
+      if (res.ok) {
+        const json = await res.json();
+        const fullMock = json?.data?.mock || json?.mock;
+        if (fullMock) {
+          setSelectedMock(fullMock);
+          return;
+        }
+      }
+    } catch (err) {
+      console.error('Failed to hydrate mock questions for review:', err);
+    }
+    setSelectedMock(mock);
   };
 
   useEffect(() => {
@@ -123,7 +141,7 @@ export default function ExpertApprovalCenterPage() {
                     </td>
                     <td className="p-4 text-right">
                       <button
-                        onClick={() => setSelectedMock(mock)}
+                        onClick={() => handleOpenReview(mock)}
                         className="px-4 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl font-bold text-xs shadow-md shadow-blue-500/20 transition flex items-center gap-1.5 ml-auto"
                       >
                         <Eye className="w-3.5 h-3.5" /> Review Mock

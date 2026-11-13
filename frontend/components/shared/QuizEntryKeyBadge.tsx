@@ -87,7 +87,7 @@ export default function QuizEntryKeyBadge({
 
   if (loading) {
     return (
-      <div className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/20 text-[10px] text-amber-400 animate-pulse ${className}`}>
+      <div className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/25 text-[10px] text-amber-700 dark:text-amber-400 animate-pulse ${className}`}>
         <Key className="w-2.5 h-2.5" />
         <span>Loading key...</span>
       </div>
@@ -99,16 +99,16 @@ export default function QuizEntryKeyBadge({
   }
 
   return (
-    <div className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/40 text-[11px] font-mono font-bold text-amber-300 shadow-sm ${className}`}>
-      <Key className="w-3 h-3 text-amber-400" />
+    <div className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-500/15 border border-amber-300 dark:border-amber-500/40 text-[11px] font-mono font-bold text-amber-800 dark:text-amber-300 shadow-xs ${className}`}>
+      <Key className="w-3 h-3 text-amber-600 dark:text-amber-400" />
       <span className="tracking-widest select-all">{entryKey}</span>
       <button
         onClick={handleCopy}
         title="Copy Entry Key"
-        className="p-0.5 hover:bg-amber-500/20 rounded transition text-amber-300 hover:text-white cursor-pointer ml-1"
+        className="p-0.5 hover:bg-amber-500/20 rounded transition text-amber-700 dark:text-amber-300 hover:text-amber-950 dark:hover:text-white cursor-pointer ml-1"
       >
         {copied ? (
-          <Check className="w-3 h-3 text-emerald-400" />
+          <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
         ) : (
           <Copy className="w-3 h-3" />
         )}
@@ -121,7 +121,7 @@ export default function QuizEntryKeyBadge({
           setShowConfirm(true);
         }}
         title="Regenerate Entry Key"
-        className="p-0.5 hover:bg-amber-500/20 rounded transition text-amber-400/70 hover:text-amber-200 cursor-pointer"
+        className="p-0.5 hover:bg-amber-500/20 rounded transition text-amber-700/80 dark:text-amber-400/70 hover:text-amber-950 dark:hover:text-amber-200 cursor-pointer"
       >
         <RefreshCw className="w-3 h-3" />
       </button>
@@ -132,18 +132,18 @@ export default function QuizEntryKeyBadge({
             e.stopPropagation();
             e.preventDefault();
           }}
-          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs font-sans text-left"
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 font-sans text-left"
         >
-          <div className="bg-[#0f172a] border border-amber-500/30 rounded-xl p-5 max-w-sm w-full shadow-2xl text-slate-200">
-            <div className="flex items-center gap-2 text-amber-400 mb-2">
+          <div className="bg-white dark:bg-[#0f172a] border border-slate-200 dark:border-amber-500/30 rounded-xl p-5 max-w-sm w-full shadow-2xl text-slate-700 dark:text-slate-200">
+            <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 mb-2">
               <AlertTriangle className="w-5 h-5" />
-              <h4 className="font-bold text-sm text-white">Regenerate Entry Key?</h4>
+              <h4 className="font-bold text-sm text-slate-900 dark:text-white">Regenerate Entry Key?</h4>
             </div>
-            <p className="text-xs text-slate-400 mb-4 leading-relaxed">
-              Regenerating will invalidate the existing key (<span className="font-mono text-amber-300 font-bold">{entryKey}</span>). Participants who have not joined yet will need the new key.
+            <p className="text-xs text-slate-600 dark:text-slate-400 mb-4 leading-relaxed">
+              Regenerating will invalidate the existing key (<span className="font-mono text-amber-700 dark:text-amber-300 font-bold">{entryKey}</span>). Participants who have not joined yet will need the new key.
             </p>
             {error && (
-              <p className="text-xs text-rose-400 mb-3 bg-rose-500/10 p-2 rounded border border-rose-500/20">
+              <p className="text-xs text-rose-600 dark:text-rose-400 mb-3 bg-rose-50 dark:bg-rose-500/10 p-2 rounded border border-rose-200 dark:border-rose-500/20">
                 {error}
               </p>
             )}
@@ -152,7 +152,7 @@ export default function QuizEntryKeyBadge({
                 type="button"
                 onClick={() => setShowConfirm(false)}
                 disabled={regenerating}
-                className="px-3 py-1.5 text-xs font-medium text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 cursor-pointer"
+                className="px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 Cancel
               </button>

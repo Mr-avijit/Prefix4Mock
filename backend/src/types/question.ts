@@ -96,6 +96,13 @@ export interface Question {
   bucket_status?: string | null;
   bucket_code?: string | null;
 
+  // Concurrency-safe Session Question Reservation State
+  is_reserved?: boolean;
+  reserved_by_session_id?: string | null;
+  reserved_by_session_code?: string | null;
+  reserved_by_session_title?: string | null;
+  reserved_lock_reason?: string | null;
+
   // --- LEGACY BACKWARD COMPATIBILITY FIELDS ---
   unique_id?: string;        // maps to question_code
   question_text?: string;    // maps to statement

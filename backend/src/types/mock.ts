@@ -73,6 +73,8 @@ export interface MockRegistration {
   registration_required: boolean;
   reg_open_date: string | null;
   reg_close_date: string | null;
+  registration_start?: string | null;
+  registration_end?: string | null;
   max_participants: number | null;
   unlimited_participants: boolean;
   invitation_only: boolean;
@@ -135,6 +137,9 @@ export interface LiveMock {
   subject_id?: string | null;
   exam_id?: string | null;
   exam_category_id?: string | null;
+  venue?: string | null;
+  profile_image_url?: string | null;
+  banner_image_url?: string | null;
   class_info?: { id: string; name: string; code: string } | null;
   subject_info?: { id: string; name: string; code: string } | null;
   exam_info?: { id: string; name: string; code: string } | null;

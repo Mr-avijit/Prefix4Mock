@@ -1,5 +1,6 @@
 import { Response } from "express";
 import { MockService } from "../services/mock.service";
+import { ReservationService } from "../services/reservation.service";
 import { MockAnalyticsService } from "../services/mock-analytics.service";
 import { QuizKeyService } from "../services/quiz-key.service";
 import { ControlRoomService } from "../services/control-room.service";
@@ -140,7 +141,199 @@ export class ExpertController {
       sendSuccess(res, { mock }, "Mock created successfully");
     } catch (err: any) {
       logger.error("[ExpertController.createMock] Error:", err.message || err);
-      sendError(res, err.message || "Failed to create mock", 500);
+      const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
+      if (status === 409) {
+        res.status(409).json({
+          success: false,
+          error: err.message,
+          conflicts: err.conflicts || [],
+        });
+        return;
+      }
+      sendError(res, err.message || "Failed to create mock", status);
+    }
+  }
+
+  static async uploadMockMedia(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+      const isApproved = await ExpertController.isExpertApproved(req.user.id, req.user.role);
+      if (!isApproved) {
+        sendError(
+          res,
+          "Your expert credentials are currently under administrative review.",
+          403
+        );
+        return;
+      }
+      const { mockId, mediaType, fileName, mimeType, base64Data } = req.body;
+      if (!base64Data || !fileName || !mediaType) {
+        sendError(res, "base64Data, fileName, and mediaType ('poster' | 'banner') are required", 400);
+        return;
+      }
+      const buffer = Buffer.from(base64Data, "base64");
+      const result = await MockService.uploadMockMedia({
+        mockId: mockId || null,
+        mediaType: mediaType === "banner" ? "banner" : "poster",
+        fileName,
+        mimeType: mimeType || "image/png",
+        buffer,
+        userId: req.user.id,
+        role: "expert",
+      });
+      sendSuccess(res, result, "Media uploaded successfully to Cloudflare R2");
+    } catch (err: any) {
+      logger.error("[ExpertController.uploadMockMedia] Error:", err.message || err);
+      const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
+      sendError(res, err.message || "Failed to upload session media", status);
+    }
+  }
+
+  /**
+   * POST /api/expert/mocks/draft
+   */
+  static async saveDraftSession(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+      const isApproved = await ExpertController.isExpertApproved(req.user.id, req.user.role);
+      if (!isApproved) {
+        sendError(
+          res,
+          "Your expert credentials are currently under administrative review. Question authoring and mock test creation are restricted until your profile is approved by the platform administrator.",
+          403
+        );
+        return;
+      }
+
+      const mock = await MockService.saveDraftSession({
+        ...req.body,
+        userId: req.user.id,
+        role: "expert",
+      });
+      sendSuccess(res, { mock }, "Draft session saved successfully");
+    } catch (err: any) {
+      logger.error("[ExpertController.saveDraftSession] Error:", err.message || err);
+      const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
+      if (status === 409) {
+        res.status(409).json({
+          success: false,
+          error: err.message,
+          conflicts: err.conflicts || [],
+        });
+        return;
+      }
+      sendError(res, err.message || "Failed to save draft session", status);
+    }
+  }
+
+  /**
+   * POST /api/expert/mocks/:id/questions/reserve
+   */
+  static async reserveSessionQuestions(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+      const { id } = req.params;
+      const questionIds = Array.isArray(req.body?.question_ids)
+        ? req.body.question_ids
+        : req.body?.question_id
+        ? [req.body.question_id]
+        : [];
+      const result = await ReservationService.reserveQuestionsForSession({
+        sessionId: id,
+        questionIds,
+        userId: req.user.id,
+        role: "expert",
+      });
+      sendSuccess(res, result, "Questions reserved for session");
+    } catch (err: any) {
+      logger.error("[ExpertController.reserveSessionQuestions] Error:", err.message || err);
+      const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
+      if (status === 409) {
+        res.status(409).json({
+          success: false,
+          error: err.message,
+          conflicts: err.conflicts || [],
+        });
+        return;
+      }
+      sendError(res, err.message || "Failed to reserve questions", status);
+    }
+  }
+
+  /**
+   * DELETE /api/expert/mocks/:id/questions/:questionId
+   */
+  static async releaseSessionQuestion(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+      const { id, questionId } = req.params;
+      const result = await ReservationService.removeQuestionFromSession({
+        sessionId: id,
+        questionId,
+        userId: req.user.id,
+        role: "expert",
+      });
+      sendSuccess(res, result, "Question removed and unlocked");
+    } catch (err: any) {
+      logger.error("[ExpertController.releaseSessionQuestion] Error:", err.message || err);
+      const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
+      sendError(res, err.message || "Failed to remove question", status);
+    }
+  }
+
+  /**
+   * PUT /api/expert/mocks/:id/questions/reorder
+   */
+  static async reorderSessionQuestions(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+      const { id } = req.params;
+      const orderedIds = Array.isArray(req.body?.question_ids) ? req.body.question_ids : [];
+      const result = await ReservationService.reorderSessionQuestions({
+        sessionId: id,
+        orderedQuestionIds: orderedIds,
+        userId: req.user.id,
+        role: "expert",
+      });
+      sendSuccess(res, result, "Questions reordered");
+    } catch (err: any) {
+      logger.error("[ExpertController.reorderSessionQuestions] Error:", err.message || err);
+      const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
+      sendError(res, err.message || "Failed to reorder questions", status);
+    }
+  }
+
+  /**
+   * POST /api/expert/mocks/:id/discard
+   */
+  static async discardDraftSession(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+      const { id } = req.params;
+      await MockService.discardDraftSession(id, req.user.id, "expert");
+      sendSuccess(res, { success: true }, "Draft discarded and questions unlocked");
+    } catch (err: any) {
+      logger.error("[ExpertController.discardDraftSession] Error:", err.message || err);
+      const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
+      sendError(res, err.message || "Failed to discard draft", status);
     }
   }
 
@@ -240,7 +433,16 @@ export class ExpertController {
       sendSuccess(res, { mock: updated }, "Session updated successfully");
     } catch (err: any) {
       logger.error("[ExpertController.updateMock] Error:", err.message || err);
-      sendError(res, err.message || "Failed to update session", 500);
+      const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
+      if (status === 409) {
+        res.status(409).json({
+          success: false,
+          error: err.message,
+          conflicts: err.conflicts || [],
+        });
+        return;
+      }
+      sendError(res, err.message || "Failed to update session", status);
     }
   }
 
@@ -258,7 +460,12 @@ export class ExpertController {
       sendSuccess(res, { success: true }, "Session deleted successfully");
     } catch (err: any) {
       logger.error("[ExpertController.deleteMock] Error:", err.message || err);
-      const status = err.message?.includes("Forbidden") ? 403 : 500;
+      const status =
+        typeof err?.statusCode === "number"
+          ? err.statusCode
+          : err.message?.includes("Forbidden")
+          ? 403
+          : 500;
       sendError(res, err.message || "Failed to delete session", status);
     }
   }
@@ -314,18 +521,32 @@ export class ExpertController {
       const { id } = req.params;
       const mock = await MockService.getMockById(id);
       if (!mock) {
-        sendError(res, "Session not found", 404);
+        sendError(res, "Session not found.", 404);
         return;
       }
       if (mock.created_by !== req.user.id && req.user.role !== "admin") {
         sendError(res, "Forbidden: You can only access analytics for your own sessions", 403);
         return;
       }
-      const data = await MockAnalyticsService.getMockAnalytics(id);
+      const isAdmin = req.user.role === "admin";
+      const data = await MockAnalyticsService.getMockAnalytics(mock.id, {
+        role: isAdmin ? "admin" : "expert",
+        maskCandidatePii: !isAdmin,
+      });
       sendSuccess(res, data);
     } catch (err: any) {
       logger.error("[ExpertController.getMockAnalytics] Error:", err.message || err);
-      sendError(res, err.message || "Failed to load session analytics", 500);
+      const status =
+        typeof err?.statusCode === "number"
+          ? err.statusCode
+          : String(err?.message || "").toLowerCase().includes("not found")
+          ? 404
+          : 500;
+      sendError(
+        res,
+        status === 404 ? "Session not found." : err.message || "Failed to load session analytics",
+        status
+      );
     }
   }
 

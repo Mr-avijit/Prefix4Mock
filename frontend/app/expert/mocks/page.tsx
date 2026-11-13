@@ -12,7 +12,7 @@ import { LiveMock, SessionSummary } from '@/types/mock';
 import QuizEntryKeyBadge from '@/components/shared/QuizEntryKeyBadge';
 
 export default function ExpertLiveSessionStudioPage() {
-  const [sessionTypeTab, setSessionTypeTab] = useState<'mock' | 'quiz'>('mock');
+  const [sessionTypeTab, setSessionTypeTab] = useState<'all' | 'mock' | 'quiz'>('all');
   const [sessions, setSessions] = useState<LiveMock[]>([]);
   const [summary, setSummary] = useState<SessionSummary | null>(null);
 
@@ -99,6 +99,7 @@ export default function ExpertLiveSessionStudioPage() {
 
   const handleResetFilters = () => {
     setSearchQuery('');
+    setSessionTypeTab('all');
     setSelectedStatus('all');
     setSelectedAudience('all');
     setCurrentPage(1);
@@ -261,50 +262,30 @@ export default function ExpertLiveSessionStudioPage() {
 
       </div>
 
-      {/* ── SESSION TYPE TABS (MOCKS VS QUIZZES) ── */}
-      <div className="flex items-center justify-between border-b border-slate-800">
+      {/* ── SESSION TYPE TAB (UNIFIED UNIVERSAL SESSIONS) ── */}
+      <div className="flex items-center justify-between border-b border-slate-800 pb-2">
         <div className="flex items-center gap-1">
-          <button
-            onClick={() => {
-              setSessionTypeTab('mock');
-              setCurrentPage(1);
-            }}
-            className={`px-5 py-3 text-xs font-bold transition flex items-center gap-2 border-b-2 ${
-              sessionTypeTab === 'mock'
-                ? 'border-blue-500 text-white bg-blue-500/10'
-                : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
-            } rounded-t-xl`}
+          <div
+            data-testid="expert-universal-sessions-btn"
+            className="px-5 py-2.5 text-xs font-bold flex items-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 text-white shadow-xs select-none"
           >
-            <BookOpen className="w-4 h-4 text-blue-400" />
-            <span>My Mock Sessions</span>
-            <span className="px-2 py-0.5 rounded-full text-[10px] bg-slate-800 text-blue-300 font-mono">
-              {summary?.breakdown?.mockCount || 0}
+            <Layers className="w-4 h-4 text-white" />
+            <span>Universal Sessions</span>
+            <span
+              data-testid="expert-universal-sessions-count"
+              className="px-2 py-0.5 rounded-full text-[10px] bg-white/20 text-white font-mono"
+            >
+              {summary?.totalSessions ||
+                (summary?.breakdown?.mockCount || 0) + (summary?.breakdown?.quizCount || 0) ||
+                totalCount}
             </span>
-          </button>
-
-          <button
-            onClick={() => {
-              setSessionTypeTab('quiz');
-              setCurrentPage(1);
-            }}
-            className={`px-5 py-3 text-xs font-bold transition flex items-center gap-2 border-b-2 ${
-              sessionTypeTab === 'quiz'
-                ? 'border-purple-500 text-white bg-purple-500/10'
-                : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
-            } rounded-t-xl`}
-          >
-            <Sparkles className="w-4 h-4 text-purple-400" />
-            <span>My Quiz Sessions</span>
-            <span className="px-2 py-0.5 rounded-full text-[10px] bg-slate-800 text-purple-300 font-mono">
-              {summary?.breakdown?.quizCount || 0}
-            </span>
-          </button>
+          </div>
         </div>
 
         <button
           onClick={handleRefresh}
           disabled={isRefreshing}
-          className="p-2 bg-[#0f172a] hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 transition text-xs flex items-center gap-1.5"
+          className="p-2 bg-[#0f172a] hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 transition text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           title="Refresh Sessions Data"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-purple-400' : ''}`} />
@@ -323,9 +304,34 @@ export default function ExpertLiveSessionStudioPage() {
               setSearchQuery(e.target.value);
               setCurrentPage(1);
             }}
-            placeholder={`Search your ${sessionTypeTab === 'mock' ? 'Mock' : 'Quiz'} sessions...`}
+            placeholder={
+              sessionTypeTab === 'quiz'
+                ? 'Search your Quiz sessions...'
+                : sessionTypeTab === 'mock'
+                ? 'Search your Mock sessions...'
+                : 'Search your authored sessions...'
+            }
             className="w-full pl-10 pr-4 py-2 bg-[#1b2438] border border-slate-700/60 rounded-xl text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500"
           />
+        </div>
+
+        {/* Session Type Filter Dropdown */}
+        <div className="relative min-w-[130px]">
+          <select
+            data-testid="expert-session-type-filter"
+            value={sessionTypeTab}
+            onChange={(e) => {
+              setSessionTypeTab(e.target.value as 'all' | 'mock' | 'quiz');
+              setCurrentPage(1);
+            }}
+            aria-label="Filter by session type"
+            className="w-full appearance-none bg-[#1b2438] border border-slate-700/60 rounded-xl pl-3 pr-8 py-2 text-xs font-semibold text-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-500 cursor-pointer"
+          >
+            <option value="all">All Types</option>
+            <option value="mock">Mock Sessions</option>
+            <option value="quiz">Quiz Sessions</option>
+          </select>
+          <Info className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-2.5 pointer-events-none" />
         </div>
 
         <div className="relative min-w-[140px]">
@@ -367,7 +373,7 @@ export default function ExpertLiveSessionStudioPage() {
 
         <button
           onClick={handleResetFilters}
-          className="px-3 py-2 bg-[#1b2438] hover:bg-slate-700 border border-slate-700/60 rounded-xl text-slate-300 transition text-xs flex items-center gap-1 font-semibold"
+          className="px-3 py-2 bg-[#1b2438] hover:bg-slate-700 border border-slate-700/60 rounded-xl text-slate-300 transition text-xs flex items-center gap-1 font-semibold cursor-pointer"
         >
           <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
           <span>Reset</span>
@@ -399,10 +405,18 @@ export default function ExpertLiveSessionStudioPage() {
               <Layers className="w-6 h-6" />
             </div>
             <h3 className="text-sm font-bold text-white">
-              No {sessionTypeTab === 'mock' ? 'Mock' : 'Quiz'} Sessions
+              {sessionTypeTab === 'quiz'
+                ? 'No Quiz Sessions'
+                : sessionTypeTab === 'mock'
+                ? 'No Mock Sessions'
+                : 'No Sessions Found'}
             </h3>
             <p className="text-xs text-slate-400 max-w-sm mx-auto">
-              You haven't authored any {sessionTypeTab === 'mock' ? 'Mock' : 'Quiz'} sessions matching these filters yet.
+              {sessionTypeTab === 'quiz'
+                ? "You haven't authored any Quiz sessions matching these filters yet."
+                : sessionTypeTab === 'mock'
+                ? "You haven't authored any Mock sessions matching these filters yet."
+                : "You haven't authored any sessions matching these filters yet."}
             </p>
           </div>
         ) : (
@@ -496,6 +510,19 @@ export default function ExpertLiveSessionStudioPage() {
                     >
                       <Radio className="w-3.5 h-3.5 animate-pulse" />
                       <span>Control Center</span>
+                    </Link>
+                  )}
+
+                  {/* Session Analytics link for Expert's own live/completed Quizzes & Mocks */}
+                  {['live', 'in_progress', 'completed'].includes(session.status) && (
+                    <Link
+                      href={`/expert/mocks/${session.id}/analytics`}
+                      data-testid={`expert-session-analytics-btn-${session.id}`}
+                      aria-label={`View analytics for ${session.title}`}
+                      className="px-2.5 py-1.5 bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/40 rounded-lg text-xs font-bold transition flex items-center gap-1.5"
+                    >
+                      <BarChart3 className="w-3.5 h-3.5" />
+                      <span>Analytics</span>
                     </Link>
                   )}
 

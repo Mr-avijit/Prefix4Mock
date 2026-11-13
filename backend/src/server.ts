@@ -13,6 +13,9 @@ QuizKeyService.validateConfig();
 const app = createApp();
 const PORT = Number(config.PORT) || 4000;
 const server = http.createServer(app);
+// Keep idle keep-alive sockets open longer than downstream reverse proxies / Next.js rewrites
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
 
 // Handle server startup errors (including EADDRINUSE and EACCES)
 server.on("error", (err: NodeJS.ErrnoException) => {

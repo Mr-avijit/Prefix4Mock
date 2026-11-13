@@ -17,6 +17,7 @@ import {
   ArrowRight,
   ShieldCheck,
   RotateCcw,
+  MapPin,
 } from "lucide-react";
 import TestHubClient from "./TestHubClient";
 
@@ -111,6 +112,18 @@ export default function MocksHubClient({ role = "student" }: MocksHubClientProps
     await new Promise((r) => setTimeout(r, 400));
 
     try {
+      // Ensure registration exists before starting mock
+      const targetSession = sessions.find((s) => s.id === mockId);
+      if (targetSession && !targetSession.is_registered) {
+        setStartingStatusText("Registering for mock session...");
+        const regRes = await fetch(`/api/student/mocks/${mockId}/register`, { method: "POST" });
+        if (!regRes.ok) {
+          const regData = await regRes.json();
+          throw new Error(regData.message || regData.error || "Failed to register for session");
+        }
+        setSessions((prev) => prev.map((s) => s.id === mockId ? { ...s, is_registered: true } : s));
+      }
+
       setStartingStatusText("Verifying eligibility & session state...");
       const res = await fetch("/api/student/mocks/start", {
         method: "POST",
@@ -405,6 +418,13 @@ export default function MocksHubClient({ role = "student" }: MocksHubClientProps
 
                         <h4 className="text-xs font-bold text-white leading-snug">{m.title}</h4>
                         <p className="text-[10px] text-slate-400 line-clamp-2">{m.description || "No description provided."}</p>
+
+                        {m.session_type === "quiz" && m.venue && (
+                          <div className="flex items-center gap-1.5 text-[9px] text-purple-300 font-medium">
+                            <MapPin className="w-2.5 h-2.5 text-purple-400 shrink-0" />
+                            <span className="line-clamp-1">{m.venue}</span>
+                          </div>
+                        )}
 
                         <div className="flex items-center gap-3 pt-1 text-[9px] font-bold text-slate-400">
                           <span className="flex items-center gap-1">

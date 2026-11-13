@@ -1622,6 +1622,7 @@ model mocks {
   rejection_category                           String?                      @db.VarChar(50)
   rejection_notes                              String?
   session_type                                 String                       @default("mock") @db.VarChar(50)
+  venue                                        String?
   class_id                                     String?                      @db.Uuid
   subject_id                                   String?                      @db.Uuid
   exam_id                                      String?                      @db.Uuid
@@ -1650,6 +1651,7 @@ model mocks {
   mock_submission_buckets                      mock_submission_buckets[]
   quiz_entry_keys                              quiz_entry_keys?
   quiz_key_rate_limits                         quiz_key_rate_limits[]
+  session_question_reservations                session_question_reservations[]
 
   @@index([created_by], map: "idx_mocks_created_by")
   @@index([created_by], map: "idx_mocks_creator")
@@ -1691,6 +1693,30 @@ model mock_submission_buckets {
   @@schema("public")
 }
 
+model session_question_reservations {
+  id             String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  question_id    String        @db.Uuid
+  session_id     String        @db.Uuid
+  reserved_by    String?       @db.Uuid
+  reserved_role  String        @default("admin") @db.VarChar(32)
+  session_type   String        @default("mock") @db.VarChar(32)
+  status         String        @default("active") @db.VarChar(32)
+  lock_reason    String        @default("session_draft") @db.VarChar(64)
+  reserved_at    DateTime      @default(now()) @db.Timestamptz(6)
+  released_at    DateTime?     @db.Timestamptz(6)
+  release_reason String?       @db.VarChar(64)
+  created_at     DateTime      @default(now()) @db.Timestamptz(6)
+  updated_at     DateTime      @default(now()) @db.Timestamptz(6)
+  questions      questions     @relation(fields: [question_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  mocks          mocks         @relation(fields: [session_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users          public_users? @relation(fields: [reserved_by], references: [id], onUpdate: NoAction)
+
+  @@index([session_id, status], map: "idx_sqr_session_status")
+  @@index([question_id, status], map: "idx_sqr_question_status")
+  @@schema("public")
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model session_registrations {
   id            String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   mock_id       String       @db.Uuid
@@ -2092,8 +2118,9 @@ model questions {
   exam_categories         exam_categories?          @relation(fields: [exam_category_id], references: [id], onUpdate: NoAction)
   languages               languages                 @relation(fields: [language_id], references: [id], onUpdate: NoAction)
   mock_submission_buckets mock_submission_buckets?  @relation(fields: [bucket_id], references: [id], onUpdate: NoAction)
-  test_answers            test_answers[]
-  test_sessions           test_sessions[]
+  test_answers                  test_answers[]
+  test_sessions                 test_sessions[]
+  session_question_reservations session_question_reservations[]
 
   @@unique([question_code, version])
   @@index([is_active], map: "idx_questions_active")
@@ -2892,6 +2919,7 @@ model public_users {
   user_subscriptions                                                          user_subscriptions[]
   session_registrations                                                       session_registrations[]
   quiz_key_rate_limits                                                        quiz_key_rate_limits[]
+  session_question_reservations                                               session_question_reservations[]
 
   @@index([account_status], map: "idx_users_account_status")
   @@index([created_at(sort: Desc)], map: "idx_users_created_at")

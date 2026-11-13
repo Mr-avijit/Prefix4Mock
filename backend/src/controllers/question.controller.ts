@@ -24,8 +24,16 @@ export class QuestionController {
           availability: req.query.availability as string,
           difficulty_id: req.query.difficulty_id as string,
           language_id: req.query.language_id as string,
+          class_id: req.query.class_id as string,
           subject_id: req.query.subject_id as string,
           exam_id: req.query.exam_id as string,
+          exam_category_id: req.query.exam_category_id as string,
+          question_type: req.query.question_type as string,
+          session_type: req.query.session_type as string,
+          audience: req.query.audience as string,
+          exclude_reserved: req.query.exclude_reserved as string,
+          session_builder_id: req.query.session_builder_id as string,
+          sort_by: req.query.sort_by as string,
         };
       }
 

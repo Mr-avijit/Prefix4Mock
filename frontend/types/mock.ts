@@ -73,6 +73,8 @@ export interface MockRegistration {
   registration_required: boolean;
   reg_open_date: string | null;
   reg_close_date: string | null;
+  registration_start?: string | null;
+  registration_end?: string | null;
   max_participants: number | null;
   unlimited_participants: boolean;
   invitation_only: boolean;
@@ -135,6 +137,9 @@ export interface LiveMock {
   subject_id?: string | null;
   exam_id?: string | null;
   exam_category_id?: string | null;
+  venue?: string | null;
+  profile_image_url?: string | null;
+  banner_image_url?: string | null;
   class_info?: { id: string; name: string; code: string } | null;
   subject_info?: { id: string; name: string; code: string } | null;
   exam_info?: { id: string; name: string; code: string } | null;
@@ -156,8 +161,38 @@ export interface LiveMock {
   } | null;
   schedule?: MockSchedule;
   rules_and_security?: MockRulesAndSecurity;
+  isLocked?: boolean;
   registration?: MockRegistration;
   questions?: MockQuestionItem[];
+}
+
+export type DateRangePreset =
+  | 'today'
+  | 'yesterday'
+  | '7d'
+  | '30d'
+  | '90d'
+  | 'this_month'
+  | 'last_month'
+  | 'this_year'
+  | 'all'
+  | 'custom';
+
+export interface SessionTrendPoint {
+  key: string;
+  label: string;
+  tooltipTitle: string;
+  mock: number;
+  quiz: number;
+}
+
+export interface AppliedDateRangeMeta {
+  preset: DateRangePreset;
+  timezone: string;
+  label: string;
+  startDate: string | null;
+  endDate: string | null;
+  granularity: 'hour' | 'day' | 'month';
 }
 
 export interface SessionSummary {
@@ -170,10 +205,13 @@ export interface SessionSummary {
   totalCompletedAttempts: number;
   avgCompletionRate: number;
   pendingApprovals: number;
+  globalPendingApprovals?: number;
   breakdown: {
     mockCount: number;
     quizCount: number;
   };
+  appliedRange?: AppliedDateRangeMeta;
+  trend?: SessionTrendPoint[];
 }
 
 export interface MockWorkflow {
@@ -248,12 +286,112 @@ export interface ControlRoomLiveLog {
   created_at: string;
 }
 
+export interface ControlRoomStats {
+  totalRegistered: number;
+  totalJoined: number;
+  active: number;
+  completed: number;
+  disconnected: number;
+  notStarted: number;
+  attention: number;
+  submitted: number;
+  joinedPct: string;
+  activePct: string;
+  completedPct: string;
+  disconnectedPct: string;
+  attentionPct: string;
+  submittedPct: string;
+  paused: number;
+}
+
+export interface ControlRoomCandidate {
+  id: string;
+  userId: string;
+  name: string;
+  email: string;
+  studentCode: string;
+  avatarInitials: string;
+  status: 'Active' | 'Completed' | 'Disconnected' | 'Not Started' | 'Attention';
+  progressPct: number;
+  answeredCount: number;
+  totalQuestions: number;
+  unansweredCount: number;
+  reviewCount: number;
+  currentQ: string;
+  timeRemaining: string;
+  timeRemainingSecs: number | null;
+  lastActivity: string;
+  joinTime: string;
+  joinedAtIso?: string | null;
+  submittedAtIso?: string | null;
+  connection: 'Online' | 'Offline';
+  device: string;
+  browser: string;
+  ip: string;
+  autosaveStatus: string;
+  isPaused: boolean;
+  isReentryAllowed: boolean;
+  score: number;
+  accuracy: number;
+  answers?: Record<string, unknown>;
+}
+
+export interface ControlRoomTrendPoint {
+  time: string;
+  isoTimestamp?: string;
+  joined: number;
+  active: number;
+  completed: number;
+}
+
+export interface ControlRoomProgressSegment {
+  label: string;
+  count: number;
+  pct: string;
+  color: string;
+}
+
+export interface ControlRoomProgressDistribution {
+  total: number;
+  segments: ControlRoomProgressSegment[];
+}
+
+export type HealthComponentStatus =
+  | 'HEALTHY'
+  | 'ONLINE'
+  | 'ACTIVE'
+  | 'READY'
+  | 'STANDBY'
+  | 'DEGRADED'
+  | 'OFFLINE'
+  | 'UNKNOWN';
+
+export interface ControlRoomSystemHealthItem {
+  status: HealthComponentStatus;
+  latencyMs: number | null;
+  message: string;
+}
+
+export interface ControlRoomSystemHealth {
+  overallStatus?: 'OPERATIONAL' | 'DEGRADED' | 'PARTIAL' | 'UNKNOWN';
+  checkedAt?: string;
+  serverEngine?: ControlRoomSystemHealthItem;
+  databaseInstance?: ControlRoomSystemHealthItem;
+  restApiStatus?: ControlRoomSystemHealthItem;
+  websocketSignal?: ControlRoomSystemHealthItem;
+  storageEngine?: ControlRoomSystemHealthItem;
+  autosaveService?: ControlRoomSystemHealthItem;
+}
+
 export interface MockQuestionAnalytics {
   id: string;
   mock_id: string;
   question_id: string;
   version: number;
   attempt_count: number;
+  correct_count?: number;
+  incorrect_count?: number;
+  unanswered_count?: number;
   correct_pct: number;
   wrong_pct: number;
   skipped_pct: number;
@@ -266,5 +404,54 @@ export interface MockQuestionAnalytics {
   question?: {
     question_code: string;
     statement: string;
+    question_type?: string;
+    marks?: number;
   };
+}
+
+export interface SessionAnalyticsSummary {
+  sessionType: 'mock' | 'quiz';
+  totalRegistered: number;
+  totalParticipants: number;
+  startedAttempts: number;
+  completedParticipants: number;
+  pendingAttempts: number;
+  completionRate: number;
+  hasEvaluatedScores: boolean;
+  evaluatedAttemptsCount: number;
+  totalMarks: number | null;
+  highestScore: number | null;
+  lowestScore: number | null;
+  avgScore: number | null;
+  avgAccuracy: number | null;
+  avgTimeSpentSecs: number | null;
+  passPercentage: number | null;
+}
+
+export interface SessionAnalyticsCandidateResult {
+  sessionId: string;
+  userId: string;
+  name: string;
+  email: string;
+  studentCode: string;
+  status: string;
+  score: number | null;
+  maxMarks: number | null;
+  percentage: number | null;
+  accuracy: number | null;
+  correctAnswers: number | null;
+  incorrectAnswers: number | null;
+  unansweredQuestions: number | null;
+  timeSpentSeconds: number | null;
+  startedAt: string | null;
+  submittedAt: string | null;
+}
+
+export interface SessionAnalyticsResponse {
+  sessionType: 'mock' | 'quiz';
+  mock: LiveMock;
+  summary: SessionAnalyticsSummary;
+  questionAnalytics: MockQuestionAnalytics[];
+  candidateResults: SessionAnalyticsCandidateResult[];
+  topPerformers: SessionAnalyticsCandidateResult[];
 }

@@ -1,8 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, use } from 'react';
-import LiveMockBuilder from '@/components/admin/mocks/builder/LiveMockBuilder';
-import QuizSessionBuilder from '@/components/admin/mocks/builder/QuizSessionBuilder';
+import React, { Suspense, useState, useEffect, use } from 'react';
+import UniversalSessionBuilder from '@/components/admin/mocks/universal-builder/UniversalSessionBuilder';
 import { LiveMock } from '@/types/mock';
 
 export default function ExpertEditMockPage({ params }: { params: Promise<{ id: string }> }) {
@@ -31,13 +30,13 @@ export default function ExpertEditMockPage({ params }: { params: Promise<{ id: s
   if (loading) return <div className="p-12 text-center text-xs text-slate-400">Loading Session...</div>;
   if (!mock) return <div className="p-12 text-center text-xs text-red-500">Session not found or access restricted.</div>;
 
-  if (mock.session_type === 'quiz') {
-    return <QuizSessionBuilder role="expert" initialQuiz={mock} />;
-  }
-
   return (
-    <div className="p-6">
-      <LiveMockBuilder initialMock={mock} role="expert" />
-    </div>
+    <Suspense fallback={<div className="p-8 text-center text-slate-400">Loading Universal Session Builder...</div>}>
+      <UniversalSessionBuilder
+        role="expert"
+        initialSessionType={mock.session_type === 'quiz' ? 'quiz' : 'mock'}
+        initialSession={mock}
+      />
+    </Suspense>
   );
 }

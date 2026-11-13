@@ -90,13 +90,13 @@ export default function DashboardShell({ role, children }: DashboardShellProps) 
           onMobileMenuOpen={() => setIsMobileOpen(true)}
         />
 
-        {/* Scrollable Content Pane */}
+        {/* Content Pane */}
         <MainContent>
           <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.2, ease: "easeOut" }}
-            className="w-full h-full"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.18, ease: "easeOut" }}
+            className="w-full h-full flex flex-col"
           >
             {children}
           </motion.div>
