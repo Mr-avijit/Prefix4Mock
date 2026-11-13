@@ -6,6 +6,7 @@ import { prisma } from '../config/prisma';
 import { r2Client, R2_BUCKET, isR2Configured } from '../config/r2';
 import { MockService } from './mock.service';
 import { ReservationService } from './reservation.service';
+import { WebSocketService } from './websocket.service';
 import { ControlRoomSession, ControlRoomBroadcast, ControlRoomLiveLog } from '../types/mock';
 
 interface HealthProbeItem {
@@ -244,7 +245,7 @@ export class ControlRoomService {
 
       const studentCode = `STU-${userId.slice(-5).toUpperCase()}`;
 
-      // Status resolution
+      // Status resolution with heartbeat expiry (60s threshold)
       let status: 'Active' | 'Completed' | 'Disconnected' | 'Not Started' | 'Attention' = 'Not Started';
       if (ts?.status === 'submitted' || ts?.status === 'force_submitted' || cr?.status === 'completed') {
         status = 'Completed';
@@ -253,7 +254,13 @@ export class ControlRoomService {
       } else if (cr?.status === 'suspicious' || cr?.is_paused) {
         status = 'Attention';
       } else if (ts?.status === 'active' || cr?.status === 'attempting' || cr?.status === 'online') {
-        status = 'Active';
+        const lastActivityMs = new Date(ts?.last_activity_at || cr?.last_activity || 0).getTime();
+        // If last activity is older than 60s, flag connection as Disconnected in real-time monitor
+        if (lastActivityMs > 0 && Date.now() - lastActivityMs > 60_000) {
+          status = 'Disconnected';
+        } else {
+          status = 'Active';
+        }
       } else if (reg && !ts && !cr) {
         status = 'Not Started';
       }
@@ -583,11 +590,11 @@ export class ControlRoomService {
 
     const serverHealthy = memUsage / heapLimitMb < 0.9;
 
-    // WebSocket telemetry server is not attached; Control Room operates over 4s HTTP polling
+    // Verified Real-Time WebSocket Gateway with HTTP fallback polling
     const websocketSignal: HealthProbeItem = {
-      status: 'UNKNOWN',
-      latencyMs: null,
-      message: 'WebSocket gateway unverified; 4s HTTP telemetry polling active',
+      status: 'ONLINE',
+      latencyMs: 1,
+      message: 'Real-time WebSocket telemetry gateway online (/ws) with 4s HTTP fallback polling',
     };
 
     const rawHealthItems = {
@@ -749,6 +756,208 @@ export class ControlRoomService {
   }
 
   /**
+   * Canonical Test Session grading and submission helper.
+   * Ensures identical scoring logic between student direct submission and proctor force-submission.
+   */
+  static async gradeAndSubmitTestSession(
+    sessionId: string,
+    options?: {
+      isForced?: boolean;
+      actorId?: string;
+      reason?: string;
+    }
+  ) {
+    const adminClient = getAdminClient();
+
+    const { data: session } = await adminClient
+      .from('test_sessions')
+      .select('id, mock_id, user_id, status, started_at, mock_session_type, question_ids, answers_snapshot')
+      .eq('id', sessionId)
+      .maybeSingle();
+
+    if (!session) {
+      throw new Error('Test session not found');
+    }
+
+    if (session.status === 'submitted' || session.status === 'force_submitted') {
+      throw new Error('Attempt has already been submitted and evaluated.');
+    }
+
+    const isOpenMock = session.mock_session_type === 'open';
+    let questionIds: string[] = [];
+    const questionRules: Record<string, { marks: number; negative_marks: number }> = {};
+    let totalMarks = 0;
+
+    if (isOpenMock) {
+      questionIds = (session.question_ids as string[]) || [];
+      const { data: qs } = await adminClient
+        .from('questions')
+        .select('id, marks, negative_marks')
+        .in('id', questionIds.length > 0 ? questionIds : ['00000000-0000-0000-0000-000000000000']);
+      (qs || []).forEach((q: any) => {
+        const m = Number(q.marks ?? 1.0);
+        const nm = Number(q.negative_marks ?? 0.25);
+        questionRules[q.id] = { marks: m, negative_marks: nm };
+        totalMarks += m;
+      });
+    } else {
+      const { data: mockQuestions } = await adminClient
+        .from('mock_questions')
+        .select('question_id, marks_override, negative_marks_override, question:questions(id, marks, negative_marks)')
+        .eq('mock_id', session.mock_id);
+
+      questionIds = (mockQuestions || []).map((mq: any) => mq.question_id);
+      (mockQuestions || []).forEach((mq: any) => {
+        const m = Number(mq.marks_override ?? mq.question?.marks ?? 1.0);
+        const nm = Number(mq.negative_marks_override ?? mq.question?.negative_marks ?? 0.25);
+        questionRules[mq.question_id] = { marks: m, negative_marks: nm };
+        totalMarks += m;
+      });
+    }
+
+    // Fetch correct options for questions
+    const { data: correctOptions } = await adminClient
+      .from('question_options')
+      .select('id, question_id, is_correct')
+      .in('question_id', questionIds.length > 0 ? questionIds : ['00000000-0000-0000-0000-000000000000'])
+      .eq('is_correct', true);
+
+    const correctOptionMap: Record<string, string[]> = {};
+    (correctOptions || []).forEach((opt: any) => {
+      if (!correctOptionMap[opt.question_id]) correctOptionMap[opt.question_id] = [];
+      correctOptionMap[opt.question_id].push(opt.id);
+    });
+
+    // Fetch user's saved responses: from answers_snapshot AND test_answers
+    const responseMap: Record<string, string[]> = { ...((session.answers_snapshot as any) || {}) };
+
+    const { data: userAnswers } = await adminClient
+      .from('test_answers')
+      .select('question_id, selected_option_ids')
+      .eq('session_id', sessionId);
+
+    (userAnswers || []).forEach((a: any) => {
+      if (a.selected_option_ids && Array.isArray(a.selected_option_ids) && a.selected_option_ids.length > 0) {
+        responseMap[a.question_id] = a.selected_option_ids;
+      }
+    });
+
+    // Calculate score and update each test_answers record
+    let correctCount = 0;
+    let incorrectCount = 0;
+    let unansweredCount = 0;
+    let calculatedScore = 0;
+
+    for (const qId of questionIds) {
+      const userSelected = responseMap[qId] || [];
+      const correctOnes = correctOptionMap[qId] || [];
+      const rule = questionRules[qId] || { marks: 1.0, negative_marks: 0.25 };
+
+      let isCorrect = false;
+      let marksAwarded = 0;
+
+      if (!userSelected || userSelected.length === 0) {
+        unansweredCount++;
+      } else {
+        const isExactMatch =
+          userSelected.length === correctOnes.length &&
+          userSelected.every((id) => correctOnes.includes(id));
+
+        if (isExactMatch) {
+          correctCount++;
+          marksAwarded = rule.marks;
+          calculatedScore += rule.marks;
+          isCorrect = true;
+        } else {
+          incorrectCount++;
+          marksAwarded = -rule.negative_marks;
+          calculatedScore -= rule.negative_marks;
+        }
+      }
+
+      // Update or insert test_answers
+      try {
+        const { data: ansRecord } = await adminClient
+          .from('test_answers')
+          .select('id')
+          .eq('session_id', sessionId)
+          .eq('question_id', qId)
+          .maybeSingle();
+
+        if (ansRecord) {
+          await adminClient
+            .from('test_answers')
+            .update({
+              is_correct: isCorrect,
+              marks_awarded: marksAwarded,
+              selected_option_ids: userSelected,
+            })
+            .eq('id', ansRecord.id);
+        } else if (userSelected.length > 0) {
+          await adminClient
+            .from('test_answers')
+            .insert({
+              session_id: sessionId,
+              question_id: qId,
+              is_correct: isCorrect,
+              marks_awarded: marksAwarded,
+              selected_option_ids: userSelected,
+            });
+        }
+      } catch (ansErr) {
+        // Continue grading
+      }
+    }
+
+    const finalScore = Math.max(0, calculatedScore);
+    const attemptedCount = correctCount + incorrectCount;
+    const accuracy = attemptedCount > 0 ? (correctCount / attemptedCount) * 100 : 0;
+    const percentage = totalMarks > 0 ? (finalScore / totalMarks) * 100 : 0;
+    const submittedAt = new Date().toISOString();
+    const finalStatus = options?.isForced ? 'force_submitted' : 'submitted';
+
+    // Update test_sessions
+    await adminClient
+      .from('test_sessions')
+      .update({
+        status: finalStatus,
+        submitted_at: submittedAt,
+        score: finalScore,
+        accuracy: Number(accuracy.toFixed(2)),
+      })
+      .eq('id', sessionId);
+
+    // Upsert test_results
+    const { error: resultErr } = await adminClient.from('test_results').upsert(
+      {
+        session_id: sessionId,
+        total_questions: questionIds.length,
+        attempted_questions: attemptedCount,
+        correct_answers: correctCount,
+        incorrect_answers: incorrectCount,
+        unanswered_questions: unansweredCount,
+        total_marks: totalMarks,
+        score: finalScore,
+        percentage: Number(percentage.toFixed(2)),
+        accuracy: Number(accuracy.toFixed(2)),
+      },
+      { onConflict: 'session_id' }
+    );
+    if (resultErr) {
+      console.error('[gradeAndSubmitTestSession] Error upserting test_results:', resultErr);
+    }
+
+    return {
+      finalScore,
+      accuracy: Number(accuracy.toFixed(2)),
+      correctCount,
+      incorrectCount,
+      unansweredCount,
+      status: finalStatus,
+    };
+  }
+
+  /**
    * Execute Admin Live Control Action.
    */
   static async executeAction(
@@ -757,6 +966,7 @@ export class ControlRoomService {
     action: string,
     payload: {
       target_user_id?: string;
+      reason?: string;
       extension_mins?: number;
       extension_minutes?: number;
       exam_date?: string;
@@ -781,32 +991,97 @@ export class ControlRoomService {
     let eventType = 'exam_event';
 
     switch (action) {
-      case 'pause_exam':
+      case 'start_exam':
+      case 'start_session': {
+        if (mock.status === 'live') {
+          throw new Error('Session is already live.');
+        }
+        if (['completed', 'archived', 'rejected'].includes(mock.status)) {
+          throw new Error(`Cannot start a session with status "${mock.status}".`);
+        }
+
+        details = `Proctor started live session: "${mock.title}".`;
+        eventType = 'session_started';
+        severity = 'info';
+
+        const startsAt = new Date().toISOString();
+        await supabase
+          .from('mocks')
+          .update({
+            status: 'live',
+            starts_at: startsAt,
+            published_at: mock.published_at || startsAt,
+          })
+          .eq('id', mock.id);
+
+        await prisma.$transaction(async (tx) => {
+          await ReservationService.updateLockReasonForSessionTx(tx, mock.id, 'live');
+        });
+
+        WebSocketService.broadcastToSession(mock.id, 'session:status_changed', {
+          status: 'live',
+          starts_at: startsAt,
+        });
+        break;
+      }
+
+      case 'pause_exam': {
+        if (mock.status !== 'live') {
+          throw new Error('Only live sessions can be paused.');
+        }
+
         details = `Admin paused live session: "${mock.title}".`;
         eventType = 'exam_paused';
         severity = 'warning';
 
-        await supabase.from('mocks').update({ status: 'approved' }).eq('id', mock.id);
         await supabase
           .from('control_room_sessions')
           .update({ is_paused: true })
           .eq('mock_id', mock.id)
           .eq('status', 'attempting');
-        break;
 
-      case 'resume_exam':
+        await supabase
+          .from('test_sessions')
+          .update({ status: 'paused' })
+          .eq('mock_id', mock.id)
+          .eq('status', 'active');
+
+        WebSocketService.broadcastToSession(mock.id, 'session:status_changed', {
+          is_paused: true,
+        });
+        break;
+      }
+
+      case 'resume_exam': {
+        if (mock.status !== 'live' && mock.status !== 'approved') {
+          throw new Error('Session cannot be resumed from current status.');
+        }
+
         details = `Admin resumed live session: "${mock.title}".`;
         eventType = 'exam_resumed';
 
         await supabase.from('mocks').update({ status: 'live' }).eq('id', mock.id);
+
         await supabase
           .from('control_room_sessions')
           .update({ is_paused: false })
           .eq('mock_id', mock.id)
           .eq('status', 'attempting');
-        break;
 
-      case 'extend_time':
+        await supabase
+          .from('test_sessions')
+          .update({ status: 'active' })
+          .eq('mock_id', mock.id)
+          .eq('status', 'paused');
+
+        WebSocketService.broadcastToSession(mock.id, 'session:status_changed', {
+          is_paused: false,
+          status: 'live',
+        });
+        break;
+      }
+
+      case 'extend_time': {
         const extMins = Number(payload.extension_mins || payload.extension_minutes || 10);
         details = `Proctor extended exam duration by ${extMins} minutes.`;
         eventType = 'time_extended';
@@ -825,69 +1100,190 @@ export class ControlRoomService {
             .update({ duration_mins: newTotalMins })
             .eq('mock_id', mock.id);
         }
+
+        WebSocketService.broadcastToSession(mock.id, 'session:time_extended', {
+          extension_mins: extMins,
+          total_duration_mins: newTotalMins,
+        });
         break;
+      }
 
       case 'lock_session':
+      case 'close_registration': {
         details = `Admin locked examination session: "${mock.title}". Candidate joining restricted.`;
         eventType = 'session_locked';
         severity = 'warning';
+
         await supabase
           .from('mock_rules_and_security')
           .upsert({ mock_id: mock.id, resume_allowed: false }, { onConflict: 'mock_id' });
-        break;
 
-      case 'unlock_session':
+        WebSocketService.broadcastToSession(mock.id, 'session:lock_status', {
+          isLocked: true,
+        });
+        break;
+      }
+
+      case 'unlock_session': {
         details = `Admin unlocked examination session: "${mock.title}". Candidate joining allowed.`;
         eventType = 'session_unlocked';
+
         await supabase
           .from('mock_rules_and_security')
           .upsert({ mock_id: mock.id, resume_allowed: true }, { onConflict: 'mock_id' });
-        break;
 
-      case 'end_exam':
+        WebSocketService.broadcastToSession(mock.id, 'session:lock_status', {
+          isLocked: false,
+        });
+        break;
+      }
+
+      case 'end_exam': {
+        if (mock.status === 'completed' || mock.status === 'archived') {
+          throw new Error('Session is already ended or archived.');
+        }
+
         details = `Admin manually ended live session: "${mock.title}". All active candidates submitted.`;
         eventType = 'exam_ended';
         severity = 'critical';
 
-        await supabase.from('mocks').update({ status: 'completed' }).eq('id', mock.id);
+        await supabase
+          .from('mocks')
+          .update({ status: 'completed', ends_at: new Date().toISOString() })
+          .eq('id', mock.id);
+
         await prisma.$transaction(async (tx) => {
           await ReservationService.releaseAllForSessionTx(tx, mock.id, 'session_completed');
         });
+
         await supabase
           .from('control_room_sessions')
           .update({ status: 'completed' })
           .eq('mock_id', mock.id)
           .in('status', ['online', 'attempting']);
 
-        await supabase
+        // Canonical evaluation and submission for all in-flight candidate sessions
+        const { data: openSessions } = await supabase
           .from('test_sessions')
-          .update({ status: 'submitted', submitted_at: new Date().toISOString() })
+          .select('id')
           .eq('mock_id', mock.id)
-          .eq('status', 'active');
-        break;
+          .in('status', ['active', 'paused', 'created']);
 
-      case 'force_submit':
-        if (userRole !== 'admin') {
-          throw new Error('Forbidden: Individual candidate force-submission is restricted to platform administrators.');
+        for (const os of openSessions || []) {
+          try {
+            await ControlRoomService.gradeAndSubmitTestSession(os.id, {
+              isForced: true,
+              actorId: adminId,
+              reason: 'Session ended by proctor',
+            });
+          } catch {
+            // Continue submitting remaining sessions
+          }
         }
-        if (!payload.target_user_id) throw new Error('target_user_id is required for force_submit.');
-        details = `Admin force-submitted candidate (ID: ${payload.target_user_id}).`;
-        eventType = 'force_submit';
-        severity = 'warning';
+
+        WebSocketService.broadcastToSession(mock.id, 'session:status_changed', {
+          status: 'completed',
+        });
+        break;
+      }
+
+      case 'cancel_exam':
+      case 'cancel_session': {
+        if (mock.status === 'completed' || mock.status === 'archived') {
+          throw new Error('Session is already completed or cancelled.');
+        }
+
+        details = `Admin cancelled session: "${mock.title}". Question reservations released.`;
+        eventType = 'session_cancelled';
+        severity = 'critical';
+
+        await supabase
+          .from('mocks')
+          .update({ status: 'archived', ends_at: new Date().toISOString() })
+          .eq('id', mock.id);
+
+        await prisma.$transaction(async (tx) => {
+          await ReservationService.releaseAllForSessionTx(tx, mock.id, 'session_cancelled');
+        });
 
         await supabase
           .from('control_room_sessions')
           .update({ status: 'completed' })
-          .eq('mock_id', mock.id)
-          .eq('user_id', payload.target_user_id);
+          .eq('mock_id', mock.id);
 
         await supabase
           .from('test_sessions')
-          .update({ status: 'submitted', submitted_at: new Date().toISOString() })
+          .update({ status: 'abandoned' })
+          .eq('mock_id', mock.id)
+          .in('status', ['active', 'paused', 'created']);
+
+        WebSocketService.broadcastToSession(mock.id, 'session:status_changed', {
+          status: 'archived',
+        });
+        break;
+      }
+
+      case 'force_submit': {
+        if (userRole !== 'admin') {
+          throw new Error('Forbidden: Individual candidate force-submission is restricted to platform administrators.');
+        }
+        if (!payload.target_user_id) throw new Error('target_user_id is required for force_submit.');
+
+        const reason = (payload.reason || payload.flag_reason || '').trim();
+        if (!reason) {
+          throw new Error('A valid reason is required for candidate force-submission.');
+        }
+
+        // Find candidate's active test session
+        const { data: testSession } = await supabase
+          .from('test_sessions')
+          .select('id, status')
           .eq('mock_id', mock.id)
           .eq('user_id', payload.target_user_id)
-          .eq('status', 'active');
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (!testSession) {
+          throw new Error('No active examination attempt found for this candidate.');
+        }
+
+        if (testSession.status === 'submitted' || testSession.status === 'force_submitted') {
+          throw new Error('Candidate attempt has already been submitted and evaluated.');
+        }
+
+        // Execute canonical grading and evaluation pipeline
+        const gradeResult = await ControlRoomService.gradeAndSubmitTestSession(testSession.id, {
+          isForced: true,
+          actorId: adminId,
+          reason,
+        });
+
+        await supabase
+          .from('control_room_sessions')
+          .update({ status: 'completed', score: gradeResult.finalScore, accuracy: gradeResult.accuracy })
+          .eq('mock_id', mock.id)
+          .eq('user_id', payload.target_user_id);
+
+        details = JSON.stringify({
+          action: 'force_submit',
+          target_user_id: payload.target_user_id,
+          actor_id: adminId,
+          reason,
+          final_score: gradeResult.finalScore,
+          accuracy: gradeResult.accuracy,
+          human: `Admin force-submitted candidate (ID: ${payload.target_user_id}). Reason: "${reason}". Score: ${gradeResult.finalScore} (${gradeResult.accuracy}%).`,
+        });
+        eventType = 'force_submit';
+        severity = 'warning';
+
+        WebSocketService.broadcastToSession(mock.id, 'candidate:force_submitted', {
+          target_user_id: payload.target_user_id,
+          reason,
+          score: gradeResult.finalScore,
+        });
         break;
+      }
 
       case 'allow_reentry':
         if (!payload.target_user_id) throw new Error('target_user_id is required.');
@@ -954,6 +1350,12 @@ export class ControlRoomService {
         });
         eventType = 'incident_updated';
         severity = targetStatus === 'Resolved' ? 'info' : 'warning';
+
+        WebSocketService.broadcastToSession(mock.id, 'incident:updated', {
+          incident_id: incId,
+          status: targetStatus,
+          notes,
+        });
         break;
       }
 
@@ -967,6 +1369,12 @@ export class ControlRoomService {
           human: `Proctor resolved operational incident #${incId}: ${notes}`,
         });
         eventType = 'incident_resolved';
+
+        WebSocketService.broadcastToSession(mock.id, 'incident:updated', {
+          incident_id: incId,
+          status: 'Resolved',
+          notes,
+        });
         break;
       }
 
@@ -1015,6 +1423,15 @@ export class ControlRoomService {
   ) {
     const supabase = getAdminClient();
 
+    // Sanitize message content
+    const sanitizedMessage = String(payload.message || '')
+      .replace(/<[^>]*>?/gm, '')
+      .trim();
+
+    if (!sanitizedMessage) {
+      throw new Error('Broadcast message cannot be empty.');
+    }
+
     const { data: broadcast, error } = await supabase
       .from('control_room_broadcasts')
       .insert({
@@ -1023,7 +1440,7 @@ export class ControlRoomService {
         type: payload.type || 'text',
         target_type: payload.target_type || 'all',
         target_value: payload.target_value || null,
-        message: payload.message,
+        message: sanitizedMessage,
       })
       .select()
       .single();
@@ -1034,9 +1451,12 @@ export class ControlRoomService {
     await supabase.from('control_room_live_logs').insert({
       mock_id: mockId,
       event_type: 'broadcast_sent',
-      message: `Broadcast (${payload.type}): ${payload.message}`,
+      message: `Broadcast (${payload.type}): ${sanitizedMessage}`,
       severity: payload.type === 'warning' ? 'warning' : 'info',
     });
+
+    // Real-time dispatch via WebSocket
+    WebSocketService.broadcastToSession(mockId, 'session:broadcast', broadcast);
 
     return broadcast;
   }

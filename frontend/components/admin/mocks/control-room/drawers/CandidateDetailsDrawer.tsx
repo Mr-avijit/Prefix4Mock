@@ -38,6 +38,8 @@ export default function CandidateDetailsDrawer({
 }: CandidateDetailsDrawerProps) {
   const [subTab, setSubTab] = useState<"Overview" | "Activity" | "Answers" | "Connection">("Overview");
   const [activeAction, setActiveAction] = useState<string | null>(null);
+  const [showForceSubmitModal, setShowForceSubmitModal] = useState(false);
+  const [forceSubmitReason, setForceSubmitReason] = useState("");
 
   if (!isOpen || !candidate) return null;
 
@@ -356,11 +358,7 @@ export default function CandidateDetailsDrawer({
             {role === "admin" ? (
               <button
                 disabled={activeAction !== null}
-                onClick={() => {
-                  if (confirm(`Force-submit candidate ${candidate.name} now?`)) {
-                    handleExecuteAction("force_submit", { target_user_id: candidate.userId });
-                  }
-                }}
+                onClick={() => setShowForceSubmitModal(true)}
                 className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
               >
                 {activeAction === "force_submit" ? (
@@ -382,6 +380,85 @@ export default function CandidateDetailsDrawer({
           </div>
         </div>
       </div>
+
+      {/* Force-Submit Confirmation Modal with Mandatory Reason */}
+      {showForceSubmitModal && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-md p-4 animate-fade-in">
+          <div className="w-full max-w-md rounded-2xl bg-[#0D152A] border border-amber-500/30 shadow-[0_0_50px_rgba(245,158,11,0.2)] p-6 space-y-5">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
+                <ShieldAlert className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-base font-bold text-white">
+                  Force-Submit Candidate Attempt
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Candidate: <span className="font-semibold text-slate-200">{candidate.name}</span> (#{candidate.studentCode || candidate.userId?.slice(-5)})
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-amber-500/[0.08] border border-amber-500/20 text-xs text-amber-200/90 leading-relaxed space-y-1">
+              <p className="font-semibold text-amber-300">Irreversible Proctor Action</p>
+              <p>
+                This will immediately terminate the candidate&apos;s examination attempt, grade all recorded responses with the canonical scoring engine, and create their official test results.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-semibold text-slate-300 block">
+                Reason for Force-Submission <span className="text-rose-400">*</span>
+              </label>
+              <textarea
+                value={forceSubmitReason}
+                onChange={(e) => setForceSubmitReason(e.target.value)}
+                placeholder="e.g., Candidate requested early proctored exit / System timeout recovery / Policy non-compliance..."
+                rows={3}
+                className="w-full rounded-xl bg-slate-900/90 border border-white/10 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400/60 focus:ring-1 focus:ring-amber-400/40 transition resize-none"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-white/[0.08]">
+              <button
+                type="button"
+                disabled={activeAction !== null}
+                onClick={() => {
+                  setShowForceSubmitModal(false);
+                  setForceSubmitReason("");
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-white/[0.06] transition cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={activeAction !== null || !forceSubmitReason.trim()}
+                onClick={async () => {
+                  try {
+                    await handleExecuteAction("force_submit", {
+                      target_user_id: candidate.userId,
+                      reason: forceSubmitReason.trim(),
+                    });
+                    setShowForceSubmitModal(false);
+                    setForceSubmitReason("");
+                  } catch (e) {
+                    // Feedback handled upstream
+                  }
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-[0_0_15px_rgba(245,158,11,0.3)]"
+              >
+                {activeAction === "force_submit" ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Check className="w-3.5 h-3.5" />
+                )}
+                <span>Confirm Force-Submit</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -133,7 +133,11 @@ export default function MockControlRoomPage({ params }: { params: Promise<{ id: 
     hasLoadedRef.current = false;
     setLoading(true);
     fetchControlRoomData();
-    const interval = setInterval(fetchControlRoomData, 4000);
+    const interval = setInterval(() => {
+      if (hasLoadedRef.current) {
+        fetchControlRoomData();
+      }
+    }, 4000);
     return () => {
       clearInterval(interval);
       abortRef.current?.abort();

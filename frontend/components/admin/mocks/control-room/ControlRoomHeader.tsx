@@ -224,6 +224,8 @@ export default function ControlRoomHeader({
       setActiveAction("pause");
       if (mock.status === "live") {
         await onControlAction("pause_exam");
+      } else if (mock.status === "scheduled") {
+        await onControlAction("start_exam");
       } else {
         await onControlAction("resume_exam");
       }
@@ -449,12 +451,12 @@ export default function ControlRoomHeader({
                   {activeAction === "pause" ? (
                     <>
                       <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      <span>Resuming...</span>
+                      <span>{mock.status === "scheduled" ? "Starting..." : "Resuming..."}</span>
                     </>
                   ) : (
                     <>
                       <Play className="w-3.5 h-3.5 fill-current" />
-                      <span>Resume {isQuiz ? "Quiz" : "Mock"}</span>
+                      <span>{mock.status === "scheduled" ? `Start ${isQuiz ? "Quiz" : "Mock"}` : `Resume ${isQuiz ? "Quiz" : "Mock"}`}</span>
                     </>
                   )}
                 </button>

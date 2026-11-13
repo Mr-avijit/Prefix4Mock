@@ -353,11 +353,25 @@ export class AdminController {
       sendSuccess(res, actionRes);
     } catch (err: any) {
       logger.error("[AdminController.postControlRoom] Error:", err.message || err);
-      if (err.message && err.message.toLowerCase().includes("not found")) {
-        sendError(res, err.message, 404);
+      const msg = String(err?.message || "");
+      if (msg.toLowerCase().includes("not found")) {
+        sendError(res, msg, 404);
         return;
       }
-      sendError(res, "Control room action failed", 500);
+      if (msg.toLowerCase().includes("forbidden") || msg.toLowerCase().includes("restricted")) {
+        sendError(res, msg, 403);
+        return;
+      }
+      if (
+        msg.toLowerCase().includes("required") ||
+        msg.toLowerCase().includes("already") ||
+        msg.toLowerCase().includes("cannot") ||
+        msg.toLowerCase().includes("unsupported")
+      ) {
+        sendError(res, msg, 400);
+        return;
+      }
+      sendError(res, msg || "Control room action failed", 500);
     }
   }
 

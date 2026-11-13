@@ -245,8 +245,8 @@ export class ExpertController {
       const questionIds = Array.isArray(req.body?.question_ids)
         ? req.body.question_ids
         : req.body?.question_id
-        ? [req.body.question_id]
-        : [];
+          ? [req.body.question_id]
+          : [];
       const result = await ReservationService.reserveQuestionsForSession({
         sessionId: id,
         questionIds,
@@ -464,8 +464,8 @@ export class ExpertController {
         typeof err?.statusCode === "number"
           ? err.statusCode
           : err.message?.includes("Forbidden")
-          ? 403
-          : 500;
+            ? 403
+            : 500;
       sendError(res, err.message || "Failed to delete session", status);
     }
   }
@@ -498,13 +498,13 @@ export class ExpertController {
       const status =
         err.statusCode ||
         (err.message?.includes("Quiz sessions are direct-published") ||
-        err.message?.includes("Only draft or rejected mocks")
+          err.message?.includes("Only draft or rejected mocks")
           ? 409
           : err.message?.includes("Unauthorized") || err.message?.includes("Forbidden")
-          ? 403
-          : err.message?.includes("not found")
-          ? 404
-          : 500);
+            ? 403
+            : err.message?.includes("not found")
+              ? 404
+              : 500);
       sendError(res, err.message || "Failed to submit mock for review", status);
     }
   }
@@ -540,8 +540,8 @@ export class ExpertController {
         typeof err?.statusCode === "number"
           ? err.statusCode
           : String(err?.message || "").toLowerCase().includes("not found")
-          ? 404
-          : 500;
+            ? 404
+            : 500;
       sendError(
         res,
         status === 404 ? "Session not found." : err.message || "Failed to load session analytics",
@@ -895,7 +895,25 @@ export class ExpertController {
       sendSuccess(res, actionRes);
     } catch (err: any) {
       logger.error("[ExpertController.postControlRoom] Error:", err.message || err);
-      sendError(res, err.message?.includes("Forbidden") ? err.message : "Failed to execute control room action", err.message?.includes("Forbidden") ? 403 : 500);
+      const msg = String(err?.message || "");
+      if (msg.toLowerCase().includes("not found")) {
+        sendError(res, msg, 404);
+        return;
+      }
+      if (msg.toLowerCase().includes("forbidden") || msg.toLowerCase().includes("restricted")) {
+        sendError(res, msg, 403);
+        return;
+      }
+      if (
+        msg.toLowerCase().includes("required") ||
+        msg.toLowerCase().includes("already") ||
+        msg.toLowerCase().includes("cannot") ||
+        msg.toLowerCase().includes("unsupported")
+      ) {
+        sendError(res, msg, 400);
+        return;
+      }
+      sendError(res, msg || "Failed to execute control room action", 500);
     }
   }
 }
