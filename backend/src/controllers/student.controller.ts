@@ -1743,19 +1743,58 @@ export class StudentController {
 
   /**
    * GET /api/student/mocks/open/taxonomy
+   * Robust taxonomy resolver for Customized Practice (Open Mock) Wizard:
+   * - Step 2: Returns classes (Student) or competitive exams (Aspirant)
+   * - Step 3: Returns subjects or exam categories under the chosen parent
    */
   static async getOpenMockTaxonomy(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const adminClient = getAdminClient();
-      const type = (req.query.type as string) || "class";
+      const parentId = (req.query.parentId as string) || (req.query.parent_id as string);
+      const role = (req.query.role as string) || req.user?.role || "student";
+      const type = (req.query.type as string);
 
-      if (type === "class") {
-        const { data: classes } = await adminClient.from("classes").select("id, name, code, sort_order").order("sort_order", { ascending: true });
-        sendSuccess(res, { type: "classes", items: classes || [] });
-      } else {
-        const { data: exams } = await adminClient.from("exams").select("id, name, code, exam_type").order("name", { ascending: true });
-        sendSuccess(res, { type: "exams", items: exams || [] });
+      if (parentId) {
+        // Step 3: If parent is an exam, check if exam_categories exist for it
+        const { data: examCats } = await adminClient
+          .from("exam_categories")
+          .select("id, name, code")
+          .eq("exam_id", parentId)
+          .order("name", { ascending: true });
+
+        if (examCats && examCats.length > 0) {
+          sendSuccess(res, { type: "categories", items: examCats });
+          return;
+        }
+
+        // Otherwise return active subjects
+        const { data: subjects } = await adminClient
+          .from("subjects")
+          .select("id, name, code")
+          .order("name", { ascending: true });
+
+        sendSuccess(res, { type: "subjects", items: subjects || [] });
+        return;
       }
+
+      // Step 2: If Aspirant role or type explicitly requested as exams/categories
+      if (role === "aspirant" || type === "exam" || type === "exams") {
+        const { data: exams } = await adminClient
+          .from("exams")
+          .select("id, name, code, exam_type")
+          .order("name", { ascending: true });
+
+        sendSuccess(res, { type: "exams", items: exams || [] });
+        return;
+      }
+
+      // Step 2: Default to classes for Student
+      const { data: classes } = await adminClient
+        .from("classes")
+        .select("id, name, code, sort_order")
+        .order("sort_order", { ascending: true });
+
+      sendSuccess(res, { type: "classes", items: classes || [] });
     } catch (err: any) {
       logger.error("[getOpenMockTaxonomy] Error:", err.message || err);
       sendError(res, "Failed to load taxonomy", 500);

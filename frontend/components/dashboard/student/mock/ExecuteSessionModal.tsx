@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import {
   Play,
@@ -8,7 +8,6 @@ import {
   Loader2,
   AlertCircle,
   BookOpen,
-  Key,
   Calendar,
   CheckCircle2,
   Clock,
@@ -21,7 +20,12 @@ import {
   Zap,
   Info,
   Check,
-  FileText,
+  Award,
+  Layers,
+  LayoutGrid,
+  SlidersHorizontal,
+  ExternalLink,
+  Eye,
 } from "lucide-react";
 import WizardView from "@/components/dashboard/student/mock/WizardView";
 
@@ -93,56 +97,21 @@ export default function ExecuteSessionModal({
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Search & Filter state
-  const [searchQuery, setSearchQuery] = useState<string>("" );
-  const [subjectFilter, setSubjectFilter] = useState<string>("all");
+  // Search & Filter Toolbar state
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [typeFilter, setTypeFilter] = useState<"all" | "mock" | "quiz">("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "live" | "scheduled" | "completed">("all");
 
   // In-flight Action States
   const [registeringId, setRegisteringId] = useState<string | null>(null);
-  const [startingSessionId, setStartingSessionId] = useState<string | null>(null);
-  const [startingStatusText, setStartingStatusText] = useState<string>("Preparing session...");
-
-  // Quiz Entry Key State
-  const [selectedQuizForEntry, setSelectedQuizForEntry] = useState<SessionItem | null>(null);
-  const [entryKeyInput, setEntryKeyInput] = useState<string>("");
-  const [keyError, setKeyError] = useState<string | null>(null);
-  const [keyLocked, setKeyLocked] = useState<boolean>(false);
-  const [verifyingKey, setVerifyingKey] = useState<boolean>(false);
+  const [previewingId, setPreviewingId] = useState<string | null>(null);
 
   // Customized Practice (Open Mock) Wizard State
   const [customSessionId, setCustomSessionId] = useState<string | null>(null);
   const [initializingWizard, setInitializingWizard] = useState<boolean>(false);
 
-  // Pre-Exam Session Details Dialog State
-  const [selectedSessionForDetails, setSelectedSessionForDetails] = useState<SessionItem | null>(null);
-  const [loadingDetails, setLoadingDetails] = useState<boolean>(false);
-  const [sessionDetailsData, setSessionDetailsData] = useState<any>(null);
-
-  const handleViewDetails = async (session: SessionItem) => {
-    setSelectedSessionForDetails(session);
-    setLoadingDetails(true);
-    try {
-      const res = await fetch(`/api/student/mocks/${session.id}/details`);
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && (data.session || data.data?.session)) {
-        setSessionDetailsData(data.session || data.data?.session);
-      } else {
-        setSessionDetailsData(session);
-      }
-    } catch {
-      setSessionDetailsData(session);
-    } finally {
-      setLoadingDetails(false);
-    }
-  };
-
   // Modal close handler
   const handleClose = useCallback(() => {
-    setSelectedQuizForEntry(null);
-    setSelectedSessionForDetails(null);
-    setSessionDetailsData(null);
-    setEntryKeyInput("");
-    setKeyError(null);
     setErrorMsg(null);
     onOpenChange?.(false);
     onClose?.();
@@ -152,19 +121,12 @@ export default function ExecuteSessionModal({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && isModalOpen) {
-        if (selectedQuizForEntry) {
-          setSelectedQuizForEntry(null);
-        } else if (selectedSessionForDetails) {
-          setSelectedSessionForDetails(null);
-          setSessionDetailsData(null);
-        } else {
-          handleClose();
-        }
+        handleClose();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isModalOpen, selectedQuizForEntry, selectedSessionForDetails, handleClose]);
+  }, [isModalOpen, handleClose]);
 
   // Sync initial tab when modal opens
   useEffect(() => {
@@ -201,50 +163,48 @@ export default function ExecuteSessionModal({
     }
   }, [isModalOpen, fetchSessions]);
 
-  // ── Tab Filtering Logic ───────────────────────────────────────────────────
-
-  const availableSubjects = useMemo(() => {
-    const set = new Set<string>();
-    sessions.forEach((s) => {
-      const subName = s.subjects?.name || s.subject || (typeof s.subject_name === "string" ? s.subject_name : null);
-      if (subName) set.add(subName);
-    });
-    return Array.from(set).sort();
-  }, [sessions]);
+  // ── Tab & Toolbar Filtering Logic ──────────────────────────────────────────
 
   const filteredSessions = useMemo(() => {
     return sessions.filter((s) => {
       const rawType = (s.session_type || s.mock_type || "").toLowerCase();
       const isQuiz = rawType === "quiz";
       const isMock = rawType === "mock" || rawType === "full_length" || !isQuiz;
-      const isLive = (s.status || "").toLowerCase() === "live";
+      const sessionStatus = (s.status || "").toLowerCase();
+      const isLive = sessionStatus === "live";
+      const isScheduled = sessionStatus === "scheduled";
+      const isCompleted = sessionStatus === "completed";
 
-      // 1. Tab category filter
+      // 1. Navigation Tab Category
       if (activeTab === "live" && !isLive) return false;
       if (activeTab === "mocks" && !isMock) return false;
       if (activeTab === "quizzes" && !isQuiz) return false;
 
-      // 2. Search query filter
+      // 2. Toolbar Type Filter Dropdown
+      if (typeFilter === "mock" && !isMock) return false;
+      if (typeFilter === "quiz" && !isQuiz) return false;
+
+      // 3. Toolbar Status Filter Dropdown
+      if (statusFilter === "live" && !isLive) return false;
+      if (statusFilter === "scheduled" && !isScheduled) return false;
+      if (statusFilter === "completed" && !isCompleted) return false;
+
+      // 4. Search Query Filter
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const titleMatch = (s.title || "").toLowerCase().includes(q);
+        const codeMatch = (s.mock_code || "").toLowerCase().includes(q);
         const descMatch = (s.description || "").toLowerCase().includes(q);
         const subMatch = (s.subjects?.name || "").toLowerCase().includes(q);
         const venueMatch = (s.quiz_venue || s.venue || "").toLowerCase().includes(q);
-        if (!titleMatch && !descMatch && !subMatch && !venueMatch) return false;
-      }
-
-      // 3. Subject filter
-      if (subjectFilter !== "all") {
-        const subName = s.subjects?.name || s.subject || s.subject_name;
-        if (subName !== subjectFilter) return false;
+        if (!titleMatch && !codeMatch && !descMatch && !subMatch && !venueMatch) return false;
       }
 
       return true;
     });
-  }, [sessions, activeTab, searchQuery, subjectFilter]);
+  }, [sessions, activeTab, typeFilter, statusFilter, searchQuery]);
 
-  // Tab counters
+  // Dynamic Tab Counters
   const tabCounts = useMemo(() => {
     let liveCount = 0;
     let mockCount = 0;
@@ -268,23 +228,45 @@ export default function ExecuteSessionModal({
     };
   }, [sessions]);
 
-  // ── Action Handlers ────────────────────────────────────────────────────────
+  // ── PREVIEW-FIRST ASSESSMENT WORKFLOW ACTIONS ─────────────────────────────
 
-  // 1. Pre-register for scheduled Mock session
-  const handleRegister = async (mockId: string) => {
-    setRegisteringId(mockId);
+  /**
+   * Action A: Preview Existing Session
+   * Directly navigates to the dedicated Assessment Preview Page without starting an attempt.
+   */
+  const handleOpenPreview = (session: SessionItem) => {
+    setPreviewingId(session.id);
+    handleClose();
+    router.push(`/${activeRole}/mocks/${session.id}`);
+  };
+
+  /**
+   * Action B: Register for Assessment
+   * 1. Calls existing registration API.
+   * 2. Confirms registration state.
+   * 3. DOES NOT start or join attempt automatically.
+   * 4. Navigates immediately to dedicated Preview Page.
+   */
+  const handleRegisterAndPreview = async (session: SessionItem) => {
+    setRegisteringId(session.id);
     setErrorMsg(null);
     try {
-      const res = await fetch(`/api/student/mocks/${mockId}/register`, {
+      const res = await fetch(`/api/student/mocks/${session.id}/register`, {
         method: "POST",
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.message || data.error || "Failed to register for session");
       }
+
+      // Update local state
       setSessions((prev) =>
-        prev.map((s) => (s.id === mockId ? { ...s, is_registered: true } : s))
+        prev.map((s) => (s.id === session.id ? { ...s, is_registered: true } : s))
       );
+
+      // Navigate to Preview Page (Preview-First Assessment Workflow)
+      handleClose();
+      router.push(`/${activeRole}/mocks/${session.id}`);
     } catch (err: any) {
       setErrorMsg(err.message || "Registration failed. Please try again.");
     } finally {
@@ -292,124 +274,18 @@ export default function ExecuteSessionModal({
     }
   };
 
-  // 2. Start Mock Assessment (Direct)
-  const handleStartMock = async (mockId: string) => {
-    setStartingSessionId(mockId);
-    setStartingStatusText("Verifying session authorization...");
-    setErrorMsg(null);
-
-    try {
-      // Auto-register if not yet registered
-      const targetSession = sessions.find((s) => s.id === mockId);
-      if (targetSession && !targetSession.is_registered) {
-        setStartingStatusText("Auto-registering for mock exam...");
-        const regRes = await fetch(`/api/student/mocks/${mockId}/register`, { method: "POST" });
-        if (!regRes.ok) {
-          const regData = await regRes.json().catch(() => ({}));
-          throw new Error(regData.message || regData.error || "Failed to complete session registration.");
-        }
-        setSessions((prev) => prev.map((s) => (s.id === mockId ? { ...s, is_registered: true } : s)));
-      }
-
-      setStartingStatusText("Launching assessment player...");
-      const res = await fetch("/api/student/mocks/start", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mockId }),
-      });
-
-      const body = await res.json().catch(() => ({}));
-
-      // Active attempt conflict resolution (409)
-      if (res.status === 409 && (body.sessionId || body.data?.session?.id)) {
-        const activeId = body.sessionId || body.data?.session?.id;
-        setStartingStatusText("Restoring your active session...");
-        await new Promise((r) => setTimeout(r, 300));
-        handleClose();
-        router.push(`/${activeRole}/dashboard/execute/${activeId}`);
-        return;
-      }
-
-      if (!res.ok) {
-        throw new Error(body.message || body.error || "Failed to start assessment.");
-      }
-
-      const activeId = body.session?.id || body.data?.session?.id;
-      onSessionStarted?.(activeId);
-      handleClose();
-      router.push(`/${activeRole}/dashboard/execute/${activeId}`);
-    } catch (err: any) {
-      setErrorMsg(err.message || "Unable to start mock exam.");
-      setStartingSessionId(null);
-    }
+  /**
+   * Action C: Resume Active Attempt
+   * Directly restores existing ongoing test session.
+   */
+  const handleResumeAttempt = (sessionId: string) => {
+    handleClose();
+    router.push(`/${activeRole}/dashboard/execute/${sessionId}`);
   };
 
-  // 3. Start Quiz with 4-character Entry Key
-  const handleStartQuizWithKey = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedQuizForEntry) return;
-
-    const trimmedKey = entryKeyInput.trim().toUpperCase();
-    if (trimmedKey.length !== 4) {
-      setKeyError("Entry Key must be exactly 4 uppercase alphanumeric characters.");
-      return;
-    }
-
-    setVerifyingKey(true);
-    setKeyError(null);
-
-    try {
-      const res = await fetch("/api/student/mocks/start", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mockId: selectedQuizForEntry.id,
-          entryKey: trimmedKey,
-        }),
-      });
-
-      const body = await res.json().catch(() => ({}));
-
-      // Lockout handling (429)
-      if (res.status === 429) {
-        setKeyLocked(true);
-        setKeyError(body.error || "Too many failed attempts. Entry temporarily locked for 15 minutes.");
-        setVerifyingKey(false);
-        return;
-      }
-
-      // Invalid Key handling (403)
-      if (res.status === 403) {
-        setKeyError(body.error || "Invalid Entry Key. Please verify with the instructor and try again.");
-        setVerifyingKey(false);
-        return;
-      }
-
-      // Active attempt conflict (409)
-      if (res.status === 409 && (body.sessionId || body.data?.session?.id)) {
-        const activeId = body.sessionId || body.data?.session?.id;
-        setSelectedQuizForEntry(null);
-        handleClose();
-        router.push(`/${activeRole}/dashboard/execute/${activeId}`);
-        return;
-      }
-
-      if (!res.ok) {
-        throw new Error(body.error || body.message || "Failed to verify entry key");
-      }
-
-      const activeId = body.session?.id || body.data?.session?.id;
-      onSessionStarted?.(activeId);
-      setSelectedQuizForEntry(null);
-      handleClose();
-      router.push(`/${activeRole}/dashboard/execute/${activeId}`);
-    } catch (err: any) {
-      setKeyError(err.message || "An unexpected error occurred during verification.");
-      setVerifyingKey(false);
-    }
-  };
-
-  // 4. Initialize Customized Practice Session
+  /**
+   * Action D: Initialize Customized Practice Session
+   */
   const handleInitializePractice = async () => {
     setInitializingWizard(true);
     setErrorMsg(null);
@@ -442,15 +318,6 @@ export default function ExecuteSessionModal({
     }
   };
 
-  // Single-action pending lock
-  const isActionPending = Boolean(
-    startingSessionId ||
-    registeringId ||
-    initializingWizard ||
-    verifyingKey ||
-    loadingDetails
-  );
-
   // If modal is not open, do not render
   if (!isModalOpen) return null;
 
@@ -459,56 +326,56 @@ export default function ExecuteSessionModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="execute-session-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 md:p-6 bg-[#080D18]/80 animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 md:p-6 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150"
     >
-      {/* ── Modal Outer Container (1000–1100px desktop, solid surfaces, 1px subtle borders) ── */}
-      <div className="relative w-full h-full sm:h-auto sm:max-h-[88vh] sm:max-w-[1080px] bg-[#101827] border-0 sm:border sm:border-[#263449] sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden text-[#F1F5F9] transition-all select-none">
+      {/* ── Modal Outer Container (1200–1250px Desktop, Deep Navy in Dark, Clean Surface in Light) ── */}
+      <div className="relative w-full h-full sm:h-auto sm:max-h-[90vh] sm:max-w-[1240px] bg-white dark:bg-[#070D1C] border-0 sm:border border-slate-200 dark:border-[#1C2B4A] sm:rounded-[22px] shadow-2xl flex flex-col overflow-hidden text-slate-900 dark:text-[#F8FAFC] transition-colors select-none">
         
-        {/* ── A. Modern Header ────────────────────────────────────────────── */}
-        <div className="flex items-center justify-between border-b border-[#263449] px-5 sm:px-6 py-4 bg-[#101827] shrink-0">
-          <div className="flex items-center gap-3">
-            {/* Assessment Icon Surface */}
-            <div className="w-10 h-10 rounded-xl bg-[#151F30] border border-[#263449] flex items-center justify-center shadow-inner shrink-0">
-              <Play className="w-4 h-4 text-[#6366F1] fill-[#6366F1]" />
+        {/* ── A. Modern Header (Light Slate / Deep Navy #0A1022) ───────────────────────── */}
+        <div className="flex items-center justify-between border-b border-slate-200 dark:border-[#1C2B4A] px-5 sm:px-7 py-4 sm:py-5 bg-slate-50/90 dark:bg-[#0A1022] shrink-0">
+          <div className="flex items-center gap-3.5">
+            {/* Purple Circular Play Icon */}
+            <div className="w-11 h-11 rounded-full bg-gradient-to-tr from-[#4F35E8] to-[#6945F5] shadow-lg shadow-indigo-600/30 flex items-center justify-center shrink-0">
+              <Play className="w-5 h-5 text-white fill-white translate-x-0.5" />
             </div>
 
             <div className="min-w-0">
               <div className="flex items-center gap-2.5 flex-wrap">
                 <h2
                   id="execute-session-title"
-                  className="text-base sm:text-lg font-bold text-[#F1F5F9] tracking-tight font-sans truncate"
+                  className="text-base sm:text-lg font-bold text-slate-900 dark:text-[#F8FAFC] tracking-tight font-sans truncate"
                 >
                   Execute Assessment Session
                 </h2>
-                {/* Role Badge */}
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#151F30] text-[#94A3B8] border border-[#263449] shrink-0">
+                {/* Portal Badge */}
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border border-purple-300 dark:border-purple-500/40 bg-purple-50 dark:bg-purple-500/10 text-purple-700 dark:text-purple-300 shrink-0">
                   {activeRole === "aspirant" ? "Aspirant Portal" : "Student Portal"}
                 </span>
               </div>
-              <p className="text-xs text-[#94A3B8] mt-0.5 truncate hidden sm:block">
+              <p className="text-xs text-slate-500 dark:text-[#A1AEC5] mt-1 truncate hidden sm:block">
                 Launch live exams, join in-venue quizzes, or configure customized practice sessions.
               </p>
             </div>
           </div>
 
-          {/* Clean Close Button */}
+          {/* Modern Close Button */}
           <button
             onClick={handleClose}
             aria-label="Close dialog"
-            className="w-8 h-8 rounded-lg bg-[#151F30] hover:bg-[#1A2940] border border-[#263449] text-[#94A3B8] hover:text-[#F1F5F9] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#111A30] dark:hover:bg-[#151F3D] border border-slate-200 dark:border-[#1C2B4A] text-slate-600 hover:text-slate-900 dark:text-[#A1AEC5] dark:hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
           >
             <X size={16} />
           </button>
         </div>
 
-        {/* ── B. Modern Horizontal Tab Navigation ─────────────────────────── */}
-        <div className="flex items-center gap-1.5 px-5 sm:px-6 py-2.5 bg-[#101827] border-b border-[#263449] overflow-x-auto shrink-0 no-scrollbar">
+        {/* ── B. Horizontal Navigation Tabs (Light Slate / Deep Navy #0A1022) ─────────── */}
+        <div className="flex items-center gap-2 px-5 sm:px-7 py-3 bg-slate-50/90 dark:bg-[#0A1022] border-b border-slate-200 dark:border-[#1C2B4A] overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden shrink-0">
           {[
-            { id: "all", label: "All Sessions", count: tabCounts.all, icon: BookOpen, color: "text-[#94A3B8]" },
-            { id: "live", label: "Live Now", count: tabCounts.live, icon: Radio, color: "text-[#10B981]", isLive: true },
-            { id: "mocks", label: "Mock Tests", count: tabCounts.mocks, icon: BookOpen, color: "text-[#38BDF8]" },
-            { id: "quizzes", label: "Quizzes", count: tabCounts.quizzes, icon: Zap, color: "text-[#A855F7]" },
-            { id: "customized", label: "Customized Practice", count: null, icon: Shuffle, color: "text-[#F59E0B]" },
+            { id: "all", label: "All Sessions", count: tabCounts.all, icon: Layers },
+            { id: "live", label: "Live Now", count: tabCounts.live, icon: Radio, isLive: true },
+            { id: "mocks", label: "Mock Tests", count: tabCounts.mocks, icon: BookOpen },
+            { id: "quizzes", label: "Quizzes", count: tabCounts.quizzes, icon: Zap },
+            { id: "customized", label: "Customized Practice", count: null, icon: SlidersHorizontal },
           ].map((tab) => {
             const isActive = activeTab === tab.id;
             const Icon = tab.icon;
@@ -519,25 +386,27 @@ export default function ExecuteSessionModal({
                   setActiveTab(tab.id as TabCategory);
                   setErrorMsg(null);
                 }}
-                className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                   isActive
-                    ? "bg-[#151F30] text-[#F1F5F9] border border-[#384A66] shadow-sm"
-                    : "text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#151F30]/60 border border-transparent"
+                    ? "bg-[#4F35E8] hover:bg-[#432ec7] text-white shadow-md shadow-indigo-600/20 border border-indigo-500/30"
+                    : "bg-white dark:bg-[#111A30] hover:bg-slate-100 dark:hover:bg-[#151F3D] text-slate-600 dark:text-[#A1AEC5] hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-[#1C2B4A]/60"
                 }`}
               >
-                <Icon size={13} className={isActive ? tab.color : "text-[#64748B]"} />
+                <Icon size={14} className={isActive ? "text-white" : "text-slate-400 dark:text-[#71819D]"} />
                 <span>{tab.label}</span>
                 {tab.count !== null && (
                   <span
-                    className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded ${
-                      isActive ? "bg-[#263449] text-white" : "bg-[#151F30] text-[#64748B]"
+                    className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full ${
+                      isActive
+                        ? "bg-white/20 text-white"
+                        : "bg-slate-100 dark:bg-[#0E1830] text-slate-600 dark:text-[#71819D] border border-slate-200 dark:border-[#1C2B4A]/40"
                     }`}
                   >
                     {tab.count}
                   </span>
                 )}
                 {tab.isLive && tab.count > 0 && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] animate-pulse ml-0.5" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#10DCA0] animate-pulse ml-0.5" />
                 )}
               </button>
             );
@@ -546,51 +415,68 @@ export default function ExecuteSessionModal({
 
         {/* ── C. Search & Filter Toolbar (Tabs 1-4) ───────────────────────── */}
         {activeTab !== "customized" && (
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5 px-5 sm:px-6 py-3 bg-[#0D1524] border-b border-[#263449] shrink-0">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-5 sm:px-7 py-3 bg-white dark:bg-[#070D1C] border-b border-slate-200 dark:border-[#1C2B4A] shrink-0">
             {/* Search Input */}
-            <div className="relative w-full sm:w-80">
-              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#64748B]" />
+            <div className="relative w-full sm:w-84">
+              <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-[#71819D]" />
               <input
                 type="text"
                 placeholder="Search sessions by title, subject or venue..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full bg-[#151F30] border border-[#263449] rounded-lg pl-9 pr-8 py-2 text-xs text-[#F1F5F9] placeholder-[#64748B] focus:border-[#6366F1] focus:ring-1 focus:ring-[#6366F1]/30 focus:outline-none transition-all"
+                className="w-full bg-slate-50 dark:bg-[#0A1022] border border-slate-200 dark:border-[#1C2B4A] rounded-xl pl-9 pr-8 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder-[#71819D] focus:border-[#4F35E8] focus:ring-1 focus:ring-[#4F35E8]/30 focus:outline-none transition-all"
               />
               {searchQuery && (
                 <button
                   onClick={() => setSearchQuery("")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#F1F5F9]"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:text-[#71819D] dark:hover:text-white"
                 >
                   <X size={13} />
                 </button>
               )}
             </div>
 
-            {/* Subject Dropdown & Refresh Button */}
-            <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-              {availableSubjects.length > 0 && (
+            {/* Filter Dropdowns & Refresh */}
+            <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
+              {/* All Types Filter */}
+              <div className="relative">
                 <select
-                  value={subjectFilter}
-                  onChange={(e) => setSubjectFilter(e.target.value)}
-                  className="bg-[#151F30] border border-[#263449] rounded-lg px-3 py-2 text-xs text-[#94A3B8] focus:border-[#6366F1] focus:outline-none cursor-pointer"
+                  value={typeFilter}
+                  onChange={(e) => setTypeFilter(e.target.value as any)}
+                  aria-label="Filter by session type"
+                  className="bg-slate-50 dark:bg-[#0A1022] border border-slate-200 dark:border-[#1C2B4A] rounded-xl px-3 py-2 text-xs text-slate-700 dark:text-[#A1AEC5] focus:border-[#4F35E8] focus:outline-none cursor-pointer appearance-none pr-7"
                 >
-                  <option value="all">All Subjects</option>
-                  {availableSubjects.map((sub) => (
-                    <option key={sub} value={sub}>
-                      {sub}
-                    </option>
-                  ))}
+                  <option value="all">All Types</option>
+                  <option value="mock">Mock Tests</option>
+                  <option value="quiz">Quizzes</option>
                 </select>
-              )}
+                <LayoutGrid size={12} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-[#71819D] pointer-events-none" />
+              </div>
 
+              {/* All Status Filter */}
+              <div className="relative">
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value as any)}
+                  aria-label="Filter by session status"
+                  className="bg-slate-50 dark:bg-[#0A1022] border border-slate-200 dark:border-[#1C2B4A] rounded-xl px-3 py-2 text-xs text-slate-700 dark:text-[#A1AEC5] focus:border-[#4F35E8] focus:outline-none cursor-pointer appearance-none pr-7"
+                >
+                  <option value="all">All Status</option>
+                  <option value="live">Live Now</option>
+                  <option value="scheduled">Scheduled</option>
+                  <option value="completed">Completed</option>
+                </select>
+                <Clock size={12} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-[#71819D] pointer-events-none" />
+              </div>
+
+              {/* Refresh Button */}
               <button
                 onClick={fetchSessions}
                 disabled={loading}
                 title="Refresh sessions list"
-                className="p-2 rounded-lg bg-[#151F30] hover:bg-[#1A2940] text-[#94A3B8] hover:text-[#F1F5F9] border border-[#263449] transition-colors cursor-pointer disabled:opacity-50"
+                className="p-2 rounded-xl bg-slate-50 hover:bg-slate-100 dark:bg-[#0A1022] dark:hover:bg-[#111A30] text-slate-600 hover:text-slate-900 dark:text-[#A1AEC5] dark:hover:text-white border border-slate-200 dark:border-[#1C2B4A] transition-colors cursor-pointer disabled:opacity-50"
               >
-                <RotateCcw size={13} className={loading ? "animate-spin text-[#6366F1]" : ""} />
+                <RotateCcw size={14} className={loading ? "animate-spin text-[#4F35E8]" : ""} />
               </button>
             </div>
           </div>
@@ -598,231 +484,212 @@ export default function ExecuteSessionModal({
 
         {/* ── Global Error Banner ─────────────────────────────────────────── */}
         {errorMsg && (
-          <div className="bg-[#F43F5E]/10 border-b border-[#F43F5E]/20 px-5 sm:px-6 py-2.5 flex items-center justify-between gap-3 text-xs text-[#FDA4AF] font-medium shrink-0">
+          <div className="bg-[#FB456B]/10 border-b border-[#FB456B]/20 px-5 sm:px-7 py-2.5 flex items-center justify-between gap-3 text-xs text-[#FB456B] dark:text-[#FDA4AF] font-medium shrink-0">
             <div className="flex items-center gap-2">
-              <AlertCircle size={14} className="shrink-0 text-[#F43F5E]" />
+              <AlertCircle size={14} className="shrink-0 text-[#FB456B]" />
               <span>{errorMsg}</span>
             </div>
-            <button onClick={() => setErrorMsg(null)} className="text-[#FDA4AF] hover:text-white">
+            <button onClick={() => setErrorMsg(null)} className="text-slate-500 hover:text-slate-900 dark:text-[#FDA4AF] dark:hover:text-white cursor-pointer">
               ✕
             </button>
           </div>
         )}
 
-        {/* ── Content Body (Internal Scrolling) ─────────────────────────── */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3 bg-[#080D18]">
-          {/* TAB 1, 2, 3, 4: Sessions List */}
+        {/* ── D. Content Body with NO VISIBLE SCROLLBAR ───────────────────── */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3 bg-slate-50/50 dark:bg-[#070D1C] [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+          
+          {/* TABS 1, 2, 3, 4: Sessions List */}
           {activeTab !== "customized" && (
             <>
               {loading ? (
-                <div className="py-20 flex flex-col items-center justify-center space-y-3">
-                  <Loader2 size={30} className="animate-spin text-[#6366F1]" />
-                  <p className="text-xs font-semibold text-[#94A3B8] tracking-wide">
+                <div className="py-24 flex flex-col items-center justify-center space-y-3">
+                  <Loader2 size={30} className="animate-spin text-[#4F35E8]" />
+                  <p className="text-xs font-semibold text-slate-600 dark:text-[#A1AEC5] tracking-wide">
                     Loading available sessions...
                   </p>
                 </div>
               ) : filteredSessions.length > 0 ? (
-                <div className="space-y-3">
-                  {filteredSessions.map((session) => {
+                <div className="space-y-3 pb-2">
+                  {filteredSessions.map((session, idx) => {
                     const rawType = (session.session_type || session.mock_type || "").toLowerCase();
                     const isQuiz = rawType === "quiz";
                     const isLive = (session.status || "").toLowerCase() === "live";
                     const isScheduled = (session.status || "").toLowerCase() === "scheduled";
+                    const isCompleted = (session.status || "").toLowerCase() === "completed";
 
-                    const venue = session.quiz_venue || session.venue;
                     const durationMins =
                       session.est_duration_mins ||
                       (session.duration_seconds ? Math.round(session.duration_seconds / 60) : 60);
 
+                    const totalMarks = session.total_marks ? Number(session.total_marks).toFixed(0) : "1";
+                    const negativeMarks = session.negative_marks ? Number(session.negative_marks).toFixed(2) : "0.00";
+
+                    // Format scheduled date e.g. "13 Nov, 15:47"
+                    const formattedDate = session.starts_at
+                      ? new Date(session.starts_at).toLocaleDateString([], {
+                          day: "numeric",
+                          month: "short",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                          hour12: false,
+                        })
+                      : "Flexible Slot";
+
+                    const hasActiveAttempt = Boolean(session.active_session_id);
+                    const isCardRegistered = Boolean(session.is_registered);
+
                     return (
                       <div
                         key={session.id}
-                        className="bg-[#111C2D] hover:bg-[#152238] border border-[#263449] hover:border-[#384A66] rounded-xl p-4 sm:p-4.5 transition-all shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 group"
+                        className={`border rounded-xl p-4 sm:p-5 transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 group shadow-sm ${
+                          idx === 1
+                            ? "border-[#6945F5] bg-purple-50/50 dark:bg-[#151F3D] shadow-[0_0_20px_rgba(105,69,245,0.12)]"
+                            : "border-slate-200 dark:border-[#1C2B4A] bg-white dark:bg-[#0E1830] hover:bg-slate-50 dark:hover:bg-[#151F3D] hover:border-purple-300 dark:hover:border-[#6945F5] hover:shadow-[0_0_20px_rgba(105,69,245,0.10)]"
+                        }`}
                       >
-                        {/* Session Left Column: Badges, Title, Metadata */}
-                        <div className="space-y-2 flex-1 min-w-0">
-                          {/* Row 1: Badges */}
-                          <div className="flex flex-wrap items-center gap-2">
-                            {/* Session Type Badge */}
-                            <span
-                              className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border ${
-                                isQuiz
-                                  ? "bg-[#7C3AED]/15 text-[#C4B5FD] border-[#7C3AED]/30"
-                                  : "bg-[#6366F1]/15 text-[#A5B4FC] border-[#6366F1]/30"
-                              }`}
-                            >
-                              {isQuiz ? "Quiz Session" : "Mock Test"}
-                            </span>
-
-                            {/* Status Badge */}
-                            {isLive ? (
-                              <span className="bg-[#10B981]/15 text-[#6EE7B7] border border-[#10B981]/30 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded flex items-center gap-1.5">
-                                <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] animate-pulse" />
-                                Live Now
-                              </span>
-                            ) : isScheduled ? (
-                              <span className="bg-[#38BDF8]/15 text-[#7DD3FC] border border-[#38BDF8]/30 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded">
-                                Scheduled
-                              </span>
-                            ) : (
-                              <span className="bg-[#1E293B] text-[#94A3B8] border border-[#334155] text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded">
-                                Completed
-                              </span>
-                            )}
-
-                            {/* Registered Badge */}
-                            {session.is_registered && (
-                              <span className="bg-[#10B981]/10 text-[#6EE7B7] border border-[#10B981]/20 text-[10px] font-semibold px-2 py-0.5 rounded flex items-center gap-1">
-                                <CheckCircle2 size={11} className="text-[#10B981]" /> Registered
-                              </span>
-                            )}
-
-                            {/* Venue Badge for Quiz */}
-                            {isQuiz && venue && (
-                              <span className="text-[10px] text-[#94A3B8] bg-[#151F30] px-2 py-0.5 rounded border border-[#263449] flex items-center gap-1 truncate max-w-[200px]">
-                                <MapPin size={10} className="text-[#A855F7] shrink-0" />
-                                <span className="truncate">{venue}</span>
-                              </span>
-                            )}
+                        {/* Left Side: Assessment Icon Square Container */}
+                        <div className="flex items-start sm:items-center gap-4 flex-1 min-w-0">
+                          <div className="w-12 h-12 rounded-xl bg-slate-100 dark:bg-[#070D1C] border border-slate-200 dark:border-[#1C2B4A] group-hover:border-[#6945F5]/40 flex items-center justify-center text-purple-600 dark:text-purple-400 shrink-0 transition-colors shadow-inner">
+                            {isQuiz ? <Zap size={20} className="text-purple-600 dark:text-[#A855F7]" /> : <BookOpen size={20} className="text-indigo-600 dark:text-[#6366F1]" />}
                           </div>
 
-                          {/* Row 2: Title & Code */}
-                          <div className="space-y-0.5">
-                            <h3 className="text-sm sm:text-base font-bold text-[#F1F5F9] group-hover:text-white transition-colors tracking-tight truncate">
+                          {/* Middle Column: Badges, Title, Metadata */}
+                          <div className="space-y-1.5 flex-1 min-w-0">
+                            {/* Badges Row */}
+                            <div className="flex flex-wrap items-center gap-2">
+                              {/* Session Type Badge */}
+                              <span
+                                className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border ${
+                                  isQuiz
+                                    ? "bg-purple-100 text-purple-700 border-purple-200 dark:bg-[#1E294B] dark:text-[#C4B5FD] dark:border-[#2B3E6E]"
+                                    : "bg-indigo-100 text-indigo-700 border-indigo-200 dark:bg-[#1E294B] dark:text-[#7DD3FC] dark:border-[#2B3E6E]"
+                                }`}
+                              >
+                                {isQuiz ? "QUIZ SESSION" : "MOCK TEST"}
+                              </span>
+
+                              {/* Status Badge */}
+                              {isLive ? (
+                                <span className="bg-emerald-100 text-emerald-700 border border-emerald-300 dark:bg-[#0D2E26] dark:text-[#10DCA0] dark:border-[#165846] text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded flex items-center gap-1.5">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#10DCA0] animate-pulse" />
+                                  LIVE NOW
+                                </span>
+                              ) : isScheduled ? (
+                                <span className="bg-sky-100 text-sky-700 border border-sky-200 dark:bg-[#1E294B] dark:text-[#38BDF8] dark:border-[#2B3E6E] text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded">
+                                  SCHEDULED
+                                </span>
+                              ) : (
+                                <span className="bg-slate-100 text-slate-600 border border-slate-200 dark:bg-[#111A30] dark:text-[#71819D] dark:border-[#1C2B4A] text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded">
+                                  COMPLETED
+                                </span>
+                              )}
+
+                              {/* Registration Badge */}
+                              {isCardRegistered && (
+                                <span className="bg-emerald-100 text-emerald-700 border border-emerald-300 dark:bg-[#0D2E26] dark:text-[#10DCA0] dark:border-[#165846] text-[10px] font-semibold px-2 py-0.5 rounded flex items-center gap-1">
+                                  <CheckCircle2 size={11} className="text-emerald-600 dark:text-[#10DCA0]" /> Registered
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Session Title */}
+                            <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-[#F8FAFC] group-hover:text-indigo-600 dark:group-hover:text-white transition-colors tracking-tight truncate">
                               {session.title}
                             </h3>
-                            {session.description && (
-                              <p className="text-xs text-[#94A3B8] line-clamp-1 max-w-xl">
-                                {session.description}
-                              </p>
-                            )}
-                          </div>
 
-                          {/* Row 3: Metadata Specifications */}
-                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#94A3B8]">
-                            <span className="flex items-center gap-1">
-                              <Clock size={12} className="text-[#64748B]" />
-                              <span className="font-medium font-mono">{durationMins} Mins</span>
-                            </span>
-
-                            {session.total_marks !== undefined && (
-                              <span>
-                                <span className="text-[#64748B]">Marks:</span>{" "}
-                                <span className="font-medium font-mono text-[#F1F5F9]">{Number(session.total_marks).toFixed(0)}</span>
-                              </span>
-                            )}
-
-                            {session.negative_marks !== undefined && (
-                              <span className="text-[#F43F5E] font-medium font-mono">
-                                -{Number(session.negative_marks).toFixed(2)} Neg
-                              </span>
-                            )}
-
-                            {session.starts_at && (
+                            {/* Metadata Row */}
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-[#A1AEC5]">
                               <span className="flex items-center gap-1">
-                                <Calendar size={11} className="text-[#64748B]" />
-                                <span>
-                                  {new Date(session.starts_at).toLocaleDateString([], {
-                                    month: "short",
-                                    day: "numeric",
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                  })}
-                                </span>
+                                <Clock size={12} className="text-slate-400 dark:text-[#71819D]" />
+                                <span className="font-medium font-mono text-slate-700 dark:text-slate-300">{durationMins} Mins</span>
                               </span>
-                            )}
+
+                              <span className="flex items-center gap-1">
+                                <Award size={12} className="text-slate-400 dark:text-[#71819D]" />
+                                <span>Marks: {totalMarks}</span>
+                              </span>
+
+                              <span className="text-[#FB456B] font-medium font-mono flex items-center gap-1">
+                                <AlertCircle size={11} />
+                                -{negativeMarks} Neg
+                              </span>
+
+                              <span className="flex items-center gap-1">
+                                <Calendar size={12} className="text-slate-400 dark:text-[#71819D]" />
+                                <span>{formattedDate}</span>
+                              </span>
+                            </div>
                           </div>
                         </div>
 
-                        {/* Session Right Column: Action Buttons */}
-                        <div className="sm:shrink-0 flex items-center gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#263449]">
-                          {/* Info / Details Button */}
+                        {/* Right Column: Info Details Icon + Purple Preview Action Button */}
+                        <div className="sm:shrink-0 flex items-center gap-3 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200 dark:border-[#1C2B4A] justify-end">
+                          {/* Details Button ⓘ */}
                           <button
                             type="button"
-                            onClick={() => handleViewDetails(session)}
-                            title="View exam details and syllabus"
-                            className="p-2 rounded-lg bg-[#151F30] hover:bg-[#1A2940] border border-[#263449] hover:border-[#384A66] text-[#94A3B8] hover:text-[#F1F5F9] transition-colors shrink-0 cursor-pointer"
+                            onClick={() => handleOpenPreview(session)}
+                            title="View assessment details and guidelines"
+                            className="w-8 h-8 rounded-full border border-slate-200 dark:border-[#1C2B4A] bg-white dark:bg-[#070D1C] hover:bg-slate-100 dark:hover:bg-[#111A30] text-slate-500 dark:text-[#71819D] hover:text-slate-900 dark:hover:text-white hover:border-[#6945F5] flex items-center justify-center transition-colors shrink-0 cursor-pointer"
                           >
-                            <Info size={14} />
+                            <Info size={15} />
                           </button>
 
-                          {/* Contextual Action CTA Button */}
-                          {session.active_session_id ? (
+                          {/* ── PREVIEW-FIRST HERO ACTION BUTTON ── */}
+                          {hasActiveAttempt ? (
+                            // State: Active attempt exists -> Resume Attempt
                             <button
-                              onClick={() => {
-                                handleClose();
-                                router.push(`/${activeRole}/dashboard/execute/${session.active_session_id}`);
-                              }}
-                              className="h-9 px-4 rounded-lg bg-[#F59E0B] hover:bg-[#D97706] text-white text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 cursor-pointer animate-pulse shrink-0"
+                              onClick={() => handleResumeAttempt(session.active_session_id!)}
+                              className="h-9 px-4 rounded-lg bg-[#F59E0B] hover:bg-[#D97706] text-white text-xs font-bold transition-all shadow-md shadow-amber-500/20 flex items-center gap-1.5 cursor-pointer shrink-0"
                             >
                               <RotateCcw size={13} />
-                              <span>Resume Attempt</span>
+                              <span>Resume Assessment</span>
                             </button>
-                          ) : isLive ? (
-                            // LIVE STATUS ACTION
-                            isQuiz ? (
-                              <button
-                                onClick={() => {
-                                  setSelectedQuizForEntry(session);
-                                  setEntryKeyInput("");
-                                  setKeyError(null);
-                                }}
-                                disabled={isActionPending}
-                                className="h-9 px-4 rounded-lg bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
-                              >
-                                <Key size={13} />
-                                <span>Enter Quiz Key</span>
-                              </button>
-                            ) : (
-                              <button
-                                onClick={() => handleStartMock(session.id)}
-                                disabled={isActionPending}
-                                className="h-9 px-4 rounded-lg bg-[#10B981] hover:bg-[#059669] text-white text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
-                              >
-                                {startingSessionId === session.id ? (
-                                  <>
-                                    <Loader2 size={13} className="animate-spin" />
-                                    <span>{startingStatusText}</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Play size={13} className="fill-white" />
-                                    <span>{session.is_registered ? "Join" : "Register & Join"}</span>
-                                  </>
-                                )}
-                              </button>
-                            )
-                          ) : isScheduled ? (
-                            // SCHEDULED STATUS ACTION
-                            session.is_registered ? (
-                              <button
-                                onClick={() => handleViewDetails(session)}
-                                disabled={isActionPending}
-                                className="h-9 px-3.5 rounded-lg bg-[#151F30] hover:bg-[#1A2940] text-[#F1F5F9] border border-[#263449] hover:border-[#384A66] text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-sm disabled:opacity-50 shrink-0"
-                              >
-                                <CheckCircle2 size={13} className="text-[#10B981] shrink-0" />
-                                <span>Registered • View Details</span>
-                              </button>
-                            ) : (
-                              <button
-                                onClick={() => handleRegister(session.id)}
-                                disabled={isActionPending}
-                                className="h-9 px-4 rounded-lg bg-[#151F30] hover:bg-[#1A2940] text-indigo-400 hover:text-indigo-300 border border-indigo-500/30 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
-                              >
-                                {registeringId === session.id ? (
+                          ) : isCardRegistered ? (
+                            // State: Already Registered -> Purple "Preview →" Button (Matches Reference)
+                            <button
+                              onClick={() => handleOpenPreview(session)}
+                              disabled={previewingId === session.id}
+                              className="h-9 px-4 rounded-lg bg-[#4F35E8] hover:bg-[#5b3ce8] text-white text-xs font-bold transition-all shadow-md shadow-indigo-600/20 flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
+                            >
+                              {previewingId === session.id ? (
+                                <>
                                   <Loader2 size={13} className="animate-spin" />
-                                ) : (
-                                  <Calendar size={13} />
-                                )}
-                                <span>Register</span>
-                              </button>
-                            )
+                                  <span>Loading...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Eye size={13} />
+                                  <span>Preview</span>
+                                  <ArrowRight size={13} />
+                                </>
+                              )}
+                            </button>
+                          ) : !isCompleted ? (
+                            // State: Not Registered -> "Register →" (Calls registration API, then navigates to Preview Page)
+                            <button
+                              onClick={() => handleRegisterAndPreview(session)}
+                              disabled={registeringId === session.id}
+                              className="h-9 px-4 rounded-lg bg-[#4F35E8] hover:bg-[#5b3ce8] text-white text-xs font-bold transition-all shadow-md shadow-indigo-600/20 flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
+                            >
+                              {registeringId === session.id ? (
+                                <>
+                                  <Loader2 size={13} className="animate-spin" />
+                                  <span>Registering...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <span>Register</span>
+                                  <ArrowRight size={13} />
+                                </>
+                              )}
+                            </button>
                           ) : (
+                            // State: Completed / Closed
                             <button
                               disabled
-                              className="h-9 px-3.5 rounded-lg bg-[#151F30] text-[#64748B] border border-[#263449] text-xs font-semibold cursor-not-allowed shrink-0"
+                              className="h-9 px-3.5 rounded-lg bg-slate-100 dark:bg-[#111A30] text-slate-400 dark:text-[#71819D] border border-slate-200 dark:border-[#1C2B4A] text-xs font-semibold cursor-not-allowed shrink-0"
                             >
-                              {session.status === "completed" ? "Closed" : "Unavailable"}
+                              Completed
                             </button>
                           )}
                         </div>
@@ -832,23 +699,24 @@ export default function ExecuteSessionModal({
                 </div>
               ) : (
                 /* Empty State */
-                <div className="py-16 text-center space-y-3">
-                  <div className="w-12 h-12 rounded-xl bg-[#151F30] border border-[#263449] flex items-center justify-center mx-auto text-[#64748B]">
+                <div className="py-20 text-center space-y-3">
+                  <div className="w-12 h-12 rounded-xl bg-slate-100 dark:bg-[#0E1830] border border-slate-200 dark:border-[#1C2B4A] flex items-center justify-center mx-auto text-slate-500 dark:text-[#71819D]">
                     <BookOpen size={20} />
                   </div>
-                  <h4 className="text-sm font-bold text-[#F1F5F9]">No sessions found</h4>
-                  <p className="text-xs text-[#94A3B8] max-w-sm mx-auto leading-relaxed">
-                    There are no sessions currently matching your selected criteria. Try adjusting your search query or switch to another tab.
+                  <h4 className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC]">No assessment sessions found</h4>
+                  <p className="text-xs text-slate-500 dark:text-[#A1AEC5] max-w-sm mx-auto leading-relaxed">
+                    There are no sessions currently matching your selected filters. Try adjusting your search query or switch to another tab.
                   </p>
-                  {(searchQuery || subjectFilter !== "all") && (
+                  {(searchQuery || typeFilter !== "all" || statusFilter !== "all") && (
                     <button
                       onClick={() => {
                         setSearchQuery("");
-                        setSubjectFilter("all");
+                        setTypeFilter("all");
+                        setStatusFilter("all");
                       }}
-                      className="px-3.5 py-1.5 bg-[#151F30] hover:bg-[#1A2940] text-xs font-semibold text-[#F1F5F9] border border-[#263449] rounded-lg transition-colors cursor-pointer"
+                      className="px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-[#111A30] dark:hover:bg-[#151F3D] text-xs font-semibold text-slate-800 dark:text-[#F8FAFC] border border-slate-200 dark:border-[#1C2B4A] rounded-xl transition-colors cursor-pointer"
                     >
-                      Clear Search Filters
+                      Reset Filters
                     </button>
                   )}
                 </div>
@@ -856,400 +724,108 @@ export default function ExecuteSessionModal({
             </>
           )}
 
-          {/* TAB 5: Customized Practice (WizardView Integration) */}
+          {/* TAB 5: Customized Practice (Open Mock) */}
           {activeTab === "customized" && (
-            <div className="space-y-4">
-              {!customSessionId ? (
-                /* Overview & Launch Card */
-                <div className="flex flex-col items-center justify-center text-center py-10 px-4 space-y-5 bg-[#111C2D] border border-[#263449] rounded-xl">
-                  <div className="w-14 h-14 rounded-xl bg-[#151F30] border border-[#F59E0B]/30 flex items-center justify-center mx-auto shadow-inner">
-                    <Shuffle size={24} className="text-[#F59E0B]" />
-                  </div>
-
-                  <div className="space-y-1.5 max-w-md">
-                    <h3 className="text-base font-bold text-[#F1F5F9] tracking-tight">
-                      Customized Practice Assessment
-                    </h3>
-                    <p className="text-xs text-[#94A3B8] leading-relaxed">
-                      Configure a targeted mock session dynamically adapted to your syllabus, chapter focus, and preferred question count using the 6-step builder.
-                    </p>
-                  </div>
-
-                  {/* Specification Grid */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 w-full max-w-lg text-[11px]">
-                    {[
-                      { label: "Questions", val: "30 Items" },
-                      { label: "Time Limit", val: "45 Minutes" },
-                      { label: "Scoring", val: "+1.00 / -0.25" },
-                      { label: "Languages", val: "Multi-lingual" },
-                    ].map((item, idx) => (
-                      <div key={idx} className="bg-[#151F30] border border-[#263449] rounded-lg p-3 text-center">
-                        <span className="block text-[#64748B] text-[10px] font-semibold">{item.label}</span>
-                        <span className="font-bold text-[#F1F5F9] mt-0.5 block font-mono">{item.val}</span>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Launch CTA Button */}
-                  <button
-                    onClick={handleInitializePractice}
-                    disabled={initializingWizard}
-                    className="px-6 py-2.5 bg-[#F59E0B] hover:bg-[#D97706] text-white text-xs font-bold rounded-lg shadow-sm flex items-center gap-2 transition-all cursor-pointer disabled:opacity-60"
-                  >
-                    {initializingWizard ? (
-                      <>
-                        <Loader2 size={14} className="animate-spin" />
-                        <span>Initializing 6-Step Wizard...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Zap size={14} className="fill-white" />
-                        <span>Start 6-Step Practice Wizard</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              ) : (
-                /* Embedded WizardView */
-                <div className="bg-[#111C2D] border border-[#263449] rounded-xl p-3 sm:p-5">
-                  <div className="flex items-center justify-between pb-3 mb-3 border-b border-[#263449] px-1">
-                    <div className="flex items-center gap-2">
-                      <Shuffle size={14} className="text-[#F59E0B]" />
-                      <span className="text-xs font-bold text-[#F1F5F9]">Customized Practice Wizard</span>
-                    </div>
-                    <button
-                      onClick={() => setCustomSessionId(null)}
-                      className="text-[11px] text-[#94A3B8] hover:text-[#F1F5F9] font-semibold cursor-pointer"
-                    >
-                      Reset / Back to Overview
-                    </button>
-                  </div>
-
+            <div className="p-4 sm:p-6 space-y-6">
+              {customSessionId ? (
+                /* Inline 6-Step Practice Wizard */
+                <div className="bg-white dark:bg-[#0A1022] border border-slate-200 dark:border-[#1C2B4A] rounded-2xl p-6 shadow-xl">
                   <WizardView
                     sessionId={customSessionId}
                     userRole={activeRole}
+                    onClose={() => setCustomSessionId(null)}
                     onComplete={() => {
                       handleClose();
                       router.push(`/${activeRole}/dashboard/execute/${customSessionId}`);
                     }}
                   />
                 </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* ── D. Modal Footer ────────────────────────────────────────────── */}
-        <div className="border-t border-[#263449] px-5 sm:px-6 py-3 bg-[#101827] flex items-center justify-between shrink-0 text-xs text-[#94A3B8]">
-          <div className="flex items-center gap-2">
-            <span className="inline-block w-2 h-2 rounded-full bg-[#10B981]" />
-            <span>
-              {activeTab === "customized"
-                ? "Self-Paced Practice Engine"
-                : `Showing ${filteredSessions.length} eligible session${filteredSessions.length === 1 ? "" : "s"}`}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => {
-                handleClose();
-                router.push(`/${activeRole}/mocks`);
-              }}
-              className="text-[#94A3B8] hover:text-[#6366F1] text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer"
-            >
-              <span>Open Dedicated Sessions Hub</span>
-              <ArrowRight size={13} />
-            </button>
-          </div>
-        </div>
-
-        {/* ── Dialog: Quiz Entry Key Verification ────────────────────────── */}
-        {selectedQuizForEntry && (
-          <div className="absolute inset-0 z-20 bg-[#080D18]/85 flex items-center justify-center p-4 animate-in fade-in zoom-in-95 duration-150">
-            <div className="relative w-full max-w-md bg-[#101827] border border-[#263449] rounded-xl p-6 shadow-2xl text-[#F1F5F9] space-y-4">
-              {/* Header */}
-              <div className="flex items-center justify-between border-b border-[#263449] pb-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-lg bg-[#7C3AED]/15 border border-[#7C3AED]/30 flex items-center justify-center">
-                    <Key size={15} className="text-[#C4B5FD]" />
+              ) : (
+                /* Feature Parameter Overview & Launcher */
+                <div className="max-w-xl mx-auto text-center py-8 space-y-6">
+                  <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-[#4F35E8]/20 to-[#6945F5]/30 border border-[#6945F5]/40 flex items-center justify-center mx-auto shadow-xl text-purple-600 dark:text-purple-400">
+                    <SlidersHorizontal size={28} />
                   </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-[#F1F5F9]">Enter Quiz Entry Key</h3>
-                    <p className="text-[10px] text-[#94A3B8] line-clamp-1">{selectedQuizForEntry.title}</p>
+
+                  <div className="space-y-2">
+                    <h3 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">
+                      Customized Practice Examination
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-[#A1AEC5] leading-relaxed max-w-md mx-auto">
+                      Generate an individualized test session tailored to your target subjects, language, and difficulty level through our 6-step setup wizard.
+                    </p>
                   </div>
-                </div>
 
-                <button
-                  onClick={() => setSelectedQuizForEntry(null)}
-                  className="w-7 h-7 rounded-lg hover:bg-[#151F30] flex items-center justify-center text-[#94A3B8] hover:text-white"
-                >
-                  <X size={15} />
-                </button>
-              </div>
+                  {/* 4 Feature Parameter Cards */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-left">
+                    <div className="bg-white dark:bg-[#0E1830] border border-slate-200 dark:border-[#1C2B4A] rounded-xl p-3.5 space-y-0.5">
+                      <span className="text-[10px] font-bold text-slate-400 dark:text-[#71819D] uppercase block">Questions</span>
+                      <span className="text-base font-bold font-mono text-slate-900 dark:text-white">30 Qs</span>
+                    </div>
 
-              {/* Instructions */}
-              <p className="text-xs text-[#94A3B8] leading-relaxed">
-                This Quiz session requires a 4-character authorization key issued by your session instructor or venue administrator.
-              </p>
+                    <div className="bg-white dark:bg-[#0E1830] border border-slate-200 dark:border-[#1C2B4A] rounded-xl p-3.5 space-y-0.5">
+                      <span className="text-[10px] font-bold text-slate-400 dark:text-[#71819D] uppercase block">Duration</span>
+                      <span className="text-base font-bold font-mono text-slate-900 dark:text-white">45 Mins</span>
+                    </div>
 
-              {/* Error Banner */}
-              {keyError && (
-                <div className="bg-[#F43F5E]/10 border border-[#F43F5E]/30 rounded-lg p-3 flex items-center gap-2.5 text-xs text-[#FDA4AF]">
-                  <AlertCircle size={14} className="text-[#F43F5E] shrink-0" />
-                  <span>{keyError}</span>
-                </div>
-              )}
+                    <div className="bg-white dark:bg-[#0E1830] border border-slate-200 dark:border-[#1C2B4A] rounded-xl p-3.5 space-y-0.5">
+                      <span className="text-[10px] font-bold text-slate-400 dark:text-[#71819D] uppercase block">Marking</span>
+                      <span className="text-base font-bold font-mono text-[#10DCA0]">+1.00 Marks</span>
+                    </div>
 
-              {/* Form Input */}
-              <form onSubmit={handleStartQuizWithKey} className="space-y-4">
-                <div>
-                  <label htmlFor="quiz-entry-key" className="block text-[11px] font-bold text-[#94A3B8] uppercase tracking-wider mb-2">
-                    4-Character Entry Key
-                  </label>
-                  <input
-                    id="quiz-entry-key"
-                    type="text"
-                    maxLength={4}
-                    disabled={verifyingKey || keyLocked}
-                    value={entryKeyInput}
-                    onChange={(e) => setEntryKeyInput(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
-                    placeholder="e.g. 7K2M"
-                    autoFocus
-                    className="w-full text-center tracking-[0.5em] font-mono text-2xl font-bold uppercase py-2.5 px-4 bg-[#151F30] border-2 border-[#7C3AED]/40 rounded-xl text-white placeholder-[#64748B] focus:outline-none focus:border-[#7C3AED] focus:ring-1 focus:ring-[#7C3AED]/30 disabled:opacity-50 transition-all"
-                  />
-                  <span className="block text-[10px] text-[#64748B] mt-1.5 text-center">
-                    Allowed characters: A-Z, 0-9 (Maximum 5 attempts)
-                  </span>
-                </div>
+                    <div className="bg-white dark:bg-[#0E1830] border border-slate-200 dark:border-[#1C2B4A] rounded-xl p-3.5 space-y-0.5">
+                      <span className="text-[10px] font-bold text-slate-400 dark:text-[#71819D] uppercase block">Negative</span>
+                      <span className="text-base font-bold font-mono text-[#FB456B]">-0.25 Neg</span>
+                    </div>
+                  </div>
 
-                {/* Submit & Cancel */}
-                <div className="flex items-center gap-2 pt-2">
+                  {/* Wizard Launcher CTA */}
                   <button
-                    type="button"
-                    onClick={() => setSelectedQuizForEntry(null)}
-                    disabled={verifyingKey}
-                    className="flex-1 py-2.5 bg-[#151F30] hover:bg-[#1A2940] text-[#94A3B8] hover:text-[#F1F5F9] font-bold text-xs rounded-lg border border-[#263449] transition-colors cursor-pointer"
+                    onClick={handleInitializePractice}
+                    disabled={initializingWizard}
+                    className="w-full sm:w-auto px-8 py-3 bg-[#4F35E8] hover:bg-[#6945F5] text-white font-bold text-sm rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/30 transition-all cursor-pointer mx-auto disabled:opacity-50"
                   >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={verifyingKey || entryKeyInput.trim().length !== 4 || keyLocked}
-                    className="flex-1 py-2.5 bg-[#7C3AED] hover:bg-[#6D28D9] text-white font-bold text-xs rounded-lg transition-all shadow-sm flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  >
-                    {verifyingKey ? (
+                    {initializingWizard ? (
                       <>
-                        <Loader2 size={13} className="animate-spin" /> Verifying...
+                        <Loader2 size={16} className="animate-spin" />
+                        <span>Initializing Wizard...</span>
                       </>
                     ) : (
                       <>
-                        <Key size={13} /> Verify & Begin
+                        <SlidersHorizontal size={16} />
+                        <span>Start Practice Wizard</span>
                       </>
                     )}
                   </button>
                 </div>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* ── Dialog: Pre-Exam Session Details & Instructions ────────────── */}
-        {selectedSessionForDetails && (
-          <div className="absolute inset-0 z-20 bg-[#080D18]/85 flex items-center justify-center p-4 animate-in fade-in zoom-in-95 duration-150">
-            <div className="relative w-full max-w-lg bg-[#101827] border border-[#263449] rounded-xl p-6 shadow-2xl text-[#F1F5F9] space-y-4 max-h-[85vh] overflow-y-auto">
-              {/* Header */}
-              <div className="flex items-center justify-between border-b border-[#263449] pb-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-lg bg-[#38BDF8]/15 border border-[#38BDF8]/30 flex items-center justify-center">
-                    <Info size={15} className="text-[#38BDF8]" />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-[#F1F5F9]">Session Details & Instructions</h3>
-                    <p className="text-[10px] text-[#94A3B8]">Pre-exam specifications & registration status</p>
-                  </div>
-                </div>
-
-                <button
-                  onClick={() => {
-                    setSelectedSessionForDetails(null);
-                    setSessionDetailsData(null);
-                  }}
-                  className="w-7 h-7 rounded-lg hover:bg-[#151F30] flex items-center justify-center text-[#94A3B8] hover:text-white"
-                >
-                  <X size={15} />
-                </button>
-              </div>
-
-              {loadingDetails ? (
-                <div className="py-12 flex flex-col items-center justify-center space-y-2">
-                  <Loader2 size={24} className="animate-spin text-[#6366F1]" />
-                  <p className="text-xs text-[#94A3B8]">Loading session specifications...</p>
-                </div>
-              ) : (
-                <div className="space-y-4 text-xs">
-                  {/* Title & Status */}
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border ${
-                        (selectedSessionForDetails.session_type || "").toLowerCase() === "quiz"
-                          ? "bg-[#7C3AED]/15 text-[#C4B5FD] border-[#7C3AED]/30"
-                          : "bg-[#6366F1]/15 text-[#A5B4FC] border-[#6366F1]/30"
-                      }`}>
-                        {(selectedSessionForDetails.session_type || "").toLowerCase() === "quiz" ? "Live Quiz" : "Mock Test"}
-                      </span>
-                      {selectedSessionForDetails.is_registered ? (
-                        <span className="bg-[#10B981]/15 text-[#6EE7B7] border border-[#10B981]/30 text-[10px] font-bold px-2 py-0.5 rounded flex items-center gap-1">
-                          <CheckCircle2 size={11} className="text-[#10B981]" /> Registered
-                        </span>
-                      ) : (
-                        <span className="bg-[#151F30] text-[#94A3B8] border border-[#263449] text-[10px] font-bold px-2 py-0.5 rounded">
-                          Not Registered
-                        </span>
-                      )}
-                    </div>
-                    <h4 className="text-base font-bold text-[#F1F5F9]">
-                      {sessionDetailsData?.title || selectedSessionForDetails.title}
-                    </h4>
-                    {(sessionDetailsData?.description || selectedSessionForDetails.description) && (
-                      <p className="text-[#94A3B8] text-xs">
-                        {sessionDetailsData?.description || selectedSessionForDetails.description}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Specification Grid */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-                    <div className="bg-[#151F30] border border-[#263449] rounded-lg p-2.5 text-center">
-                      <span className="block text-[#64748B] text-[10px]">Duration</span>
-                      <span className="font-bold text-[#F1F5F9] font-mono">
-                        {Math.round((sessionDetailsData?.duration_seconds || selectedSessionForDetails.duration_seconds || 3600) / 60)} Mins
-                      </span>
-                    </div>
-                    <div className="bg-[#151F30] border border-[#263449] rounded-lg p-2.5 text-center">
-                      <span className="block text-[#64748B] text-[10px]">Total Marks</span>
-                      <span className="font-bold text-[#F1F5F9] font-mono">
-                        {Number(sessionDetailsData?.total_marks || selectedSessionForDetails.total_marks || 0).toFixed(0)}
-                      </span>
-                    </div>
-                    <div className="bg-[#151F30] border border-[#263449] rounded-lg p-2.5 text-center">
-                      <span className="block text-[#64748B] text-[10px]">Negative Mark</span>
-                      <span className="font-bold text-[#F43F5E] font-mono">
-                        -{Number(sessionDetailsData?.negative_marks || selectedSessionForDetails.negative_marks || 0).toFixed(2)}
-                      </span>
-                    </div>
-                    <div className="bg-[#151F30] border border-[#263449] rounded-lg p-2.5 text-center">
-                      <span className="block text-[#64748B] text-[10px]">Questions</span>
-                      <span className="font-bold text-[#F1F5F9] font-mono">
-                        {sessionDetailsData?.question_count || "Standard"}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Scheduled Time & Venue */}
-                  <div className="space-y-1.5 bg-[#151F30] border border-[#263449] rounded-lg p-3">
-                    {(sessionDetailsData?.starts_at || selectedSessionForDetails.starts_at) && (
-                      <div className="flex items-center gap-2 text-[#94A3B8]">
-                        <Calendar size={13} className="text-[#6366F1] shrink-0" />
-                        <span>Starts: {new Date(sessionDetailsData?.starts_at || selectedSessionForDetails.starts_at!).toLocaleString()}</span>
-                      </div>
-                    )}
-                    {(sessionDetailsData?.venue || selectedSessionForDetails.venue) && (
-                      <div className="flex items-center gap-2 text-[#94A3B8]">
-                        <MapPin size={13} className="text-[#A855F7] shrink-0" />
-                        <span>Venue: {sessionDetailsData?.venue || selectedSessionForDetails.venue}</span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Pre-Exam Instructions */}
-                  <div className="space-y-1.5">
-                    <span className="text-[10px] font-bold text-[#64748B] uppercase tracking-wider block">
-                      Instructions & Anti-Cheating Rules
-                    </span>
-                    <div className="p-3 bg-[#080D18] border border-[#263449] rounded-lg text-[#94A3B8] text-xs leading-relaxed max-h-36 overflow-y-auto whitespace-pre-wrap">
-                      {sessionDetailsData?.instructions ||
-                        "Please ensure a stable internet connection. The examination timer begins immediately upon test start. All answers are continuously saved to the secure database. Navigating away from the examination window or switching tabs may be flagged by the proctoring desk."}
-                    </div>
-                  </div>
-
-                  {/* Dialog Actions */}
-                  <div className="flex items-center gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedSessionForDetails(null);
-                        setSessionDetailsData(null);
-                      }}
-                      className="flex-1 py-2.5 bg-[#151F30] hover:bg-[#1A2940] text-[#94A3B8] hover:text-[#F1F5F9] font-bold text-xs rounded-lg border border-[#263449] transition-colors cursor-pointer"
-                    >
-                      Close Details
-                    </button>
-
-                    {/* Contextual Action from Details View */}
-                    {selectedSessionForDetails.active_session_id ? (
-                      <button
-                        onClick={() => {
-                          const sid = selectedSessionForDetails.active_session_id;
-                          setSelectedSessionForDetails(null);
-                          handleClose();
-                          router.push(`/${activeRole}/dashboard/execute/${sid}`);
-                        }}
-                        className="flex-1 py-2.5 bg-[#F59E0B] hover:bg-[#D97706] text-white font-bold text-xs rounded-lg transition-all shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <RotateCcw size={13} /> Resume Session
-                      </button>
-                    ) : (selectedSessionForDetails.status || "").toLowerCase() === "live" ? (
-                      (selectedSessionForDetails.session_type || "").toLowerCase() === "quiz" ? (
-                        <button
-                          onClick={() => {
-                            const sess = selectedSessionForDetails;
-                            setSelectedSessionForDetails(null);
-                            setSelectedQuizForEntry(sess);
-                            setEntryKeyInput("");
-                            setKeyError(null);
-                          }}
-                          className="flex-1 py-2.5 bg-[#7C3AED] hover:bg-[#6D28D9] text-white font-bold text-xs rounded-lg transition-all shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                          <Key size={13} /> Enter Quiz Key
-                        </button>
-                      ) : (
-                        <button
-                          onClick={() => {
-                            const sid = selectedSessionForDetails.id;
-                            setSelectedSessionForDetails(null);
-                            handleStartMock(sid);
-                          }}
-                          className="flex-1 py-2.5 bg-[#10B981] hover:bg-[#059669] text-white font-bold text-xs rounded-lg transition-all shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                          <Play size={13} className="fill-white" />
-                          {selectedSessionForDetails.is_registered ? "Join" : "Register & Join"}
-                        </button>
-                      )
-                    ) : !selectedSessionForDetails.is_registered && (selectedSessionForDetails.status || "").toLowerCase() === "scheduled" ? (
-                      <button
-                        onClick={async () => {
-                          const sid = selectedSessionForDetails.id;
-                          await handleRegister(sid);
-                          setSelectedSessionForDetails((prev) => prev ? { ...prev, is_registered: true } : null);
-                        }}
-                        disabled={registeringId === selectedSessionForDetails.id}
-                        className="flex-1 py-2.5 bg-[#6366F1] hover:bg-[#4F46E5] text-white font-bold text-xs rounded-lg transition-all shadow-sm flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      >
-                        {registeringId === selectedSessionForDetails.id ? (
-                          <Loader2 size={13} className="animate-spin" />
-                        ) : (
-                          <Calendar size={13} />
-                        )}
-                        Register for Exam
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
               )}
             </div>
+          )}
+
+        </div>
+
+        {/* ── E. Fixed Footer (Light Slate / Deep Navy #0A1022) ─────────────────────────── */}
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-5 sm:px-7 py-4 bg-slate-50/90 dark:bg-[#0A1022] border-t border-slate-200 dark:border-[#1C2B4A] shrink-0">
+          {/* Left: Green Live Status Indicator & Count */}
+          <div className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-[#A1AEC5]">
+            <span className="w-2 h-2 rounded-full bg-[#10DCA0] animate-pulse" />
+            <span>
+              Showing {filteredSessions.length} eligible {filteredSessions.length === 1 ? "session" : "sessions"}
+            </span>
           </div>
-        )}
+
+          {/* Right: Open Dedicated Sessions Hub */}
+          <button
+            onClick={() => {
+              handleClose();
+              router.push(`/${activeRole}/mocks`);
+            }}
+            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-white dark:bg-[#111A30] hover:bg-slate-100 dark:hover:bg-[#151F3D] border border-slate-200 dark:border-[#1C2B4A] text-xs font-semibold text-slate-700 dark:text-[#A1AEC5] hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+          >
+            <span>Open Dedicated Sessions Hub</span>
+            <ExternalLink size={13} />
+          </button>
+        </div>
 
       </div>
     </div>

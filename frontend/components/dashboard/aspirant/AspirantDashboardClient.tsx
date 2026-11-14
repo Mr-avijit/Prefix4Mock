@@ -112,83 +112,83 @@ export default function AspirantDashboardClient() {
       </div>
 
       {/* ── KPI Grid (Row 1) ────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+      <div className="grid grid-cols-2 md:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 lg:gap-5">
 
         {/* KPI Card 1: Target Exam Name */}
-        <div className="p-4 sm:p-5 border border-border bg-card/70 dark:bg-card/40 backdrop-blur-md rounded-xl flex flex-col justify-between h-[120px] hover:scale-[1.02] hover:border-sky-400/40 transition-all duration-200 shadow-sm relative group overflow-hidden">
-          <div className="flex items-center justify-between">
-            <div className="p-1.5 rounded-lg bg-sky-500/10 text-sky-655 dark:bg-sky-500/15 dark:text-sky-400">
+        <div className="p-3.5 sm:p-5 border border-border bg-card/70 dark:bg-card/40 backdrop-blur-md rounded-xl flex flex-col justify-between min-h-[110px] sm:min-h-[120px] h-auto hover:scale-[1.02] hover:border-sky-400/40 transition-all duration-200 shadow-sm relative group overflow-hidden">
+          <div className="flex items-center justify-between gap-2">
+            <div className="p-1.5 rounded-lg bg-sky-500/10 text-sky-655 dark:bg-sky-500/15 dark:text-sky-400 shrink-0">
               <Compass size={15} />
             </div>
-            <span className="text-xs font-black tracking-tight text-slate-800 dark:text-white leading-tight max-w-[150px] text-right truncate">
+            <span className="text-xs sm:text-sm font-black tracking-tight text-slate-800 dark:text-white leading-tight max-w-[130px] sm:max-w-[160px] text-right truncate">
               {stats?.targetExam || "UPSC Exam"}
             </span>
           </div>
           <div className="space-y-0.5 mt-auto">
-            <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest leading-none block">
+            <span className="text-[10px] sm:text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider leading-tight block truncate">
               Target Exam
             </span>
-            <span className="text-[8px] font-bold text-slate-450 dark:text-slate-500 tracking-wider block uppercase">
+            <span className="text-[8px] sm:text-[9px] font-bold text-slate-450 dark:text-slate-500 tracking-wider block uppercase truncate">
               Targeting next session
             </span>
           </div>
         </div>
 
         {/* KPI Card 2: Countdown Days */}
-        <div className="p-4 sm:p-5 border border-border bg-card/70 dark:bg-card/40 backdrop-blur-md rounded-xl flex flex-col justify-between h-[120px] hover:scale-[1.02] hover:border-rose-400/40 transition-all duration-200 shadow-sm relative group overflow-hidden">
-          <div className="flex items-center justify-between">
-            <div className="p-1.5 rounded-lg bg-rose-500/10 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400">
+        <div className="p-3.5 sm:p-5 border border-border bg-card/70 dark:bg-card/40 backdrop-blur-md rounded-xl flex flex-col justify-between min-h-[110px] sm:min-h-[120px] h-auto hover:scale-[1.02] hover:border-rose-400/40 transition-all duration-200 shadow-sm relative group overflow-hidden">
+          <div className="flex items-center justify-between gap-2">
+            <div className="p-1.5 rounded-lg bg-rose-500/10 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400 shrink-0">
               <Hourglass size={15} />
             </div>
-            <span className="text-2xl font-black tracking-tight text-slate-800 dark:text-white leading-none">
+            <span className="text-xl sm:text-2xl font-black tracking-tight text-slate-800 dark:text-white leading-none min-w-0 text-right truncate">
               {stats?.daysRemaining || 0} Days
             </span>
           </div>
           <div className="space-y-0.5 mt-auto">
-            <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest leading-none block">
+            <span className="text-[10px] sm:text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider leading-tight block truncate">
               Countdown to Exam
             </span>
-            <span className="text-[8px] font-bold text-slate-450 dark:text-slate-500 tracking-wider block uppercase">
+            <span className="text-[8px] sm:text-[9px] font-bold text-slate-450 dark:text-slate-500 tracking-wider block uppercase truncate">
               Remaining days to Prelims
             </span>
           </div>
         </div>
 
         {/* KPI Card 3: Syllabus Completed */}
-        <div className="p-4 sm:p-5 border border-border bg-card/70 dark:bg-card/40 backdrop-blur-md rounded-xl flex flex-col justify-between h-[120px] hover:scale-[1.02] hover:border-indigo-400/40 transition-all duration-200 shadow-sm relative group overflow-hidden">
-          <div className="flex items-center justify-between">
-            <div className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-650 dark:bg-indigo-500/15 dark:text-indigo-400">
+        <div className="p-3.5 sm:p-5 border border-border bg-card/70 dark:bg-card/40 backdrop-blur-md rounded-xl flex flex-col justify-between min-h-[110px] sm:min-h-[120px] h-auto hover:scale-[1.02] hover:border-indigo-400/40 transition-all duration-200 shadow-sm relative group overflow-hidden">
+          <div className="flex items-center justify-between gap-2">
+            <div className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-650 dark:bg-indigo-500/15 dark:text-indigo-400 shrink-0">
               <Sliders size={15} />
             </div>
-            <span className="text-2xl font-black tracking-tight text-slate-800 dark:text-white leading-none">
+            <span className="text-xl sm:text-2xl font-black tracking-tight text-slate-800 dark:text-white leading-none min-w-0 text-right truncate">
               {stats?.prepLevelPercent || 0}%
             </span>
           </div>
           <div className="space-y-0.5 mt-auto">
-            <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest leading-none block">
+            <span className="text-[10px] sm:text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider leading-tight block truncate">
               Syllabus Progress
             </span>
-            <span className="text-[8px] font-bold text-slate-450 dark:text-slate-500 tracking-wider block uppercase">
+            <span className="text-[8px] sm:text-[9px] font-bold text-slate-450 dark:text-slate-500 tracking-wider block uppercase truncate">
               Based on overall mock accuracy
             </span>
           </div>
         </div>
 
         {/* KPI Card 4: Simulated Rank */}
-        <div className="p-4 sm:p-5 border border-border bg-card/70 dark:bg-card/40 backdrop-blur-md rounded-xl flex flex-col justify-between h-[120px] hover:scale-[1.02] hover:border-amber-400/40 transition-all duration-200 shadow-sm relative group overflow-hidden">
-          <div className="flex items-center justify-between">
-            <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-650 dark:bg-amber-500/15 dark:text-amber-450">
+        <div className="p-3.5 sm:p-5 border border-border bg-card/70 dark:bg-card/40 backdrop-blur-md rounded-xl flex flex-col justify-between min-h-[110px] sm:min-h-[120px] h-auto hover:scale-[1.02] hover:border-amber-400/40 transition-all duration-200 shadow-sm relative group overflow-hidden">
+          <div className="flex items-center justify-between gap-2">
+            <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-650 dark:bg-amber-500/15 dark:text-amber-450 shrink-0">
               <Award size={15} />
             </div>
-            <span className="text-lg font-black tracking-tight text-slate-800 dark:text-white leading-none">
+            <span className="text-base sm:text-xl font-black tracking-tight text-slate-800 dark:text-white leading-none min-w-0 text-right truncate">
               {stats?.simulatedAIR || "AIR —"}
             </span>
           </div>
           <div className="space-y-0.5 mt-auto">
-            <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest leading-none block">
+            <span className="text-[10px] sm:text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider leading-tight block truncate">
               Simulated AIR Rank
             </span>
-            <span className="text-[8px] font-bold text-slate-450 dark:text-slate-500 tracking-wider block uppercase">
+            <span className="text-[8px] sm:text-[9px] font-bold text-slate-450 dark:text-slate-500 tracking-wider block uppercase truncate">
               Score-based estimation
             </span>
           </div>

@@ -111,83 +111,83 @@ export default function StudentDashboardClient() {
       </div>
 
       {/* ── KPI Grid (Row 1) ────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+      <div className="grid grid-cols-2 md:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 lg:gap-5">
 
         {/* KPI Card 1: Mocks Completed */}
-        <div className="p-4 sm:p-5 border border-border bg-card/70 dark:bg-card/40 backdrop-blur-md rounded-xl flex flex-col justify-between h-[120px] hover:scale-[1.02] hover:border-indigo-400/40 transition-all duration-200 shadow-sm relative group overflow-hidden">
-          <div className="flex items-center justify-between">
-            <div className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-650 dark:bg-indigo-500/15 dark:text-indigo-400">
+        <div className="p-3.5 sm:p-5 border border-border bg-card/70 dark:bg-card/40 backdrop-blur-md rounded-xl flex flex-col justify-between min-h-[110px] sm:min-h-[120px] h-auto hover:scale-[1.02] hover:border-indigo-400/40 transition-all duration-200 shadow-sm relative group overflow-hidden">
+          <div className="flex items-center justify-between gap-2">
+            <div className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-650 dark:bg-indigo-500/15 dark:text-indigo-400 shrink-0">
               <BookOpen size={15} />
             </div>
-            <span className="text-2xl font-black tracking-tight text-slate-800 dark:text-white leading-none">
+            <span className="text-xl sm:text-2xl font-black tracking-tight text-slate-800 dark:text-white leading-none min-w-0 text-right truncate">
               {stats?.mocksTaken || 0}
             </span>
           </div>
           <div className="space-y-0.5 mt-auto">
-            <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest leading-none block">
+            <span className="text-[10px] sm:text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider leading-tight block truncate">
               Mocks Attempted
             </span>
-            <span className="text-[8px] font-bold text-slate-450 dark:text-slate-500 tracking-wider block uppercase">
+            <span className="text-[8px] sm:text-[9px] font-bold text-slate-450 dark:text-slate-500 tracking-wider block uppercase truncate">
               {hasAttempts ? "Synced with database" : "No mock attempts yet"}
             </span>
           </div>
         </div>
 
         {/* KPI Card 2: Average Score */}
-        <div className="p-4 sm:p-5 border border-border bg-card/70 dark:bg-card/40 backdrop-blur-md rounded-xl flex flex-col justify-between h-[120px] hover:scale-[1.02] hover:border-emerald-400/40 transition-all duration-200 shadow-sm relative group overflow-hidden">
-          <div className="flex items-center justify-between">
-            <div className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-650 dark:bg-emerald-500/15 dark:text-emerald-450">
+        <div className="p-3.5 sm:p-5 border border-border bg-card/70 dark:bg-card/40 backdrop-blur-md rounded-xl flex flex-col justify-between min-h-[110px] sm:min-h-[120px] h-auto hover:scale-[1.02] hover:border-emerald-400/40 transition-all duration-200 shadow-sm relative group overflow-hidden">
+          <div className="flex items-center justify-between gap-2">
+            <div className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-650 dark:bg-emerald-500/15 dark:text-emerald-450 shrink-0">
               <Award size={15} />
             </div>
-            <span className="text-2xl font-black tracking-tight text-slate-800 dark:text-white leading-none">
+            <span className="text-xl sm:text-2xl font-black tracking-tight text-slate-800 dark:text-white leading-none min-w-0 text-right truncate">
               {hasAttempts ? `${stats.avgScore}%` : "—"}
             </span>
           </div>
           <div className="space-y-0.5 mt-auto">
-            <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest leading-none block">
+            <span className="text-[10px] sm:text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider leading-tight block truncate">
               Average Score
             </span>
-            <span className="text-[8px] font-bold text-slate-450 dark:text-slate-500 tracking-wider block uppercase">
+            <span className="text-[8px] sm:text-[9px] font-bold text-slate-450 dark:text-slate-500 tracking-wider block uppercase truncate">
               Target: {stats?.targetScore || 85}% Accuracy
             </span>
           </div>
         </div>
 
         {/* KPI Card 3: Time Spent */}
-        <div className="p-4 sm:p-5 border border-border bg-card/70 dark:bg-card/40 backdrop-blur-md rounded-xl flex flex-col justify-between h-[120px] hover:scale-[1.02] hover:border-sky-400/40 transition-all duration-200 shadow-sm relative group overflow-hidden">
-          <div className="flex items-center justify-between">
-            <div className="p-1.5 rounded-lg bg-sky-500/10 text-sky-655 dark:bg-sky-500/15 dark:text-sky-400">
+        <div className="p-3.5 sm:p-5 border border-border bg-card/70 dark:bg-card/40 backdrop-blur-md rounded-xl flex flex-col justify-between min-h-[110px] sm:min-h-[120px] h-auto hover:scale-[1.02] hover:border-sky-400/40 transition-all duration-200 shadow-sm relative group overflow-hidden">
+          <div className="flex items-center justify-between gap-2">
+            <div className="p-1.5 rounded-lg bg-sky-500/10 text-sky-655 dark:bg-sky-500/15 dark:text-sky-400 shrink-0">
               <Clock size={15} />
             </div>
-            <span className="text-2xl font-black tracking-tight text-slate-800 dark:text-white leading-none">
+            <span className="text-xl sm:text-2xl font-black tracking-tight text-slate-800 dark:text-white leading-none min-w-0 text-right truncate">
               {stats?.timeSpent || "0.0 hrs"}
             </span>
           </div>
           <div className="space-y-0.5 mt-auto">
-            <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest leading-none block">
+            <span className="text-[10px] sm:text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider leading-tight block truncate">
               Study Time
             </span>
-            <span className="text-[8px] font-bold text-slate-450 dark:text-slate-500 tracking-wider block uppercase">
+            <span className="text-[8px] sm:text-[9px] font-bold text-slate-450 dark:text-slate-500 tracking-wider block uppercase truncate">
               Total session hours
             </span>
           </div>
         </div>
 
         {/* KPI Card 4: Reward Level */}
-        <div className="p-4 sm:p-5 border border-border bg-card/70 dark:bg-card/40 backdrop-blur-md rounded-xl flex flex-col justify-between h-[120px] hover:scale-[1.02] hover:border-amber-400/40 transition-all duration-200 shadow-sm relative group overflow-hidden">
-          <div className="flex items-center justify-between">
-            <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-650 dark:bg-amber-500/15 dark:text-amber-450">
+        <div className="p-3.5 sm:p-5 border border-border bg-card/70 dark:bg-card/40 backdrop-blur-md rounded-xl flex flex-col justify-between min-h-[110px] sm:min-h-[120px] h-auto hover:scale-[1.02] hover:border-amber-400/40 transition-all duration-200 shadow-sm relative group overflow-hidden">
+          <div className="flex items-center justify-between gap-2">
+            <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-650 dark:bg-amber-500/15 dark:text-amber-450 shrink-0">
               <Trophy size={15} />
             </div>
-            <span className="text-2xl font-black tracking-tight text-slate-800 dark:text-white leading-none">
+            <span className="text-xl sm:text-2xl font-black tracking-tight text-slate-800 dark:text-white leading-none min-w-0 text-right truncate">
               {stats?.xpPoints || 0}
             </span>
           </div>
           <div className="space-y-0.5 mt-auto">
-            <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest leading-none block">
+            <span className="text-[10px] sm:text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider leading-tight block truncate">
               XP Achievements
             </span>
-            <span className="text-[8px] font-bold text-slate-450 dark:text-slate-500 tracking-wider block uppercase">
+            <span className="text-[8px] sm:text-[9px] font-bold text-slate-450 dark:text-slate-500 tracking-wider block uppercase truncate">
               10 XP per correct option
             </span>
           </div>
