@@ -441,7 +441,7 @@ export default function AssessmentPreviewClient({
                 3
               </span>
               <p>
-                <strong className="text-slate-900 dark:text-white">Anti-Cheat Monitoring:</strong> Window blurring, full-screen exits, and clipboard manipulations are logged and monitored in real-time by the Control Room operations team.
+                <strong className="text-slate-900 dark:text-white">Seamless Navigation:</strong> You can navigate freely between questions, use voluntary fullscreen, adjust font sizing, and bookmark questions to review later.
               </p>
             </div>
 

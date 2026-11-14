@@ -1002,6 +1002,27 @@ body::-webkit-scrollbar {
   scrollbar-color: rgba(99, 102, 241, 0.2) transparent;
 }
 
+/* Question Palette Dedicated Internal Scrollbar */
+.palette-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+.palette-scroll::-webkit-scrollbar-track {
+  background: rgba(148, 163, 184, 0.08);
+  border-radius: 9999px;
+}
+.palette-scroll::-webkit-scrollbar-thumb {
+  background: rgba(168, 85, 247, 0.35);
+  border-radius: 9999px;
+}
+.palette-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(168, 85, 247, 0.65);
+}
+.palette-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(168, 85, 247, 0.35) rgba(148, 163, 184, 0.08);
+}
+
+
 /* Animated Conic Gradient Premium Avatar Ring */
 .premium-avatar-spin-ring {
     background: conic-gradient(from 0deg, #3b82f6, #8b5cf6, #ec4899, #06b6d4, #10b981, #3b82f6);
