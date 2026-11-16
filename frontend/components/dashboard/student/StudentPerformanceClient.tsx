@@ -74,12 +74,13 @@ export default function StudentPerformanceClient() {
         return res.json();
       })
       .then((json) => {
-        if (json.status === "success") {
-          setSummary(json.summary);
-          setTests(json.tests.data || []);
-          setWeeklyHours(json.weekly_hours || [0, 0, 0, 0]);
+        const payload = json?.data || json || {};
+        if (json.status === "success" || json.success) {
+          setSummary(payload.summary || null);
+          setTests(payload.tests?.data || payload.tests || payload.sessions || []);
+          setWeeklyHours(payload.weekly_hours || [0, 0, 0, 0]);
         } else {
-          throw new Error(json.message || "Failed to load metrics");
+          throw new Error(json.message || json.error || "Failed to load metrics");
         }
         setLoading(false);
       })

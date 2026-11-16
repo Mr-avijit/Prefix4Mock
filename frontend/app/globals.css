@@ -370,6 +370,14 @@
   }
 }
 
+/* Suppress CSS transition interpolation flicker during theme switches */
+.theme-transitioning,
+.theme-transitioning *,
+.theme-transitioning *::before,
+.theme-transitioning *::after {
+  transition: none !important;
+}
+
 /* Custom Legacy Component classes */
 .glass-card {
   background: rgba(255, 255, 255, 0.95);

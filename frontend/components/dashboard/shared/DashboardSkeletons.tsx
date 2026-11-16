@@ -112,7 +112,7 @@ export function TableSkeleton() {
 
 export function ChartSkeleton() {
   return (
-    <div className="p-6 border border-slate-200/80 dark:border-slate-800/60 rounded-2xl bg-white dark:bg-slate-900/40 space-y-6">
+    <div className="p-4 sm:p-6 border border-slate-200/80 dark:border-slate-800/60 rounded-2xl bg-white dark:bg-slate-900/40 space-y-6 overflow-hidden">
       <div className="flex items-center justify-between">
         <div className="space-y-1.5">
           <Skeleton className="h-5 w-36" />
@@ -121,14 +121,14 @@ export function ChartSkeleton() {
         <Skeleton className="h-8 w-28 rounded-lg" />
       </div>
       {/* Visual Chart Shimmer mock */}
-      <div className="h-60 flex items-end justify-between gap-2 pt-4">
+      <div className="h-60 flex items-end justify-between gap-1 sm:gap-2 pt-4 overflow-hidden">
         {Array.from({ length: 12 }).map((_, i) => {
           // Variable heights to make it look like a real chart
           const heights = ["h-1/4", "h-2/5", "h-1/2", "h-3/5", "h-2/3", "h-4/5", "h-3/4", "h-1/2", "h-2/3", "h-3/5", "h-1/3", "h-3/4"];
           return (
-            <div key={i} className="flex-1 flex flex-col items-center gap-2 h-full justify-end">
+            <div key={i} className="flex-1 flex flex-col items-center gap-1 sm:gap-2 h-full justify-end min-w-0">
               <Skeleton className={`w-full ${heights[i]} rounded-t-lg bg-indigo-200/50 dark:bg-indigo-950/20`} />
-              <Skeleton className="h-3 w-8" />
+              <Skeleton className="h-3 w-4 sm:w-8" />
             </div>
           );
         })}
@@ -139,7 +139,7 @@ export function ChartSkeleton() {
 
 export function ContentSkeleton() {
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 overflow-hidden">
       {/* Header Info */}
       <div className="space-y-2">
         <Skeleton className="h-8 w-48" />
@@ -149,10 +149,10 @@ export function ContentSkeleton() {
       <CardSkeleton />
       {/* Main grids */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="lg:col-span-2">
+        <div className="lg:col-span-2 min-w-0">
           <ChartSkeleton />
         </div>
-        <div>
+        <div className="min-w-0">
           <TableSkeleton />
         </div>
       </div>
@@ -162,7 +162,7 @@ export function ContentSkeleton() {
 
 export function FullPageSkeleton() {
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-x-hidden w-full">
       {/* Sidebar Layout placeholder */}
       <div className="hidden lg:flex w-64 flex-col border-r border-slate-200/80 dark:border-slate-800/60 bg-white dark:bg-slate-900/40 p-5 space-y-6 shrink-0">
         <div className="flex items-center space-x-2">
@@ -180,9 +180,9 @@ export function FullPageSkeleton() {
       </div>
 
       {/* Header & Content Area */}
-      <div className="flex-1 flex flex-col">
+      <div className="flex-1 flex flex-col min-w-0 overflow-x-hidden">
         {/* Header bar placeholder */}
-        <div className="h-16 border-b border-slate-200/80 dark:border-slate-800/60 bg-white/60 dark:bg-slate-900/20 backdrop-blur-md px-6 flex items-center justify-between">
+        <div className="h-16 border-b border-slate-200/80 dark:border-slate-800/60 bg-white/60 dark:bg-slate-900/20 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between">
           <Skeleton className="h-5 w-32" />
           <div className="flex items-center space-x-4">
             <Skeleton className="h-8 w-8 rounded-full" />
@@ -198,7 +198,7 @@ export function FullPageSkeleton() {
         </div>
 
         {/* Content area placeholder */}
-        <main className="flex-1 p-6 md:p-8 w-full">
+        <main className="flex-1 p-4 sm:p-6 md:p-8 w-full min-w-0 overflow-x-hidden">
           <ContentSkeleton />
         </main>
       </div>

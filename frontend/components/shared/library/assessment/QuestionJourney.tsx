@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useRef, useEffect } from "react";
-import { Bookmark, Target, Check, ArrowRight } from "lucide-react";
+import React, { useRef, useEffect, useState } from "react";
+import { Bookmark, Target, ArrowRight, Flag } from "lucide-react";
+import { motion, AnimatePresence } from "framer-motion";
 
 interface QuestionJourneyProps {
   questions: Array<{ id: string }>;
@@ -20,31 +21,32 @@ export default function QuestionJourney({
   visited,
   onSelectQuestion,
 }: QuestionJourneyProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const activeNodeRef = useRef<HTMLButtonElement>(null);
+  const prevIdxRef = useRef(currentIdx);
+  const [navDirection, setNavDirection] = useState<"forward" | "backward" | "none">("none");
 
   const totalQuestions = questions.length;
   const answeredCount = Object.values(answers).filter((a) => a && a.length > 0).length;
   const remainingCount = Math.max(0, totalQuestions - answeredCount);
   const percentComplete = totalQuestions > 0 ? Math.round((answeredCount / totalQuestions) * 100) : 0;
 
-  // Auto-scroll to current node when currentIdx changes
+  // Track forward vs backward navigation direction for smooth motion transitions
   useEffect(() => {
-    if (activeNodeRef.current && containerRef.current) {
-      const container = containerRef.current;
-      const node = activeNodeRef.current;
-      const containerRect = container.getBoundingClientRect();
-      const nodeRect = node.getBoundingClientRect();
-
-      if (nodeRect.left < containerRect.left || nodeRect.right > containerRect.right) {
-        node.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
-      }
+    if (currentIdx > prevIdxRef.current) {
+      setNavDirection("forward");
+    } else if (currentIdx < prevIdxRef.current) {
+      setNavDirection("backward");
+    } else {
+      setNavDirection("none");
     }
+    prevIdxRef.current = currentIdx;
   }, [currentIdx]);
+
+  const hasNextQuestion = currentIdx < totalQuestions - 1;
+  const isFinalQuestion = currentIdx === totalQuestions - 1;
 
   return (
     <div className="rounded-2xl border border-slate-200 dark:border-[#1C2B4A] bg-white dark:bg-[#0E1830] p-4 sm:p-5 shadow-sm transition-colors">
-      {/* Top Header Row */}
+      {/* Top Header Row — Preserved Progress Metrics */}
       <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-[#1C2B4A]/60 gap-2 flex-wrap">
         {/* Left: Progress Label, Badge & Percent */}
         <div className="flex items-center gap-2.5">
@@ -77,82 +79,90 @@ export default function QuestionJourney({
         </div>
       </div>
 
-      {/* Horizontal Journey Nodes & Connectors */}
-      <div
-        ref={containerRef}
-        className="pt-4 flex items-center gap-2 overflow-x-auto no-scrollbar scroll-smooth py-1 px-1"
-        style={{ scrollbarWidth: "none" }}
-      >
-        {questions.map((q, idx) => {
-          const isCurrent = idx === currentIdx;
-          const isAnswered = (answers[q.id] || []).length > 0;
-          const isMarked = Boolean(markedForReview[q.id]);
-          const isVisited = Boolean(visited[q.id]);
-          const isNotAnswered = isVisited && !isAnswered;
+      {/* Centered Two-Question Journey: <Current Question> → <Next Question> */}
+      <div className="pt-4 pb-1 flex items-center justify-center gap-5 sm:gap-7 select-none">
+        {/* Left: Current Question Circle */}
+        <AnimatePresence mode="popLayout" initial={false}>
+          <motion.div
+            key={`current-${currentIdx}`}
+            initial={{ opacity: 0, scale: 0.88, x: navDirection === "backward" ? -14 : 14 }}
+            animate={{ opacity: 1, scale: 1, x: 0 }}
+            exit={{ opacity: 0, scale: 0.88, x: navDirection === "backward" ? 14 : -14 }}
+            transition={{ duration: 0.28, ease: "easeOut" }}
+            className="flex flex-col items-center gap-1.5"
+          >
+            <div
+              className="relative w-11 h-11 sm:w-12 sm:h-12 rounded-full aspect-square flex items-center justify-center text-xs sm:text-sm font-black bg-gradient-to-br from-purple-600 via-indigo-600 to-purple-700 text-white border-2 border-purple-300 shadow-[0_0_20px_rgba(168,85,247,0.55)] cursor-default select-none"
+              title={`Current: Question ${currentIdx + 1}`}
+            >
+              Q{currentIdx + 1}
+            </div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-purple-600 dark:text-purple-400">
+              Current
+            </span>
+          </motion.div>
+        </AnimatePresence>
 
-          // Determine node styling
-          let nodeContent: React.ReactNode = idx + 1;
-          let nodeClasses = "border border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-900/50 hover:border-slate-400";
-          let connectorActive = false;
+        {/* Center: Directional Connector Arrow */}
+        {totalQuestions > 1 && (
+          <motion.div
+            animate={{
+              x: navDirection === "forward" ? [0, 4, 0] : navDirection === "backward" ? [0, -4, 0] : [0, 3, 0],
+            }}
+            transition={{ duration: 1.2, repeat: Infinity, ease: "easeInOut" }}
+            className="flex items-center justify-center px-0.5 mb-5"
+          >
+            <ArrowRight size={20} className="text-purple-500 dark:text-purple-400 stroke-[2.5]" />
+          </motion.div>
+        )}
 
-          if (isCurrent) {
-            nodeClasses =
-              "bg-purple-600 text-white font-extrabold border-2 border-purple-400 ring-4 ring-purple-500/30 shadow-[0_0_15px_rgba(168,85,247,0.45)] scale-105 z-10";
-            connectorActive = true;
-          } else if (isAnswered) {
-            nodeClasses =
-              "bg-emerald-500 dark:bg-emerald-600 text-white font-bold border-2 border-emerald-400 dark:border-emerald-500 shadow-sm shadow-emerald-500/20";
-            nodeContent = <Check size={14} className="stroke-[3]" />;
-            connectorActive = true;
-          } else if (isMarked) {
-            nodeClasses =
-              "bg-purple-500/20 dark:bg-purple-600/25 border-2 border-purple-500 text-purple-600 dark:text-purple-300 font-bold";
-            nodeContent = <Bookmark size={13} className="fill-purple-500" />;
-          } else if (isNotAnswered) {
-            nodeClasses =
-              "border-2 border-dashed border-amber-500 bg-amber-500/10 text-amber-600 dark:text-amber-400 font-bold";
-          }
-
-          return (
-            <React.Fragment key={q.id}>
-              {/* Question Node */}
-              <button
-                ref={isCurrent ? activeNodeRef : null}
-                onClick={() => onSelectQuestion(idx)}
-                title={`Question ${idx + 1}${
-                  isAnswered
-                    ? " (Answered)"
-                    : isMarked
-                    ? " (Marked for Review)"
-                    : isNotAnswered
-                    ? " (Skipped / Not Answered)"
-                    : " (Unvisited)"
-                }`}
-                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-xs shrink-0 transition-all cursor-pointer select-none ${nodeClasses}`}
+        {/* Right: Next Question Circle or End Indicator */}
+        {totalQuestions > 1 && (
+          <AnimatePresence mode="popLayout" initial={false}>
+            {hasNextQuestion ? (
+              <motion.div
+                key={`next-${currentIdx + 1}`}
+                initial={{ opacity: 0, scale: 0.88, x: navDirection === "backward" ? -14 : 14 }}
+                animate={{ opacity: 1, scale: 1, x: 0 }}
+                exit={{ opacity: 0, scale: 0.88, x: navDirection === "backward" ? 14 : -14 }}
+                transition={{ duration: 0.28, ease: "easeOut" }}
+                className="flex flex-col items-center gap-1.5"
               >
-                {nodeContent}
-              </button>
-
-              {/* Directional Connector Arrow (between nodes) */}
-              {idx < totalQuestions - 1 && (
-                <div className="shrink-0 flex items-center justify-center px-0.5">
-                  <ArrowRight
-                    size={12}
-                    className={`transition-colors ${
-                      connectorActive
-                        ? "text-purple-500 dark:text-purple-400"
-                        : isAnswered
-                        ? "text-emerald-500/70"
-                        : "text-slate-300 dark:text-slate-700"
-                    }`}
-                  />
+                <button
+                  type="button"
+                  onClick={() => onSelectQuestion(currentIdx + 1)}
+                  className="w-11 h-11 sm:w-12 sm:h-12 rounded-full aspect-square flex items-center justify-center text-xs sm:text-sm font-bold border-2 border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 text-slate-600 dark:text-slate-300 hover:border-purple-400 hover:text-purple-500 dark:hover:text-purple-300 hover:bg-purple-500/5 transition-all cursor-pointer shadow-xs select-none"
+                  title={`Jump to Next: Question ${currentIdx + 2}`}
+                >
+                  Q{currentIdx + 2}
+                </button>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                  Next
+                </span>
+              </motion.div>
+            ) : isFinalQuestion ? (
+              <motion.div
+                key="end-indicator"
+                initial={{ opacity: 0, scale: 0.88 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.88 }}
+                transition={{ duration: 0.28, ease: "easeOut" }}
+                className="flex flex-col items-center gap-1.5"
+              >
+                <div
+                  className="w-11 h-11 sm:w-12 sm:h-12 rounded-full aspect-square flex items-center justify-center border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-100/70 dark:bg-slate-900/40 text-slate-400 dark:text-slate-500 cursor-default select-none shadow-xs"
+                  title="Final question reached"
+                >
+                  <Flag size={16} className="text-slate-400 dark:text-slate-500" />
                 </div>
-              )}
-            </React.Fragment>
-          );
-        })}
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                  End
+                </span>
+              </motion.div>
+            ) : null}
+          </AnimatePresence>
+        )}
       </div>
     </div>
   );
 }
-

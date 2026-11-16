@@ -135,12 +135,20 @@ export default function MockExecuteClient({ sessionId, role }: MockExecuteClient
           <p className="text-xs text-slate-400">
             This session has expired or timed out. Your answers up to the point of expiry have been saved.
           </p>
-          <button
-            onClick={() => router.push(`/${role}/dashboard`)}
-            className="flex items-center gap-2 mx-auto px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-semibold cursor-pointer"
-          >
-            <ArrowLeft size={13} /> Return to Dashboard
-          </button>
+          <div className="flex items-center justify-center gap-2.5 pt-2">
+            <button
+              onClick={() => router.push(`/${role}/mocks`)}
+              className="flex items-center gap-2 px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-semibold cursor-pointer shadow-md shadow-purple-600/30"
+            >
+              Go to Test Hub
+            </button>
+            <button
+              onClick={() => router.push(`/${role}/dashboard`)}
+              className="flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold cursor-pointer"
+            >
+              Dashboard
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -155,12 +163,20 @@ export default function MockExecuteClient({ sessionId, role }: MockExecuteClient
           </div>
           <h2 className="text-lg font-bold text-white">Test Already Submitted</h2>
           <p className="text-xs text-slate-400">This test has already been completed. View your results in the Test Hub.</p>
-          <button
-            onClick={() => router.push(`/${role}/dashboard`)}
-            className="flex items-center gap-2 mx-auto px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold cursor-pointer"
-          >
-            <ArrowLeft size={13} /> Go to Dashboard
-          </button>
+          <div className="flex items-center justify-center gap-2.5 pt-2">
+            <button
+              onClick={() => router.push(`/${role}/mocks`)}
+              className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold cursor-pointer shadow-md shadow-indigo-600/30"
+            >
+              Go to Test Hub
+            </button>
+            <button
+              onClick={() => router.push(`/${role}/dashboard`)}
+              className="flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold cursor-pointer"
+            >
+              Dashboard
+            </button>
+          </div>
         </div>
       </div>
     );

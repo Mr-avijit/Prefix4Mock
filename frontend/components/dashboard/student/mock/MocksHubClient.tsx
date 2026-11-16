@@ -241,44 +241,13 @@ export default function MocksHubClient({ role = "student" }: MocksHubClientProps
 
   return (
     <div className="space-y-6">
-      {/* Top Banner */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-6 rounded-2xl border border-slate-200/50 dark:border-slate-800/50 bg-white dark:bg-card/40 backdrop-blur-md">
-        <div className="space-y-1">
-          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
-            <BookOpen className="text-indigo-500" size={20} />
-            Assessment Center & Live Sessions
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Participate in timed Mock Exams, fast-paced Quiz Sessions, or configure custom practice sets.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            onClick={() => handleOpenMockModal("mock")}
-            className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer transition-all hover:scale-[1.02]"
-          >
-            <Play size={13} className="fill-white" />
-            Mock Exams
-          </button>
-          <button
-            onClick={() => handleOpenMockModal("quiz")}
-            className="flex items-center gap-2 px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer transition-all hover:scale-[1.02]"
-          >
-            <Sparkles size={13} />
-            Quiz Sessions
-          </button>
-          <button
-            onClick={() => handleOpenMockModal("open")}
-            className="flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer transition-all hover:scale-[1.02]"
-          >
-            <Shuffle size={13} />
-            Open Practice
-          </button>
-        </div>
-      </div>
-
-      <TestHubClient />
+      {/* Integrated Assessment Center Header & Test Hub */}
+      <TestHubClient
+        role={role}
+        onOpenMock={() => handleOpenMockModal("mock")}
+        onOpenQuiz={() => handleOpenMockModal("quiz")}
+        onOpenPractice={() => handleOpenMockModal("open")}
+      />
 
       {/* Main Execution / Discovery Modal */}
       {showMockModal && (

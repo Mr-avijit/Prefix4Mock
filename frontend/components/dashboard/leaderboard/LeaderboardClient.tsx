@@ -63,10 +63,34 @@ export default function LeaderboardClient({ role }: LeaderboardClientProps) {
         return res.json();
       })
       .then((json) => {
-        if (json.success) {
-          setEntries(json.entries || []);
-          setCurrentUser(json.currentUser || null);
-          setTotal(json.total || 0);
+        const payload = json?.data || json || {};
+        if (json.success || json.status === "success" || payload.entries) {
+          const rawEntries = Array.isArray(payload.entries) ? payload.entries : [];
+          const normalized = rawEntries.map((e: any) => ({
+            ...e,
+            avatar_url: e.avatar_url || e.avatarUrl || null,
+            score: e.score !== undefined ? e.score : (e.averagePercentage ?? 0),
+            accuracy: e.accuracy !== undefined ? e.accuracy : (e.averagePercentage ?? 0),
+            attempts: e.attempts !== undefined ? e.attempts : (e.attemptsCount ?? 0),
+            trend: e.trend || "—",
+          }));
+          setEntries(normalized);
+
+          const cu = payload.currentUser || null;
+          if (cu) {
+            setCurrentUser({
+              ...cu,
+              avatar_url: cu.avatar_url || cu.avatarUrl || null,
+              score: cu.score !== undefined ? cu.score : (cu.averagePercentage ?? 0),
+              accuracy: cu.accuracy !== undefined ? cu.accuracy : (cu.averagePercentage ?? 0),
+              attempts: cu.attempts !== undefined ? cu.attempts : (cu.attemptsCount ?? 0),
+              trend: cu.trend || "—",
+            });
+          } else {
+            setCurrentUser(null);
+          }
+
+          setTotal(payload.total || normalized.length);
         } else {
           throw new Error(json.error || "Failed to load rankings");
         }
@@ -344,13 +368,13 @@ export default function LeaderboardClient({ role }: LeaderboardClientProps) {
                 </div>
                 <div className="flex flex-col items-center">
                   <span className={`text-[10px] font-black px-2 py-0.5 rounded-lg ${
-                    currentUser.trend.includes("↑")
+                    (currentUser.trend || "").includes("↑")
                       ? "bg-emerald-500/10 text-emerald-450"
-                      : currentUser.trend.includes("↓")
+                      : (currentUser.trend || "").includes("↓")
                         ? "bg-rose-500/10 text-rose-455"
                         : "bg-slate-800 text-slate-400"
                   }`}>
-                    {currentUser.trend}
+                    {currentUser.trend || "—"}
                   </span>
                   <span className="text-[8px] text-slate-500 uppercase mt-0.5">Trend</span>
                 </div>
@@ -431,13 +455,13 @@ export default function LeaderboardClient({ role }: LeaderboardClientProps) {
                         <td className="py-3.5 px-4 text-center text-slate-400">{row.attempts}</td>
                         <td className="py-3.5 px-4 text-center">
                           <span className={`text-[9px] font-black px-2 py-0.5 rounded-lg ${
-                            row.trend.includes("↑")
+                            (row.trend || "").includes("↑")
                               ? "bg-emerald-500/10 text-emerald-450"
-                              : row.trend.includes("↓")
+                              : (row.trend || "").includes("↓")
                                 ? "bg-rose-500/10 text-rose-455"
                                 : "bg-slate-850 text-slate-400"
                           }`}>
-                            {row.trend}
+                            {row.trend || "—"}
                           </span>
                         </td>
                       </tr>
@@ -475,13 +499,13 @@ export default function LeaderboardClient({ role }: LeaderboardClientProps) {
                         </span>
                       </div>
                       <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-md ${
-                        row.trend.includes("↑")
+                        (row.trend || "").includes("↑")
                           ? "bg-emerald-500/10 text-emerald-450"
-                          : row.trend.includes("↓")
+                          : (row.trend || "").includes("↓")
                             ? "bg-rose-500/10 text-rose-455"
                             : "bg-slate-850 text-slate-400"
                       }`}>
-                        {row.trend}
+                        {row.trend || "—"}
                       </span>
                     </div>
 

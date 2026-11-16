@@ -89,27 +89,37 @@ export class StudentController {
         logger.error("[StudentController.getDashboardSummary] Entitlement error:", e.message);
       }
 
-      // 2. Completed mocks count
-      const countRes = await query<{ count: number }>(
-        `SELECT count(*)::int as count 
-         FROM public.test_sessions 
-         WHERE user_id = $1 AND status IN ('submitted', 'force_submitted')`,
+      // 2. Completed sessions count (including all terminal states: submitted, force_submitted, expired)
+      const countRes = await query<{ count: number; quizzes: number; practice: number; mocks: number }>(
+        `SELECT 
+           COUNT(*)::int as count,
+           COUNT(CASE WHEN ts.mock_session_type = 'quiz' OR m.session_type = 'quiz' THEN 1 END)::int as quizzes,
+           COUNT(CASE WHEN ts.mock_session_type IN ('open', 'practice') THEN 1 END)::int as practice,
+           COUNT(CASE WHEN (ts.mock_session_type IS NULL OR ts.mock_session_type IN ('mock', 'live')) AND (m.session_type IS NULL OR m.session_type != 'quiz') THEN 1 END)::int as mocks
+         FROM public.test_sessions ts
+         LEFT JOIN public.mocks m ON ts.mock_id = m.id
+         WHERE ts.user_id = $1 AND ts.status IN ('submitted', 'force_submitted', 'expired')`,
         [userId]
       );
       const completedCount = countRes.rows[0]?.count || 0;
+      const quizzesCount = countRes.rows[0]?.quizzes || 0;
+      const practiceCount = countRes.rows[0]?.practice || 0;
+      const mocksCount = countRes.rows[0]?.mocks || 0;
 
-      // 3. Average score & correct answers
+      // 3. Average score & correct answers across all completed sessions
       const resultsRes = await query<{
         score: number;
         total_marks: number;
+        tr_total_marks: number;
+        total_questions: number;
         percentage: number;
         correct_answers: number;
       }>(
-        `SELECT ts.score, m.total_marks, tr.percentage, tr.correct_answers
+        `SELECT ts.score, m.total_marks, tr.total_marks as tr_total_marks, tr.total_questions, tr.percentage, tr.correct_answers
          FROM public.test_sessions ts
          LEFT JOIN public.mocks m ON ts.mock_id = m.id
          LEFT JOIN public.test_results tr ON tr.session_id = ts.id
-         WHERE ts.user_id = $1 AND ts.status IN ('submitted', 'force_submitted')`,
+         WHERE ts.user_id = $1 AND ts.status IN ('submitted', 'force_submitted', 'expired')`,
         [userId]
       );
 
@@ -120,11 +130,12 @@ export class StudentController {
       if (resultsRes.rows.length > 0) {
         let sumPercentage = 0;
         resultsRes.rows.forEach((r) => {
+          const effectiveTotalMarks = Number(r.tr_total_marks || r.total_marks || (Number(r.total_questions || 0) * 1.0) || 0);
           const pct =
             r.percentage != null
               ? Number(r.percentage)
-              : r.total_marks
-              ? (Number(r.score || 0) / Number(r.total_marks)) * 100
+              : effectiveTotalMarks > 0
+              ? (Number(r.score || 0) / effectiveTotalMarks) * 100
               : 0;
           sumPercentage += pct;
           totalCorrectAnswers += Number(r.correct_answers || 0);
@@ -139,7 +150,7 @@ export class StudentController {
       const timeRes = await query<{ total_seconds: number }>(
         `SELECT COALESCE(SUM(time_spent_seconds), 0)::int as total_seconds
          FROM public.test_sessions
-         WHERE user_id = $1`,
+         WHERE user_id = $1 AND status IN ('submitted', 'force_submitted', 'expired')`,
         [userId]
       );
       const totalSeconds = timeRes.rows[0]?.total_seconds || 0;
@@ -147,30 +158,66 @@ export class StudentController {
       const xpPoints = totalCorrectAnswers * 10 + completedCount * 50;
       const streakDays = await StudentController.getStreakDays(userId);
 
-      // 5. Score progression (last 6 completed)
+      // 5. Score progression (last 6 completed, chronologically oldest to newest)
       const progressionRes = await query<{
         id: string;
         submitted_at: string;
+        started_at: string;
         title: string;
         mock_code: string;
+        mock_session_type: string;
+        attempt_number: number;
         percentage: number;
+        score: number;
+        tr_total_marks: number;
+        mock_total_marks: number;
       }>(
-        `SELECT ts.id, ts.submitted_at, m.title, m.mock_code, tr.percentage
-         FROM public.test_sessions ts
-         LEFT JOIN public.mocks m ON ts.mock_id = m.id
-         LEFT JOIN public.test_results tr ON tr.session_id = ts.id
-         WHERE ts.user_id = $1 AND ts.status IN ('submitted', 'force_submitted')
-         ORDER BY ts.submitted_at ASC
-         LIMIT 6`,
+        `SELECT * FROM (
+           SELECT ts.id, ts.submitted_at, ts.started_at, m.title, m.mock_code, ts.mock_session_type, ts.attempt_number, tr.percentage, ts.score, tr.total_marks as tr_total_marks, m.total_marks as mock_total_marks
+           FROM public.test_sessions ts
+           LEFT JOIN public.mocks m ON ts.mock_id = m.id
+           LEFT JOIN public.test_results tr ON tr.session_id = ts.id
+           WHERE ts.user_id = $1 AND ts.status IN ('submitted', 'force_submitted', 'expired')
+           ORDER BY COALESCE(ts.submitted_at, ts.started_at) DESC, ts.id DESC
+           LIMIT 6
+         ) sub
+         ORDER BY COALESCE(submitted_at, started_at) ASC, id ASC`,
         [userId]
       );
 
-      const scoreProgression = progressionRes.rows.map((att, idx) => ({
-        label: att.mock_code || `Mock #${idx + 1}`,
-        title: att.title || "Mock Assessment",
-        score: Math.round(Number(att.percentage || 0)),
-        date: att.submitted_at ? new Date(att.submitted_at).toLocaleDateString() : "",
-      }));
+      // Count occurrences of each title to distinguish repeat attempts cleanly
+      const titleCounts: Record<string, number> = {};
+      progressionRes.rows.forEach((r) => {
+        const rawTitle = r.title?.trim() || (r.mock_session_type === "open" ? "Customized Practice" : "Mock Assessment");
+        titleCounts[rawTitle] = (titleCounts[rawTitle] || 0) + 1;
+      });
+
+      const titleSeenTracker: Record<string, number> = {};
+      const scoreProgression = progressionRes.rows.map((att, idx) => {
+        const effMarks = Number(att.tr_total_marks || att.mock_total_marks || 0);
+        const pct = att.percentage != null ? Number(att.percentage) : effMarks > 0 ? (Number(att.score || 0) / effMarks) * 100 : 0;
+        
+        const fullTitle = att.title?.trim() || (att.mock_session_type === "open" ? "Customized Practice" : "Mock Assessment");
+        titleSeenTracker[fullTitle] = (titleSeenTracker[fullTitle] || 0) + 1;
+        const currentAttemptNum = att.attempt_number || titleSeenTracker[fullTitle];
+        const isDuplicateTitle = (titleCounts[fullTitle] || 0) > 1;
+
+        // Human-readable chart label without exposing session IDs, UUIDs, or internal codes
+        const label = isDuplicateTitle
+          ? `${fullTitle} (#${currentAttemptNum})`
+          : fullTitle;
+
+        const effectiveDate = att.submitted_at || att.started_at;
+        return {
+          label,
+          title: fullTitle,
+          attemptNumber: currentAttemptNum,
+          score: Math.round(pct),
+          accuracy: Math.round(pct),
+          date: effectiveDate ? new Date(effectiveDate).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "",
+          dateTime: effectiveDate ? new Date(effectiveDate).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "",
+        };
+      });
 
       // 6. Weak areas breakdown (from subject performance if table exists, safe fallback)
       let weakAreas: any[] = [];
@@ -211,6 +258,10 @@ export class StudentController {
 
       const stats = {
         mocksTaken: completedCount,
+        pureMocksTaken: mocksCount,
+        quizzesTaken: quizzesCount,
+        practiceTaken: practiceCount,
+        totalCompleted: completedCount,
         avgScore,
         timeSpent: `${hrs} hrs`,
         xpPoints,
@@ -231,10 +282,20 @@ export class StudentController {
         schedule,
         kpis: {
           mocksCompleted: completedCount,
+          pureMocksCompleted: mocksCount,
+          quizzesCompleted: quizzesCount,
+          practiceCompleted: practiceCount,
+          totalCompleted: completedCount,
           averageScore: avgScore,
           studyHours: hrs,
           xpPoints,
           streakDays,
+        },
+        attemptAnalytics: {
+          mockAttempts: mocksCount,
+          quizAttempts: quizzesCount,
+          practiceAttempts: practiceCount,
+          totalAttempts: completedCount,
         },
         scoreProgression,
         weakAreas,
@@ -286,32 +347,40 @@ export class StudentController {
         .from("test_sessions")
         .select("user_id, score, accuracy, test_results(percentage, correct_answers)")
         .in("user_id", studentUserIds)
-        .in("status", ["submitted", "force_submitted"]);
+        .in("status", ["submitted", "force_submitted", "expired"]);
 
-      const statsMap = new Map<string, { totalScore: number; attempts: number; totalPct: number }>();
+      const statsMap = new Map<string, { totalScore: number; attempts: number; totalPct: number; totalAccuracy: number }>();
       (sessions || []).forEach((s: any) => {
         const tr = Array.isArray(s.test_results) ? s.test_results[0] : s.test_results;
-        const cur = statsMap.get(s.user_id) || { totalScore: 0, attempts: 0, totalPct: 0 };
+        const cur = statsMap.get(s.user_id) || { totalScore: 0, attempts: 0, totalPct: 0, totalAccuracy: 0 };
         cur.totalScore += Number(s.score || 0);
         cur.totalPct += Number(tr?.percentage || 0);
+        cur.totalAccuracy += Number(s.accuracy || tr?.percentage || 0);
         cur.attempts++;
         statsMap.set(s.user_id, cur);
       });
 
       const entries = (profiles || []).map((p: any) => {
-        const stat = statsMap.get(p.user_id) || { totalScore: 0, attempts: 0, totalPct: 0 };
+        const stat = statsMap.get(p.user_id) || { totalScore: 0, attempts: 0, totalPct: 0, totalAccuracy: 0 };
         const avgPct = stat.attempts > 0 ? Number((stat.totalPct / stat.attempts).toFixed(1)) : 0;
+        const avgAcc = stat.attempts > 0 ? Number((stat.totalAccuracy / stat.attempts).toFixed(1)) : 0;
         return {
           userId: p.user_id,
           name: p.display_name || `${p.first_name || ""} ${p.last_name || ""}`.trim() || "Student",
           avatarUrl: p.avatar_url,
-          totalScore: stat.totalScore,
-          attemptsCount: stat.attempts,
+          avatar_url: p.avatar_url,
+          totalScore: Number(stat.totalScore.toFixed(1)),
+          score: avgPct,
           averagePercentage: avgPct,
+          accuracy: avgAcc,
+          attempts: stat.attempts,
+          attemptsCount: stat.attempts,
+          trend: "—",
+          diffAbove: null,
         };
       });
 
-      entries.sort((a, b) => b.totalScore - a.totalScore || b.averagePercentage - a.averagePercentage);
+      entries.sort((a, b) => b.totalScore - a.totalScore || b.averagePercentage - a.averagePercentage || b.accuracy - a.accuracy || a.name.localeCompare(b.name));
 
       const ranked = entries.map((e, idx) => ({ ...e, rank: idx + 1 }));
       const paginated = ranked.slice(offset, offset + limit);
@@ -341,7 +410,7 @@ export class StudentController {
       }
       const adminClient = getAdminClient();
       const page = Math.max(1, parseInt((req.query.page as string) || "1", 10));
-      const limit = Math.min(25, Math.max(1, parseInt((req.query.limit as string) || "10", 10)));
+      const limit = Math.min(1000, Math.max(1, parseInt((req.query.limit as string) || "25", 10)));
       const offset = (page - 1) * limit;
 
       const { data: sessions, count, error } = await adminClient
@@ -357,7 +426,7 @@ export class StudentController {
           accuracy,
           time_spent_seconds,
           attempt_number,
-          mocks(title, mock_code, total_marks, duration_seconds),
+          mocks(title, mock_code, total_marks, duration_seconds, subjects(name)),
           test_results(id, percentage, correct_answers, incorrect_answers, unanswered_questions)
         `, { count: "exact" })
         .eq("user_id", req.user.id)
@@ -370,8 +439,67 @@ export class StudentController {
         return;
       }
 
+      const mappedTests = (sessions || []).map((s: any) => {
+        const tr = Array.isArray(s.test_results) ? s.test_results[0] : s.test_results;
+        const mock = Array.isArray(s.mocks) ? s.mocks[0] : s.mocks;
+        const subject = Array.isArray(mock?.subjects) ? mock?.subjects[0] : mock?.subjects;
+        const scorePct = tr?.percentage !== undefined && tr?.percentage !== null 
+          ? Number(tr.percentage) 
+          : (s.score !== undefined && s.score !== null ? Number(s.score) : 0);
+        const accuracyPct = s.accuracy !== undefined && s.accuracy !== null 
+          ? Number(s.accuracy) 
+          : scorePct;
+        const durationMins = Math.round((Number(s.time_spent_seconds) || 0) / 60);
+
+        return {
+          id: s.id,
+          test_name: mock?.title || "Assessment",
+          completed_at: s.submitted_at || s.started_at,
+          score_pct: scorePct,
+          accuracy: accuracyPct,
+          duration_mins: durationMins,
+          estimated_rank: "—",
+          subject: subject?.name || "General Awareness",
+          status: scorePct >= 40 ? "passed" : "completed",
+          correct_answers: tr?.correct_answers || 0,
+          incorrect_answers: tr?.incorrect_answers || 0,
+          unanswered_questions: tr?.unanswered_questions || 0,
+          total_marks: mock?.total_marks || 0,
+          mock_session_type: s.mock_session_type,
+        };
+      });
+
+      const totalCompleted = mappedTests.length;
+      const sumScore = mappedTests.reduce((acc, t) => acc + t.score_pct, 0);
+      const sumAccuracy = mappedTests.reduce((acc, t) => acc + t.accuracy, 0);
+      const totalMinutes = mappedTests.reduce((acc, t) => acc + t.duration_mins, 0);
+      const avgScore = totalCompleted > 0 ? Math.round(sumScore / totalCompleted) : 0;
+      const avgAccuracy = totalCompleted > 0 ? Math.round(sumAccuracy / totalCompleted) : 0;
+      const totalHours = Math.round((totalMinutes / 60) * 10) / 10;
+
+      const now = Date.now();
+      const weekMs = 7 * 24 * 60 * 60 * 1000;
+      const weeklyHours = [0, 0, 0, 0];
+      mappedTests.forEach((t) => {
+        const testTime = new Date(t.completed_at).getTime();
+        const diffWeeks = Math.floor((now - testTime) / weekMs);
+        if (diffWeeks >= 0 && diffWeeks < 4) {
+          weeklyHours[3 - diffWeeks] += Math.round((t.duration_mins / 60) * 10) / 10;
+        }
+      });
+
+      const summary = {
+        total_tests: totalCompleted,
+        avg_score: avgScore,
+        avg_accuracy: avgAccuracy,
+        total_study_hours: totalHours,
+      };
+
       sendSuccess(res, {
         sessions: sessions || [],
+        tests: { data: mappedTests },
+        summary,
+        weekly_hours: weeklyHours,
         total: count || 0,
         page,
         limit,
@@ -992,6 +1120,27 @@ export class StudentController {
       }
 
       if (!["active", "created"].includes(session.status)) {
+        if (["submitted", "force_submitted"].includes(session.status)) {
+          // Idempotent recovery: session already submitted, return existing result
+          const { data: existingResult } = await adminClient
+            .from("test_results")
+            .select("id, total_questions, attempted_questions, correct_answers, incorrect_answers, unanswered_questions, total_marks, score, percentage, accuracy")
+            .eq("session_id", sessionId)
+            .maybeSingle();
+
+          sendSuccess(res, {
+            resultId: existingResult?.id || null,
+            sessionId,
+            score: existingResult?.score ?? 0,
+            percentage: existingResult?.percentage ?? 0,
+            accuracy: existingResult?.accuracy ?? 0,
+            correctAnswers: existingResult?.correct_answers ?? 0,
+            incorrectAnswers: existingResult?.incorrect_answers ?? 0,
+            unansweredQuestions: existingResult?.unanswered_questions ?? 0,
+            alreadySubmitted: true,
+          }, "Mock already submitted");
+          return;
+        }
         sendError(res, "Exam session is not active", 400);
         return;
       }
@@ -1186,56 +1335,192 @@ export class StudentController {
         sendError(res, "Unauthorized", 401);
         return;
       }
-      const adminClient = getAdminClient();
+      const userId = req.user.id;
       const page = Math.max(1, parseInt((req.query.page as string) || "1", 10));
-      const limit = Math.min(25, Math.max(1, parseInt((req.query.limit as string) || "10", 10)));
+      const limit = Math.min(100, Math.max(1, parseInt((req.query.limit as string) || (req.query.pageSize as string) || "10", 10)));
       const offset = (page - 1) * limit;
 
-      const { data: sessions, error, count } = await adminClient
-        .from("test_sessions")
-        .select(`
-          id,
-          mock_id,
-          mock_session_type,
-          status,
-          started_at,
-          submitted_at,
-          score,
-          accuracy,
-          time_spent_seconds,
-          time_limit_seconds,
-          attempt_number,
-          wizard_state,
-          mock:mocks(id, title, mock_code, duration_seconds, total_marks),
-          result:test_results(
-            id,
-            total_questions,
-            attempted_questions,
-            correct_answers,
-            incorrect_answers,
-            unanswered_questions,
-            total_marks,
-            score,
-            percentage,
-            accuracy
-          )
-        `, { count: "exact" })
-        .eq("user_id", req.user.id)
-        .in("status", ["submitted", "expired", "force_submitted"])
-        .order("created_at", { ascending: false })
-        .range(offset, offset + limit - 1);
+      const sortBy = ((req.query.sortBy as string) || "recent").toLowerCase();
+      const category = ((req.query.category as string) || "all").toLowerCase();
+      const status = ((req.query.status as string) || "all").toLowerCase();
+      const search = ((req.query.search as string) || "").trim();
 
-      if (error) {
-        sendError(res, error.message, 500);
-        return;
+      // 1. Authoritative Lifetime Summary Metrics across all user attempts
+      const summaryRes = await query<{
+        total_attempts: number;
+        mocks_completed: number;
+        quizzes_completed: number;
+        practice_completed: number;
+      }>(
+        `SELECT 
+           COUNT(*)::int as total_attempts,
+           COUNT(CASE WHEN (ts.mock_session_type IS NULL OR ts.mock_session_type IN ('mock', 'live')) AND (m.session_type IS NULL OR m.session_type != 'quiz') THEN 1 END)::int as mocks_completed,
+           COUNT(CASE WHEN ts.mock_session_type = 'quiz' OR m.session_type = 'quiz' THEN 1 END)::int as quizzes_completed,
+           COUNT(CASE WHEN ts.mock_session_type IN ('open', 'practice') THEN 1 END)::int as practice_completed
+         FROM public.test_sessions ts
+         LEFT JOIN public.mocks m ON ts.mock_id = m.id
+         WHERE ts.user_id = $1 AND ts.status IN ('submitted', 'force_submitted', 'expired')`,
+        [userId]
+      );
+
+      const summary = {
+        totalAttempts: summaryRes.rows[0]?.total_attempts || 0,
+        mocksCompleted: summaryRes.rows[0]?.mocks_completed || 0,
+        quizzesCompleted: summaryRes.rows[0]?.quizzes_completed || 0,
+        practiceCompleted: summaryRes.rows[0]?.practice_completed || 0,
+      };
+
+      // 2. Build filtered and paginated query
+      const whereClauses: string[] = [
+        "ts.user_id = $1",
+        "ts.status IN ('submitted', 'force_submitted', 'expired')"
+      ];
+      const params: any[] = [userId];
+
+      // Category filter
+      if (category === "mock") {
+        whereClauses.push("(ts.mock_session_type IS NULL OR ts.mock_session_type IN ('mock', 'live')) AND (m.session_type IS NULL OR m.session_type != 'quiz')");
+      } else if (category === "quiz") {
+        whereClauses.push("(ts.mock_session_type = 'quiz' OR m.session_type = 'quiz')");
+      } else if (category === "practice") {
+        whereClauses.push("ts.mock_session_type IN ('open', 'practice')");
       }
 
+      // Status filter
+      if (status === "completed") {
+        whereClauses.push("ts.status IN ('submitted', 'force_submitted')");
+      } else if (status === "expired") {
+        whereClauses.push("ts.status = 'expired'");
+      }
+
+      // Search filter
+      if (search) {
+        params.push(`%${search}%`);
+        const searchIdx = params.length;
+        whereClauses.push(`(m.title ILIKE $${searchIdx} OR m.mock_code ILIKE $${searchIdx})`);
+      }
+
+      // Order By
+      let orderBySql = "COALESCE(ts.submitted_at, ts.started_at) DESC, ts.id DESC";
+      if (sortBy === "oldest") {
+        orderBySql = "COALESCE(ts.submitted_at, ts.started_at) ASC, ts.id ASC";
+      } else if (sortBy === "score_high") {
+        orderBySql = "COALESCE(ts.score, tr.score, 0) DESC, COALESCE(ts.submitted_at, ts.started_at) DESC, ts.id DESC";
+      } else if (sortBy === "score_low") {
+        orderBySql = "COALESCE(ts.score, tr.score, 0) ASC, COALESCE(ts.submitted_at, ts.started_at) DESC, ts.id DESC";
+      }
+
+      // Pagination params
+      params.push(limit);
+      const limitIdx = params.length;
+      params.push(offset);
+      const offsetIdx = params.length;
+
+      const sql = `
+        SELECT 
+          ts.id,
+          ts.mock_id,
+          ts.mock_session_type,
+          ts.status,
+          ts.started_at,
+          ts.submitted_at,
+          ts.score,
+          ts.accuracy,
+          ts.time_spent_seconds,
+          ts.attempt_number,
+          ts.wizard_state,
+          m.title as mock_title,
+          m.mock_code,
+          m.session_type as mock_session_type_def,
+          m.duration_seconds as mock_duration_seconds,
+          m.total_marks as mock_total_marks,
+          tr.id as result_id,
+          tr.total_questions,
+          tr.attempted_questions,
+          tr.correct_answers,
+          tr.incorrect_answers,
+          tr.unanswered_questions,
+          tr.total_marks as tr_total_marks,
+          tr.score as result_score,
+          tr.percentage as result_percentage,
+          tr.accuracy as result_accuracy,
+          COUNT(*) OVER()::int as total_filtered_count
+        FROM public.test_sessions ts
+        LEFT JOIN public.mocks m ON ts.mock_id = m.id
+        LEFT JOIN public.test_results tr ON tr.session_id = ts.id
+        WHERE ${whereClauses.join(" AND ")}
+        ORDER BY ${orderBySql}
+        LIMIT $${limitIdx} OFFSET $${offsetIdx}
+      `;
+
+      const listRes = await query(sql, params);
+      const totalFilteredCount = listRes.rows[0]?.total_filtered_count || 0;
+
+      const items = listRes.rows.map((r: any) => {
+        const totalQ = Number(r.total_questions || 0);
+
+        let effectiveTotalMarks = Number(r.tr_total_marks || 0);
+        if (effectiveTotalMarks <= 0) {
+          effectiveTotalMarks = Number(r.mock_total_marks || 0);
+        }
+        if (effectiveTotalMarks <= 1 && totalQ > 1) {
+          effectiveTotalMarks = totalQ * 1.0;
+        }
+
+        const isQuiz = r.mock_session_type === "quiz" || r.mock_session_type_def === "quiz";
+        const isPractice = r.mock_session_type === "open" || r.mock_session_type === "practice";
+        const cat: "mock" | "quiz" | "practice" = isQuiz ? "quiz" : isPractice ? "practice" : "mock";
+
+        const pct = r.result_percentage != null
+          ? Number(r.result_percentage)
+          : effectiveTotalMarks > 0 && r.score != null
+          ? (Number(r.score) / effectiveTotalMarks) * 100
+          : 0;
+
+        return {
+          sessionId: r.id,
+          testName: r.mock_title || (isPractice ? "Customized Practice" : isQuiz ? "Quiz Session" : "Mock Assessment"),
+          sessionType: r.mock_session_type || "live",
+          category: cat,
+          status: r.status,
+          startedAt: r.started_at,
+          submittedAt: r.submitted_at,
+          score: r.score != null ? Number(r.score) : (r.result_score != null ? Number(r.result_score) : null),
+          totalMarks: effectiveTotalMarks,
+          percentage: pct != null ? Number(pct.toFixed(1)) : null,
+          accuracy: r.accuracy != null ? Number(r.accuracy) : (r.result_accuracy != null ? Number(r.result_accuracy) : 0),
+          totalQuestions: totalQ,
+          attemptedQuestions: r.attempted_questions || 0,
+          correctAnswers: r.correct_answers || 0,
+          incorrectAnswers: r.incorrect_answers || 0,
+          unansweredQuestions: r.unanswered_questions || 0,
+          timeSpentSeconds: r.time_spent_seconds,
+          wizardState: r.wizard_state,
+          attemptNumber: r.attempt_number || 1,
+        };
+      });
+
+      const totalPages = Math.max(1, Math.ceil(totalFilteredCount / limit));
+
       sendSuccess(res, {
-        sessions: sessions || [],
-        total: count || 0,
+        items,
         page,
+        pageSize: limit,
+        totalItems: totalFilteredCount,
+        totalPages,
+        summary,
+        // Backward compatibility
+        sessions: items,
+        total: totalFilteredCount,
         limit,
-        totalPages: Math.ceil((count || 0) / limit),
+        pagination: {
+          total: totalFilteredCount,
+          totalItems: totalFilteredCount,
+          page,
+          pageSize: limit,
+          limit,
+          totalPages,
+        },
       });
     } catch (err: any) {
       logger.error("[getMockHistory] Error:", err.message || err);
@@ -1248,7 +1533,7 @@ export class StudentController {
    */
   static async getMockHistorySession(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
-      if (!req.user) {
+      if (!req.user || !req.user.id) {
         sendError(res, "Unauthorized", 401);
         return;
       }
@@ -1257,12 +1542,19 @@ export class StudentController {
 
       const { data: session } = await adminClient
         .from("test_sessions")
-        .select("id, user_id, mock_id, mock_session_type, question_ids, question_timings, wizard_state, answers_snapshot, started_at, submitted_at")
+        .select("id, user_id, mock_id, mock_session_type, question_ids, question_timings, wizard_state, answers_snapshot, started_at, submitted_at, status")
         .eq("id", sessionId)
         .maybeSingle();
 
       if (!session || session.user_id !== req.user.id) {
         sendError(res, "Session not found or unauthorized", 404);
+        return;
+      }
+
+      // Security check: Only allow answer-key review after the session reaches an authorized terminal state
+      const terminalStatuses = ["completed", "submitted", "force_submitted", "expired"];
+      if (!terminalStatuses.includes(session.status)) {
+        sendError(res, "Assessment review is only available after submission or expiration.", 403);
         return;
       }
 
@@ -1276,6 +1568,8 @@ export class StudentController {
           .eq("mock_id", session.mock_id)
           .order("question_order", { ascending: true });
         questionIds = (mq || []).map((r: any) => r.question_id);
+      } else if (session.question_ids && Array.isArray(session.question_ids)) {
+        questionIds = session.question_ids as string[];
       }
 
       if (questionIds.length === 0) {
@@ -1283,17 +1577,38 @@ export class StudentController {
         return;
       }
 
-      const { data: questions } = await adminClient.from("questions").select("id, statement, statement_html").in("id", questionIds);
-      const { data: options } = await adminClient.from("question_options").select("id, question_id, option_key, option_text, is_correct, sort_order").in("question_id", questionIds);
+      // 1. Fetch questions with statement, explanation, marks, negative_marks
+      const { data: questions } = await adminClient
+        .from("questions")
+        .select("id, statement, statement_html, explanation, marks, negative_marks")
+        .in("id", questionIds);
+
+      // 2. Fetch options ordered by sort_order
+      const { data: options } = await adminClient
+        .from("question_options")
+        .select("id, question_id, option_key, option_text, option_html, is_correct, sort_order")
+        .in("question_id", questionIds)
+        .order("sort_order", { ascending: true });
+
+      // 3. Fetch authoritative user test answers
       const { data: userAnswers } = await adminClient
         .from("test_answers")
-        .select("question_id, selected_option_ids, time_spent_seconds, is_correct, marks_awarded")
-        .eq("session_id", sessionId);
+        .select("question_id, selected_option_ids, time_spent_seconds, is_correct, marks_awarded, answered_at")
+        .eq("session_id", sessionId)
+        .order("answered_at", { ascending: true });
 
       const optionsByQ: Record<string, any[]> = {};
       (options || []).forEach((opt: any) => {
         if (!optionsByQ[opt.question_id]) optionsByQ[opt.question_id] = [];
-        optionsByQ[opt.question_id].push(opt);
+        optionsByQ[opt.question_id].push({
+          id: opt.id,
+          questionId: opt.question_id,
+          optionKey: opt.option_key,
+          optionText: opt.option_text || "",
+          optionHtml: opt.option_html || null,
+          isCorrect: Boolean(opt.is_correct),
+          sortOrder: opt.sort_order ?? 0,
+        });
       });
 
       const responseMap: Record<string, any> = {};
@@ -1310,22 +1625,87 @@ export class StudentController {
       (userAnswers || []).forEach((r: any) => {
         responseMap[r.question_id] = {
           question_id: r.question_id,
-          selected_options: r.selected_option_ids || [],
+          selected_options: Array.isArray(r.selected_option_ids) ? r.selected_option_ids : [],
           time_spent_seconds: r.time_spent_seconds || 0,
           is_correct: r.is_correct,
           marks_awarded: r.marks_awarded,
         };
       });
 
-      const detailedQuestions = (questions || []).map((q: any) => ({
-        id: q.id,
-        statement: q.statement,
-        statement_html: q.statement_html,
-        options: optionsByQ[q.id] || [],
-        userResponse: responseMap[q.id] || null,
-      }));
+      // Preserve strict question ordering as established by questionIds
+      const questionMap = new Map((questions || []).map((q: any) => [q.id, q]));
+      const orderedQuestions = questionIds
+        .map((id) => questionMap.get(id))
+        .filter(Boolean) as any[];
 
-      sendSuccess(res, { questions: detailedQuestions, wizard_state: session.wizard_state });
+      const detailedQuestions = orderedQuestions.map((q: any, idx: number) => {
+        const resp = responseMap[q.id] || null;
+        const qOptions = optionsByQ[q.id] || [];
+        const selectedIds: string[] = resp?.selected_options || [];
+        const correctOptions = qOptions.filter((opt: any) => opt.isCorrect);
+        const correctIds = correctOptions.map((opt: any) => opt.id);
+        const correctKeys = correctOptions.map((opt: any) => opt.optionKey);
+        const selectedKeys = qOptions
+          .filter((opt: any) => selectedIds.includes(opt.id))
+          .map((opt: any) => opt.optionKey);
+
+        // Authoritative resolution of status
+        let isCorrect: boolean | null = null;
+        let status: "correct" | "incorrect" | "skipped" = "skipped";
+
+        if (selectedIds.length === 0) {
+          status = "skipped";
+          isCorrect = null;
+        } else if (resp?.is_correct !== undefined && resp?.is_correct !== null) {
+          isCorrect = Boolean(resp.is_correct);
+          status = isCorrect ? "correct" : "incorrect";
+        } else {
+          // Fallback verification against authoritative correct option IDs
+          const matches =
+            selectedIds.length === correctIds.length &&
+            selectedIds.every((id) => correctIds.includes(id));
+          isCorrect = matches;
+          status = matches ? "correct" : "incorrect";
+        }
+
+        const qMarks = Number(q.marks || 1);
+        const qNegMarks = Number(q.negative_marks || 0);
+        let marksAwarded = 0;
+        if (resp?.marks_awarded !== undefined && resp?.marks_awarded !== null) {
+          marksAwarded = Number(resp.marks_awarded);
+        } else if (status === "correct") {
+          marksAwarded = qMarks;
+        } else if (status === "incorrect") {
+          marksAwarded = -Math.abs(qNegMarks);
+        }
+
+        return {
+          id: q.id,
+          questionId: q.id,
+          questionNumber: idx + 1,
+          statement: q.statement || "",
+          statementHtml: q.statement_html || null,
+          explanation: q.explanation || null,
+          marks: qMarks,
+          negativeMarks: qNegMarks,
+          options: qOptions,
+          userResponse: resp,
+          selectedOptionIds: selectedIds,
+          selectedOptionKeys: selectedKeys,
+          correctOptionIds: correctIds,
+          correctOptionKeys: correctKeys,
+          isCorrect,
+          marksAwarded,
+          timeSpentSeconds: Number(resp?.time_spent_seconds || 0),
+          status,
+        };
+      });
+
+      sendSuccess(res, {
+        questions: detailedQuestions,
+        totalQuestions: detailedQuestions.length,
+        wizard_state: session.wizard_state,
+      });
     } catch (err: any) {
       logger.error("[getMockHistorySession] Error:", err.message || err);
       sendError(res, "Failed to load session history breakdown", 500);
@@ -1362,11 +1742,32 @@ export class StudentController {
       }
 
       if (["submitted", "force_submitted"].includes(session.status)) {
-        const { data: result } = await adminClient.from("test_results").select("id").eq("session_id", sessionId).maybeSingle();
+        const { data: result } = await adminClient
+          .from("test_results")
+          .select("id, total_questions, attempted_questions, correct_answers, incorrect_answers, unanswered_questions, total_marks, score, percentage, accuracy")
+          .eq("session_id", sessionId)
+          .maybeSingle();
+
+        const { data: mock } = session.mock_id
+          ? await adminClient.from("mocks").select("id, title, total_marks").eq("id", session.mock_id).maybeSingle()
+          : { data: null };
+
         sendSuccess(res, {
           state: "completed",
           resultId: result?.id || null,
           mock_session_type: session.mock_session_type,
+          mock: mock || null,
+          result: result ? {
+            score: result.score,
+            percentage: result.percentage,
+            accuracy: result.accuracy,
+            totalMarks: result.total_marks,
+            totalQuestions: result.total_questions,
+            attemptedQuestions: result.attempted_questions,
+            correctAnswers: result.correct_answers,
+            incorrectAnswers: result.incorrect_answers,
+            unansweredQuestions: result.unanswered_questions,
+          } : null,
         });
         return;
       }
@@ -1377,7 +1778,11 @@ export class StudentController {
       const timeRemaining = Math.max(0, Math.round((expiresAtMs - now) / 1000));
 
       if (timeRemaining <= 0 && session.status === "active") {
-        sendSuccess(res, { state: "expired", mock_session_type: session.mock_session_type });
+        sendSuccess(res, {
+          state: "expired",
+          mock_session_type: session.mock_session_type,
+          time_remaining: 0,
+        });
         return;
       }
 

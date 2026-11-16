@@ -21,34 +21,58 @@ import TestHubClient from "@/components/dashboard/student/mock/TestHubClient";
 import { AspirantDashboardSkeleton } from "@/components/dashboard/shared/DashboardSkeletons";
 import ExecuteSessionModal from "@/components/dashboard/student/mock/ExecuteSessionModal";
 
+// Module-level cache to prevent duplicate fetches & unnecessary skeleton unmounts
+let cachedAspirantSummary: any = null;
+let cachedAspirantSummaryTime = 0;
+const CACHE_TTL_MS = 60000; // 60s memory cache
+
 export default function AspirantDashboardClient() {
   const router = useRouter();
   
   // Local states
-  const [loading, setLoading] = useState(true);
-  const [data, setData] = useState<any>(null);
+  const [loading, setLoading] = useState(!cachedAspirantSummary);
+  const [data, setData] = useState<any>(cachedAspirantSummary);
   const [showSessionModal, setShowSessionModal] = useState(false);
 
-  // Fetch Summary Data
-  const fetchSummary = () => {
-    setLoading(true);
+  // Fetch Summary Data with caching & optional force refresh
+  const fetchSummary = (force = false) => {
+    if (!force && cachedAspirantSummary && Date.now() - cachedAspirantSummaryTime < CACHE_TTL_MS) {
+      setData(cachedAspirantSummary);
+      setLoading(false);
+      return;
+    }
+
+    if (!data && !cachedAspirantSummary) {
+      setLoading(true);
+    }
+
     fetch("/api/aspirant/dashboard/summary")
       .then(async (res) => {
         if (!res.ok) throw new Error("Failed to load dashboard data");
         return res.json();
       })
       .then((json) => {
-        setData(json);
+        const payload = json?.data || json || {};
+        cachedAspirantSummary = payload;
+        cachedAspirantSummaryTime = Date.now();
+        setData(payload);
         setLoading(false);
       })
       .catch((e) => {
-        console.error(e);
+        console.error("[AspirantDashboard] Summary fetch error:", e);
         setLoading(false);
       });
   };
 
   useEffect(() => {
     fetchSummary();
+
+    const handleSubmissionRefresh = () => fetchSummary(true);
+    window.addEventListener("prefix4mock_assessment_submitted", handleSubmissionRefresh);
+
+    return () => {
+      window.removeEventListener("prefix4mock_assessment_submitted", handleSubmissionRefresh);
+    };
   }, []);
 
   // Skeleton Loader View
@@ -56,8 +80,19 @@ export default function AspirantDashboardClient() {
     return <AspirantDashboardSkeleton />;
   }
 
-  const { stats, chartData, syllabusTracker, schedule, entitlement } = data || {};
-  const hasAttempts = stats?.mocksTaken > 0;
+  const { stats, syllabusTracker, schedule, entitlement } = data || {};
+  const mockAttempts =
+    data?.attemptAnalytics?.mockAttempts ??
+    stats?.pureMocksTaken ??
+    data?.kpis?.pureMocksCompleted ??
+    0;
+  const quizAttempts =
+    data?.attemptAnalytics?.quizAttempts ??
+    stats?.quizzesTaken ??
+    data?.kpis?.quizzesCompleted ??
+    0;
+  const mocksAttemptedCount = stats?.mocksTaken ?? stats?.pureMocksTaken ?? data?.kpis?.mocksCompleted ?? 0;
+  const hasAttempts = mockAttempts > 0 || quizAttempts > 0 || mocksAttemptedCount > 0;
   const isTrial = entitlement?.state === "FREE_TRIAL";
   const isPremium = entitlement?.state === "ACTIVE";
 
@@ -198,35 +233,36 @@ export default function AspirantDashboardClient() {
       {/* ── Analytics Grid (Row 2: Chart & Side Cards) ───────────────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
 
-        {/* Accuracy Progression Chart Card */}
+        {/* Attempt Analytics Chart Card */}
         <div className="lg:col-span-2 p-5 border border-border bg-card/70 dark:bg-card/40 backdrop-blur-md rounded-xl flex flex-col justify-between h-[320px]">
-          <div>
-            <h3 className="text-sm font-bold text-slate-800 dark:text-white tracking-wide">
-              Accuracy Velocity
-            </h3>
-            <p className="text-xs text-slate-550 dark:text-slate-400 mt-0.5">
-              Detailed GS mock test accuracy progression (%)
-            </p>
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h3 className="text-sm font-bold text-slate-800 dark:text-white tracking-wide">
+                Attempt Analytics
+              </h3>
+              <p className="text-xs text-slate-550 dark:text-slate-400 mt-0.5">
+                Comparison of Mock Test and Quiz Session attempts
+              </p>
+            </div>
+            {/* Quick Summary Pill */}
+            <div className="flex items-center gap-2 text-[10px] font-bold">
+              <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-500 border border-indigo-500/20">
+                <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
+                Mocks: {mockAttempts}
+              </span>
+              <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-purple-500/10 text-purple-500 border border-purple-500/20">
+                <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
+                Quizzes: {quizAttempts}
+              </span>
+            </div>
           </div>
 
-          <div className="flex-1 mt-6 relative w-full min-h-0 flex items-center justify-center">
-            {hasAttempts ? (
-              <AccuracyChart chartData={chartData} />
-            ) : (
-              <div className="text-center py-6">
-                <Activity className="w-10 h-10 text-slate-450 dark:text-slate-600 mx-auto mb-3 animate-pulse" />
-                <p className="text-slate-700 dark:text-slate-300 font-semibold text-sm">No performance data yet</p>
-                <p className="text-xs text-slate-400 mt-1 max-w-[280px] leading-relaxed">
-                  Complete your first competitive mock test to visualize and track your subject accuracy.
-                </p>
-                <button
-                  onClick={() => setShowSessionModal(true)}
-                  className="mt-4 px-4 py-1.5 bg-sky-655 hover:bg-sky-600 text-white rounded-lg text-xs font-bold transition-all shadow-md cursor-pointer"
-                >
-                  Execute Session
-                </button>
-              </div>
-            )}
+          <div className="flex-1 mt-4 relative w-full min-h-0 flex items-center justify-center">
+            <AttemptAnalyticsChart
+              mockAttempts={mockAttempts}
+              quizAttempts={quizAttempts}
+              onExecuteSession={() => setShowSessionModal(true)}
+            />
           </div>
         </div>
 
@@ -273,127 +309,280 @@ export default function AspirantDashboardClient() {
   );
 }
 
-// Accuracy SVG progression chart component (for GS mocks)
-function AccuracyChart({ chartData }: { chartData: any[] }) {
-  const defaultLabels = ["GS Mock 1", "GS Mock 2", "GS Mock 3", "GS Mock 4", "GS Mock 5", "GS Mock 6"];
-  const displayData = defaultLabels.map((label, idx) => {
-    if (idx < chartData.length) {
-      return { label: chartData[idx].label, accuracy: chartData[idx].accuracy };
-    }
-    return { label, accuracy: 0 };
-  });
+// ── Attempt Analytics SVG Chart Component (Mock Tests vs Quiz Sessions) ──────
+function AttemptAnalyticsChart({
+  mockAttempts,
+  quizAttempts,
+  onExecuteSession,
+}: {
+  mockAttempts: number;
+  quizAttempts: number;
+  onExecuteSession?: () => void;
+}) {
+  const [hoveredCategory, setHoveredCategory] = useState<"mock" | "quiz" | null>(null);
+
+  const hasAnyAttempts = mockAttempts > 0 || quizAttempts > 0;
+
+  if (!hasAnyAttempts) {
+    return (
+      <div className="text-center py-6">
+        <Activity className="w-10 h-10 text-slate-400 dark:text-slate-600 mx-auto mb-3 animate-pulse" />
+        <p className="text-slate-700 dark:text-slate-300 font-semibold text-sm">
+          No assessment attempts recorded
+        </p>
+        <p className="text-xs text-slate-400 mt-1 max-w-[280px] leading-relaxed mx-auto">
+          Complete your first mock test or quiz to start tracking and visualizing your attempts.
+        </p>
+        {onExecuteSession && (
+          <button
+            onClick={onExecuteSession}
+            className="mt-4 px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition-all shadow-md cursor-pointer"
+          >
+            Execute Session
+          </button>
+        )}
+      </div>
+    );
+  }
 
   const svgW = 580;
-  const svgH = 180;
-  const padL = 40;
-  const padR = 20;
-  const padT = 20;
-  const padB = 30;
+  const svgH = 200;
+  const padL = 50;
+  const padR = 40;
+  const padT = 32;
+  const padB = 40;
 
   const chartW = svgW - padL - padR;
   const chartH = svgH - padT - padB;
 
-  const maxVal = 100;
-  const minVal = 0;
+  const maxVal = Math.max(5, Math.ceil(Math.max(mockAttempts, quizAttempts) * 1.25));
 
-  const points = displayData.map((d, idx) => {
-    const x = padL + (idx / (displayData.length - 1)) * chartW;
-    const ratio = (d.accuracy - minVal) / (maxVal - minVal);
-    const y = padT + chartH - ratio * chartH;
-    return { x, y, accuracy: d.accuracy, label: d.label };
-  });
+  // Ticks for Y-axis (integer ticks from 0 to maxVal)
+  const ticks = Array.from(
+    new Set([0, Math.round(maxVal * 0.33), Math.round(maxVal * 0.67), maxVal])
+  ).sort((a, b) => a - b);
 
-  const pathD = points.length > 0
-    ? `M ${points[0].x} ${points[0].y} ` + points.slice(1).map((p) => `L ${p.x} ${p.y}`).join(" ")
-    : "";
+  const barW = 72;
 
-  const areaD = points.length > 0
-    ? `${pathD} L ${points[points.length - 1].x} ${padT + chartH} L ${points[0].x} ${padT + chartH} Z`
-    : "";
+  // Mock Tests Bar
+  const mockCenterX = padL + chartW * 0.3;
+  const mockHeight = (mockAttempts / maxVal) * chartH;
+  const mockBarH = mockAttempts > 0 ? Math.max(8, mockHeight) : 2;
+  const mockY = padT + chartH - mockBarH;
+
+  // Quiz Sessions Bar
+  const quizCenterX = padL + chartW * 0.7;
+  const quizHeight = (quizAttempts / maxVal) * chartH;
+  const quizBarH = quizAttempts > 0 ? Math.max(8, quizHeight) : 2;
+  const quizY = padT + chartH - quizBarH;
 
   return (
-    <svg
-      viewBox={`0 0 ${svgW} ${svgH}`}
-      className="w-full h-full text-slate-200 dark:text-slate-805 overflow-visible"
-      preserveAspectRatio="none"
-    >
-      <defs>
-        <linearGradient id="aspirantScoreGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="rgb(14, 165, 233)" stopOpacity="0.25" />
-          <stop offset="100%" stopColor="rgb(14, 165, 233)" stopOpacity="0.00" />
-        </linearGradient>
-      </defs>
+    <div className="w-full h-full relative select-none">
+      <svg
+        viewBox={`0 0 ${svgW} ${svgH}`}
+        className="w-full h-full text-slate-200 dark:text-slate-800 overflow-visible"
+        preserveAspectRatio="none"
+      >
+        <defs>
+          <linearGradient id="aspirantMockAttemptsGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="rgb(99, 102, 241)" stopOpacity="1" />
+            <stop offset="100%" stopColor="rgb(79, 70, 229)" stopOpacity="0.85" />
+          </linearGradient>
+          <linearGradient id="aspirantQuizAttemptsGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="rgb(168, 85, 247)" stopOpacity="1" />
+            <stop offset="100%" stopColor="rgb(147, 51, 234)" stopOpacity="0.85" />
+          </linearGradient>
+        </defs>
 
-      {/* Y Axis Guidelines */}
-      {[25, 50, 75, 100].map((val) => {
-        const ratio = val / maxVal;
-        const y = padT + chartH - ratio * chartH;
-        return (
-          <g key={val} className="opacity-40 dark:opacity-20 text-slate-350 dark:text-slate-650">
-            <line
-              x1={padL}
-              y1={y}
-              x2={svgW - padR}
-              y2={y}
-              stroke="currentColor"
-              strokeWidth="1"
-              strokeDasharray="4 4"
-            />
-            <text
-              x={padL - 10}
-              y={y + 3}
-              textAnchor="end"
-              className="fill-slate-400 dark:fill-slate-500 font-bold text-[9px]"
-            >
-              {val}%
-            </text>
-          </g>
-        );
-      })}
+        {/* Y Axis Guidelines & Labels */}
+        {ticks.map((val) => {
+          const ratio = val / maxVal;
+          const y = padT + chartH - ratio * chartH;
+          return (
+            <g key={`ytick-${val}`} className="opacity-40 dark:opacity-20 text-slate-350 dark:text-slate-650">
+              <line
+                x1={padL}
+                y1={y}
+                x2={svgW - padR}
+                y2={y}
+                stroke="currentColor"
+                strokeWidth={val === 0 ? "1.5" : "1"}
+                strokeDasharray={val === 0 ? "" : "4 4"}
+              />
+              <text
+                x={padL - 10}
+                y={y + 3}
+                textAnchor="end"
+                className="fill-slate-400 dark:fill-slate-500 font-bold text-[10px]"
+              >
+                {val}
+              </text>
+            </g>
+          );
+        })}
 
-      {/* Gradient Area */}
-      {areaD && <path d={areaD} fill="url(#aspirantScoreGrad)" />}
-
-      {/* Score Line */}
-      {pathD && (
-        <path
-          d={pathD}
-          fill="none"
-          stroke="rgb(14, 165, 233)"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      )}
-
-      {/* Score Data Dots */}
-      {points.map((pt, idx) => (
-        <g key={idx} className="group/dot cursor-pointer">
-          <circle
-            cx={pt.x}
-            cy={pt.y}
-            r="4"
-            fill="rgb(14, 165, 233)"
-            className="stroke-white dark:stroke-slate-900 stroke-2 transition-all duration-150 group-hover/dot:r-5"
+        {/* ── Mock Tests Bar ────────────────────────────────────────── */}
+        <g
+          className="group/mock cursor-pointer"
+          onMouseEnter={() => setHoveredCategory("mock")}
+          onMouseLeave={() => setHoveredCategory(null)}
+          onFocus={() => setHoveredCategory("mock")}
+          onBlur={() => setHoveredCategory(null)}
+          tabIndex={0}
+          role="button"
+          aria-label={`Mock Tests: ${mockAttempts} attempts`}
+        >
+          {/* Transparent Hover Hitbox */}
+          <rect
+            x={mockCenterX - barW}
+            y={padT}
+            width={barW * 2}
+            height={chartH + 30}
+            fill="transparent"
           />
+
+          {/* Bar Fill */}
+          <rect
+            x={mockCenterX - barW / 2}
+            y={mockY}
+            width={barW}
+            height={mockBarH}
+            rx={mockAttempts > 0 ? "8" : "1"}
+            fill={mockAttempts > 0 ? "url(#aspirantMockAttemptsGrad)" : "rgba(99, 102, 241, 0.3)"}
+            className={`transition-all duration-150 ${
+              hoveredCategory === "mock" ? "brightness-110 filter drop-shadow(0 0 10px rgba(99,102,241,0.5))" : ""
+            }`}
+          />
+
+          {/* Value Count Label Above Bar */}
           <text
-            x={pt.x}
-            y={pt.y - 10}
+            x={mockCenterX}
+            y={mockY - 10}
             textAnchor="middle"
-            className="fill-slate-800 dark:fill-slate-200 font-extrabold text-[9px] opacity-0 group-hover/dot:opacity-100 transition-opacity"
+            className="fill-slate-900 dark:fill-white font-extrabold text-[13px] tracking-tight"
           >
-            {pt.accuracy}%
+            {mockAttempts}
           </text>
+
+          {/* X Axis Category Label */}
           <text
-            x={pt.x}
-            y={svgH - 5}
+            x={mockCenterX}
+            y={padT + chartH + 22}
             textAnchor="middle"
-            className="fill-slate-400 dark:fill-slate-555 font-bold text-[9px]"
+            className={`font-extrabold text-[11px] uppercase tracking-wider transition-colors ${
+              hoveredCategory === "mock"
+                ? "fill-indigo-500 dark:fill-indigo-400"
+                : "fill-slate-600 dark:fill-slate-400"
+            }`}
           >
-            {pt.label}
+            Mock Tests
           </text>
         </g>
-      ))}
-    </svg>
+
+        {/* ── Quiz Sessions Bar ─────────────────────────────────────── */}
+        <g
+          className="group/quiz cursor-pointer"
+          onMouseEnter={() => setHoveredCategory("quiz")}
+          onMouseLeave={() => setHoveredCategory(null)}
+          onFocus={() => setHoveredCategory("quiz")}
+          onBlur={() => setHoveredCategory(null)}
+          tabIndex={0}
+          role="button"
+          aria-label={`Quiz Sessions: ${quizAttempts} attempts`}
+        >
+          {/* Transparent Hover Hitbox */}
+          <rect
+            x={quizCenterX - barW}
+            y={padT}
+            width={barW * 2}
+            height={chartH + 30}
+            fill="transparent"
+          />
+
+          {/* Bar Fill */}
+          <rect
+            x={quizCenterX - barW / 2}
+            y={quizY}
+            width={barW}
+            height={quizBarH}
+            rx={quizAttempts > 0 ? "8" : "1"}
+            fill={quizAttempts > 0 ? "url(#aspirantQuizAttemptsGrad)" : "rgba(168, 85, 247, 0.3)"}
+            className={`transition-all duration-150 ${
+              hoveredCategory === "quiz" ? "brightness-110 filter drop-shadow(0 0 10px rgba(168,85,247,0.5))" : ""
+            }`}
+          />
+
+          {/* Value Count Label Above Bar */}
+          <text
+            x={quizCenterX}
+            y={quizY - 10}
+            textAnchor="middle"
+            className="fill-slate-900 dark:fill-white font-extrabold text-[13px] tracking-tight"
+          >
+            {quizAttempts}
+          </text>
+
+          {/* X Axis Category Label */}
+          <text
+            x={quizCenterX}
+            y={padT + chartH + 22}
+            textAnchor="middle"
+            className={`font-extrabold text-[11px] uppercase tracking-wider transition-colors ${
+              hoveredCategory === "quiz"
+                ? "fill-purple-500 dark:fill-purple-400"
+                : "fill-slate-600 dark:fill-slate-400"
+            }`}
+          >
+            Quiz Sessions
+          </text>
+        </g>
+
+        {/* ── Rich Clean Tooltip (Category Name and Attempt Count ONLY) ── */}
+        {hoveredCategory !== null && (() => {
+          const isMock = hoveredCategory === "mock";
+          const count = isMock ? mockAttempts : quizAttempts;
+          const categoryName = isMock ? "Mock Tests" : "Quiz Sessions";
+          const targetX = isMock ? mockCenterX : quizCenterX;
+          const targetY = isMock ? mockY : quizY;
+
+          const boxW = 140;
+          const boxH = 44;
+          let boxX = targetX - boxW / 2;
+          boxX = Math.max(padL, Math.min(svgW - padR - boxW, boxX));
+          const boxY = Math.max(4, targetY - boxH - 18);
+
+          return (
+            <g className="pointer-events-none transition-all duration-150">
+              <rect
+                x={boxX}
+                y={boxY}
+                width={boxW}
+                height={boxH}
+                rx="8"
+                className="fill-slate-900/95 dark:fill-slate-950/95 stroke-slate-700/80 dark:stroke-slate-600/80 shadow-2xl"
+              />
+              <text
+                x={boxX + boxW / 2}
+                y={boxY + 18}
+                textAnchor="middle"
+                className="fill-white font-black text-[11px]"
+              >
+                {categoryName}
+              </text>
+              <text
+                x={boxX + boxW / 2}
+                y={boxY + 33}
+                textAnchor="middle"
+                className={`font-bold text-[10px] ${
+                  isMock ? "fill-indigo-400" : "fill-purple-400"
+                }`}
+              >
+                {count} {count === 1 ? "attempt" : "attempts"}
+              </text>
+            </g>
+          );
+        })()}
+      </svg>
+    </div>
   );
 }

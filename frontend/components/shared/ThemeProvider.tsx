@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 
 export type Theme = "light" | "dark";
 
@@ -16,54 +16,75 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<Theme>("dark");
   const [mounted, setMounted] = useState(false);
 
+  // Apply theme class to documentElement without border flicker
+  const applyThemeToDOM = useCallback((newTheme: Theme) => {
+    if (typeof document === "undefined") return;
+    const root = document.documentElement;
+    // Suppress CSS transition interpolation flicker during theme switch
+    root.classList.add("theme-transitioning");
+
+    if (newTheme === "dark") {
+      root.classList.add("dark");
+    } else {
+      root.classList.remove("dark");
+    }
+
+    try {
+      localStorage.setItem("theme", newTheme);
+    } catch (_) {}
+
+    // Restore transitions cleanly after DOM paint
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        root.classList.remove("theme-transitioning");
+      });
+    });
+  }, []);
+
   // Sync state with localStorage or media query preference upon client mount
   useEffect(() => {
     try {
       const savedTheme = localStorage.getItem("theme") as Theme | null;
       if (savedTheme === "light" || savedTheme === "dark") {
         setThemeState(savedTheme);
+        applyThemeToDOM(savedTheme);
       } else {
         const systemPrefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-        setThemeState(systemPrefersDark ? "dark" : "light");
+        const initialTheme = systemPrefersDark ? "dark" : "light";
+        setThemeState(initialTheme);
+        applyThemeToDOM(initialTheme);
       }
     } catch (_) {
-      // Fallback in case of sandboxed env or strict client permissions
       setThemeState("dark");
+      applyThemeToDOM("dark");
     }
     setMounted(true);
-  }, []);
-
-  // Update root element classes when theme state changes (only runs on client)
-  useEffect(() => {
-    if (!mounted) return;
-    try {
-      if (theme === "dark") {
-        document.documentElement.classList.add("dark");
-        localStorage.setItem("theme", "dark");
-      } else {
-        document.documentElement.classList.remove("dark");
-        localStorage.setItem("theme", "light");
-      }
-    } catch (_) {}
-  }, [theme, mounted]);
+  }, [applyThemeToDOM]);
 
   // Synchronize theme changes across tabs
   useEffect(() => {
     const handleStorageChange = (e: StorageEvent) => {
       if (e.key === "theme" && (e.newValue === "light" || e.newValue === "dark")) {
-        setThemeState(e.newValue as Theme);
+        const newTheme = e.newValue as Theme;
+        setThemeState(newTheme);
+        applyThemeToDOM(newTheme);
       }
     };
     window.addEventListener("storage", handleStorageChange);
     return () => window.removeEventListener("storage", handleStorageChange);
-  }, []);
+  }, [applyThemeToDOM]);
 
   const setTheme = (newTheme: Theme) => {
+    applyThemeToDOM(newTheme);
     setThemeState(newTheme);
   };
 
   const toggleTheme = () => {
-    setThemeState((prev) => (prev === "dark" ? "light" : "dark"));
+    setThemeState((prev) => {
+      const next = prev === "dark" ? "light" : "dark";
+      applyThemeToDOM(next);
+      return next;
+    });
   };
 
   return (

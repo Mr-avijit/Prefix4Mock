@@ -21,6 +21,7 @@ interface QuestionPaletteProps {
   visited: Record<string, boolean>;
   onSelectQuestion: (idx: number) => void;
   className?: string;
+  isMobileSheet?: boolean;
 }
 
 type FilterTab = "all" | "answered" | "marked" | "not_answered";
@@ -35,6 +36,7 @@ export default function QuestionPalette({
   visited,
   onSelectQuestion,
   className = "",
+  isMobileSheet = false,
 }: QuestionPaletteProps) {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [activeFilter, setActiveFilter] = useState<FilterTab>("all");
@@ -133,29 +135,36 @@ export default function QuestionPalette({
         </div>
       ) : (
         <>
-          {/* ── 2. FILTER SECTION (shrink-0, 2×2 Grid) ── */}
-          <div className="shrink-0 pt-2.5 pb-2 select-none border-b border-slate-100/80 dark:border-[#1C2B4A]/40">
+          {/* ── 2. FILTER SECTION (shrink-0, 2-Column on Mobile Sheet / Single-Row on Desktop) ── */}
+          <div className="shrink-0 pt-2 pb-2 select-none border-b border-slate-100/80 dark:border-[#1C2B4A]/40">
             <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 block px-0.5 mb-1.5">
               Filter Questions
             </span>
 
-            <div className="grid grid-cols-2 gap-2">
-              {/* Row 1: All & Answered */}
+            <div
+              className={`${
+                isMobileSheet
+                  ? "grid grid-cols-2 gap-2"
+                  : "grid grid-cols-2 lg:grid-cols-[0.68fr_1.16fr_0.94fr_1.56fr] gap-2 lg:gap-1"
+              } w-full`}
+            >
+              {/* All */}
               <button
                 type="button"
                 onClick={() => {
                   setActiveFilter("all");
                   setCurrentPage(1);
                 }}
-                className={`h-8.5 sm:h-9 px-2.5 sm:px-3 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-between border ${
+                className={`w-full min-w-0 py-2 lg:py-1.5 px-3 lg:px-1 rounded-xl lg:rounded-lg text-xs lg:text-[9.5px] xl:text-[10.5px] font-bold transition-all cursor-pointer flex items-center justify-between lg:justify-center gap-1.5 lg:gap-1 border whitespace-nowrap ${
                   activeFilter === "all"
-                    ? "bg-purple-600 text-white border-purple-500 shadow-sm shadow-purple-600/30"
+                    ? "bg-gradient-to-r from-purple-600 to-indigo-600 text-white border-purple-500 shadow-sm shadow-purple-600/30"
                     : "border-slate-200 dark:border-[#1C2B4A] bg-slate-50 dark:bg-[#0A1022] text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-100 dark:hover:bg-[#121c38]"
                 }`}
+                title="All questions"
               >
-                <span>All</span>
+                <span className="shrink-0">All</span>
                 <span
-                  className={`px-1.5 sm:px-2 py-0.5 rounded-full text-[10px] font-black ${
+                  className={`min-w-[16px] h-4.5 lg:h-4 px-1.5 lg:px-1 rounded-full text-[10px] lg:text-[9px] font-black leading-none shrink-0 flex items-center justify-center ${
                     activeFilter === "all"
                       ? "bg-white/20 text-white"
                       : "bg-slate-200 dark:bg-[#141C33] text-slate-600 dark:text-slate-400"
@@ -165,73 +174,78 @@ export default function QuestionPalette({
                 </span>
               </button>
 
+              {/* Answered */}
               <button
                 type="button"
                 onClick={() => {
                   setActiveFilter("answered");
                   setCurrentPage(1);
                 }}
-                className={`h-8.5 sm:h-9 px-2.5 sm:px-3 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-between border ${
+                className={`w-full min-w-0 py-2 lg:py-1.5 px-3 lg:px-1 rounded-xl lg:rounded-lg text-xs lg:text-[9.5px] xl:text-[10.5px] font-bold transition-all cursor-pointer flex items-center justify-between lg:justify-center gap-1.5 lg:gap-1 border whitespace-nowrap ${
                   activeFilter === "answered"
-                    ? "bg-purple-600 text-white border-purple-500 shadow-sm shadow-purple-600/30"
+                    ? "bg-gradient-to-r from-purple-600 to-indigo-600 text-white border-purple-500 shadow-sm shadow-purple-600/30"
                     : "border-slate-200 dark:border-[#1C2B4A] bg-slate-50 dark:bg-[#0A1022] text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-100 dark:hover:bg-[#121c38]"
                 }`}
+                title="Answered questions"
               >
-                <span>Answered</span>
+                <span className="shrink-0">Answered</span>
                 <span
-                  className={`px-1.5 sm:px-2 py-0.5 rounded-full text-[10px] font-black ${
+                  className={`min-w-[16px] h-4.5 lg:h-4 px-1.5 lg:px-1 rounded-full text-[10px] lg:text-[9px] font-black leading-none shrink-0 flex items-center justify-center ${
                     activeFilter === "answered"
                       ? "bg-white/20 text-white"
-                      : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                      : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
                   }`}
                 >
                   {answeredCount}
                 </span>
               </button>
 
-              {/* Row 2: Marked & Not Answered */}
+              {/* Marked */}
               <button
                 type="button"
                 onClick={() => {
                   setActiveFilter("marked");
                   setCurrentPage(1);
                 }}
-                className={`h-8.5 sm:h-9 px-2.5 sm:px-3 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-between border ${
+                className={`w-full min-w-0 py-2 lg:py-1.5 px-3 lg:px-1 rounded-xl lg:rounded-lg text-xs lg:text-[9.5px] xl:text-[10.5px] font-bold transition-all cursor-pointer flex items-center justify-between lg:justify-center gap-1.5 lg:gap-1 border whitespace-nowrap ${
                   activeFilter === "marked"
-                    ? "bg-purple-600 text-white border-purple-500 shadow-sm shadow-purple-600/30"
+                    ? "bg-gradient-to-r from-purple-600 to-indigo-600 text-white border-purple-500 shadow-sm shadow-purple-600/30"
                     : "border-slate-200 dark:border-[#1C2B4A] bg-slate-50 dark:bg-[#0A1022] text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-100 dark:hover:bg-[#121c38]"
                 }`}
+                title="Marked for review"
               >
-                <span>Marked</span>
+                <span className="shrink-0">Marked</span>
                 <span
-                  className={`px-1.5 sm:px-2 py-0.5 rounded-full text-[10px] font-black ${
+                  className={`min-w-[16px] h-4.5 lg:h-4 px-1.5 lg:px-1 rounded-full text-[10px] lg:text-[9px] font-black leading-none shrink-0 flex items-center justify-center ${
                     activeFilter === "marked"
                       ? "bg-white/20 text-white"
-                      : "bg-purple-500/15 text-purple-600 dark:text-purple-400"
+                      : "bg-purple-500/15 text-purple-600 dark:text-purple-400 border border-purple-500/20"
                   }`}
                 >
                   {markedCount}
                 </span>
               </button>
 
+              {/* Not Answered */}
               <button
                 type="button"
                 onClick={() => {
                   setActiveFilter("not_answered");
                   setCurrentPage(1);
                 }}
-                className={`h-8.5 sm:h-9 px-2.5 sm:px-3 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-between border ${
+                className={`w-full min-w-0 py-2 lg:py-1.5 px-3 lg:px-1 rounded-xl lg:rounded-lg text-xs lg:text-[9.5px] xl:text-[10.5px] font-bold transition-all cursor-pointer flex items-center justify-between lg:justify-center gap-1.5 lg:gap-1 border whitespace-nowrap ${
                   activeFilter === "not_answered"
-                    ? "bg-purple-600 text-white border-purple-500 shadow-sm shadow-purple-600/30"
+                    ? "bg-gradient-to-r from-purple-600 to-indigo-600 text-white border-purple-500 shadow-sm shadow-purple-600/30"
                     : "border-slate-200 dark:border-[#1C2B4A] bg-slate-50 dark:bg-[#0A1022] text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-100 dark:hover:bg-[#121c38]"
                 }`}
+                title="Not answered questions"
               >
-                <span>Not Answered</span>
+                <span className="shrink-0">Not Answered</span>
                 <span
-                  className={`px-1.5 sm:px-2 py-0.5 rounded-full text-[10px] font-black ${
+                  className={`min-w-[16px] h-4.5 lg:h-4 px-1.5 lg:px-1 rounded-full text-[10px] lg:text-[9px] font-black leading-none shrink-0 flex items-center justify-center ${
                     activeFilter === "not_answered"
                       ? "bg-white/20 text-white"
-                      : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                      : "bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/20"
                   }`}
                 >
                   {notAnsweredCount}

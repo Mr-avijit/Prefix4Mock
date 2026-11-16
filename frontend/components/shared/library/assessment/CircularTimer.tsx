@@ -1,17 +1,25 @@
 "use client";
 
-import React from "react";
+import React, { useId } from "react";
 import { Clock } from "lucide-react";
 
 interface CircularTimerProps {
   timeRemainingSeconds: number;
   totalDurationSeconds?: number;
+  compact?: boolean;
+  className?: string;
 }
 
 export default function CircularTimer({
   timeRemainingSeconds,
   totalDurationSeconds = 3600,
+  compact = false,
+  className = "",
 }: CircularTimerProps) {
+  // Scoped unique SVG ID to prevent ID collision across multiple instances (desktop vs mobile sheet)
+  const rawId = useId();
+  const id = rawId.replace(/[^a-zA-Z0-9_-]/g, "_");
+
   // Format MM:SS or HH:MM:SS
   const formatTime = (totalSec: number) => {
     const clamped = Math.max(0, Math.floor(totalSec));
@@ -31,17 +39,17 @@ export default function CircularTimer({
   const ratio = clampedTime / duration;
 
   // Geometry
-  const size = 180;
-  const strokeWidth = 10;
-  const radius = (size - strokeWidth * 2) / 2; // 80px
-  const cx = size / 2; // 90px
-  const cy = size / 2; // 90px
-  const circumference = 2 * Math.PI * radius; // ~502.6548px
+  const size = compact ? 136 : 180;
+  const strokeWidth = compact ? 8.5 : 11;
+  const radius = (size - strokeWidth * 2) / 2;
+  const cx = size / 2;
+  const cy = size / 2;
+  const circumference = 2 * Math.PI * radius;
   const strokeDashoffset = circumference * (1 - ratio);
   const strokeDasharray = ratio > 0 ? `${circumference} ${circumference}` : `0 ${circumference}`;
 
   // Mathematical endpoint coordinates for the liquid droplet bead
-  // In standard screen coords: 12 o'clock is at angle -pi/2. Arc sweeps clockwise by ratio * 2*pi.
+  // 12 o'clock is at angle -pi/2. Arc sweeps clockwise by ratio * 2*pi.
   const arcAngle = -Math.PI / 2 + ratio * 2 * Math.PI;
   const dropletX = cx + radius * Math.cos(arcAngle);
   const dropletY = cy + radius * Math.sin(arcAngle);
@@ -51,62 +59,90 @@ export default function CircularTimer({
   const isCritical = clampedTime <= duration * 0.05 || (duration >= 3600 && clampedTime <= 300);
   const isWarning = !isCritical && (clampedTime <= duration * 0.15 || (duration >= 3600 && clampedTime <= 900));
 
+  // Gradient IDs
+  const normalGradId = `${id}_ring_gradient_normal`;
+  const warningGradId = `${id}_ring_gradient_warning`;
+  const criticalGradId = `${id}_ring_gradient_critical`;
+  const normalDropletId = `${id}_droplet_core_normal`;
+  const warningDropletId = `${id}_droplet_core_warning`;
+  const criticalDropletId = `${id}_droplet_core_critical`;
+  const glowFilterId = `${id}_liquid_droplet_glow`;
+
+  const activeRingGradient = isCritical
+    ? `url(#${criticalGradId})`
+    : isWarning
+    ? `url(#${warningGradId})`
+    : `url(#${normalGradId})`;
+
+  const activeDropletGradient = isCritical
+    ? `url(#${criticalDropletId})`
+    : isWarning
+    ? `url(#${warningDropletId})`
+    : `url(#${normalDropletId})`;
+
   return (
-    <div className="rounded-2xl border border-slate-200 dark:border-[#1C2B4A] bg-white dark:bg-[#0E1830] py-3.5 px-4 sm:py-4 sm:px-5 shadow-sm flex flex-col items-center justify-center relative transition-colors">
-      <div className="relative w-[180px] h-[180px] flex items-center justify-center">
+    <div
+      className={`rounded-2xl border border-slate-200 dark:border-[#1C2B4A] bg-white dark:bg-[#0E1830] py-3.5 px-4 sm:py-4 sm:px-5 shadow-sm flex flex-col items-center justify-center relative transition-colors ${className}`}
+    >
+      <div
+        className="relative flex items-center justify-center select-none"
+        style={{ width: size, height: size }}
+      >
         {/* SVG Container for Track, Remaining Arc, and Liquid Droplet */}
         <svg
           width={size}
           height={size}
-          className="overflow-visible"
+          viewBox={`0 0 ${size} ${size}`}
+          className="overflow-visible block"
           aria-label={`Time remaining: ${formatTime(clampedTime)}`}
+          role="timer"
         >
           <defs>
-            {/* Linear Gradients for Remaining Arc */}
-            {/* Normal: Vibrant Purple to Blue Gradient */}
-            <linearGradient id="timerRingGradientNormal" x1="0%" y1="0%" x2="100%" y2="100%">
+            {/* Linear Gradients for Remaining Time Arc */}
+            {/* Normal: Vibrant Purple to Indigo to Cyan Gradient */}
+            <linearGradient id={normalGradId} x1="0%" y1="0%" x2="100%" y2="100%">
               <stop offset="0%" stopColor="#C084FC" />
-              <stop offset="50%" stopColor="#818CF8" />
+              <stop offset="45%" stopColor="#818CF8" />
               <stop offset="100%" stopColor="#38BDF8" />
             </linearGradient>
 
             {/* Warning: Amber to Deep Orange Gradient */}
-            <linearGradient id="timerRingGradientWarning" x1="0%" y1="0%" x2="100%" y2="100%">
+            <linearGradient id={warningGradId} x1="0%" y1="0%" x2="100%" y2="100%">
               <stop offset="0%" stopColor="#FBBF24" />
               <stop offset="100%" stopColor="#EA580C" />
             </linearGradient>
 
             {/* Critical: Coral to Deep Red Gradient */}
-            <linearGradient id="timerRingGradientCritical" x1="0%" y1="0%" x2="100%" y2="100%">
+            <linearGradient id={criticalGradId} x1="0%" y1="0%" x2="100%" y2="100%">
               <stop offset="0%" stopColor="#F87171" />
               <stop offset="100%" stopColor="#DC2626" />
             </linearGradient>
 
             {/* Radial Gradients for Liquid Droplet Bead (Center highlight to saturated outer) */}
-            <radialGradient id="dropletCoreNormal" cx="35%" cy="35%" r="65%">
+            <radialGradient id={normalDropletId} cx="35%" cy="35%" r="65%">
               <stop offset="0%" stopColor="#FFFFFF" />
-              <stop offset="40%" stopColor="#E0E7FF" />
-              <stop offset="80%" stopColor="#818CF8" />
+              <stop offset="35%" stopColor="#E0E7FF" />
+              <stop offset="75%" stopColor="#818CF8" />
               <stop offset="100%" stopColor="#6366F1" />
             </radialGradient>
 
-            <radialGradient id="dropletCoreWarning" cx="35%" cy="35%" r="65%">
+            <radialGradient id={warningDropletId} cx="35%" cy="35%" r="65%">
               <stop offset="0%" stopColor="#FFFFFF" />
-              <stop offset="40%" stopColor="#FEF3C7" />
-              <stop offset="80%" stopColor="#F59E0B" />
+              <stop offset="35%" stopColor="#FEF3C7" />
+              <stop offset="75%" stopColor="#F59E0B" />
               <stop offset="100%" stopColor="#D97706" />
             </radialGradient>
 
-            <radialGradient id="dropletCoreCritical" cx="35%" cy="35%" r="65%">
+            <radialGradient id={criticalDropletId} cx="35%" cy="35%" r="65%">
               <stop offset="0%" stopColor="#FFFFFF" />
-              <stop offset="40%" stopColor="#FEE2E2" />
-              <stop offset="80%" stopColor="#EF4444" />
+              <stop offset="35%" stopColor="#FEE2E2" />
+              <stop offset="75%" stopColor="#EF4444" />
               <stop offset="100%" stopColor="#B91C1C" />
             </radialGradient>
 
             {/* Droplet Ambient Glow Filter */}
-            <filter id="liquidDropletGlow" x="-50%" y="-50%" width="200%" height="200%">
-              <feGaussianBlur in="SourceGraphic" stdDeviation="3.5" result="blur" />
+            <filter id={glowFilterId} x="-60%" y="-60%" width="220%" height="220%">
+              <feGaussianBlur in="SourceGraphic" stdDeviation="3" result="blur" />
               <feMerge>
                 <feMergeNode in="blur" />
                 <feMergeNode in="SourceGraphic" />
@@ -122,7 +158,7 @@ export default function CircularTimer({
             fill="none"
             stroke="currentColor"
             strokeWidth={strokeWidth}
-            className="text-slate-200/80 dark:text-[#141C33]"
+            className="text-slate-200/90 dark:text-[#141C33]"
           />
 
           {/* 2. Remaining Time Arc (starts at 12 o'clock, rotate -90deg) */}
@@ -132,23 +168,17 @@ export default function CircularTimer({
               cy={cy}
               r={radius}
               fill="none"
-              stroke={
-                isCritical
-                  ? "url(#timerRingGradientCritical)"
-                  : isWarning
-                  ? "url(#timerRingGradientWarning)"
-                  : "url(#timerRingGradientNormal)"
-              }
+              stroke={activeRingGradient}
               strokeWidth={strokeWidth}
               strokeLinecap="round"
               style={{
                 strokeDasharray,
                 strokeDashoffset,
                 filter: isCritical
-                  ? "drop-shadow(0 0 8px rgba(239, 68, 68, 0.5))"
+                  ? "drop-shadow(0 0 8px rgba(239, 68, 68, 0.55))"
                   : isWarning
-                  ? "drop-shadow(0 0 7px rgba(245, 158, 11, 0.45))"
-                  : "drop-shadow(0 0 7px rgba(168, 85, 247, 0.45))",
+                  ? "drop-shadow(0 0 8px rgba(245, 158, 11, 0.5))"
+                  : "drop-shadow(0 0 8px rgba(168, 85, 247, 0.55))",
                 transition: "stroke-dashoffset 1s linear, stroke 0.5s ease",
               }}
               className="motion-reduce:transition-none"
@@ -167,9 +197,9 @@ export default function CircularTimer({
               <circle
                 cx={dropletX}
                 cy={dropletY}
-                r={10}
-                fill={isCritical ? "#EF4444" : isWarning ? "#F59E0B" : "#A855F7"}
-                opacity={0.35}
+                r={compact ? 8 : 11}
+                fill={isCritical ? "#EF4444" : isWarning ? "#F59E0B" : "#818CF8"}
+                opacity={0.38}
                 style={{
                   transition: "cx 1s linear, cy 1s linear",
                 }}
@@ -180,15 +210,9 @@ export default function CircularTimer({
               <circle
                 cx={dropletX}
                 cy={dropletY}
-                r={5.5}
-                fill={
-                  isCritical
-                    ? "url(#dropletCoreCritical)"
-                    : isWarning
-                    ? "url(#dropletCoreWarning)"
-                    : "url(#dropletCoreNormal)"
-                }
-                filter="url(#liquidDropletGlow)"
+                r={compact ? 4.5 : 6}
+                fill={activeDropletGradient}
+                filter={`url(#${glowFilterId})`}
                 style={{
                   transition: "cx 1s linear, cy 1s linear",
                 }}
@@ -199,7 +223,7 @@ export default function CircularTimer({
               <circle
                 cx={dropletX}
                 cy={dropletY}
-                r={1.8}
+                r={compact ? 1.6 : 2.2}
                 fill="#FFFFFF"
                 opacity={0.95}
                 style={{
@@ -214,8 +238,8 @@ export default function CircularTimer({
         {/* Center Content: Centered Clock Icon, Tabular Monospace Digits, and Label */}
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center select-none pointer-events-none">
           <Clock
-            size={17}
-            className={`mb-1 transition-colors ${
+            size={compact ? 14 : 17}
+            className={`mb-0.5 sm:mb-1 transition-colors ${
               isCritical
                 ? "text-rose-500 animate-pulse"
                 : isWarning
@@ -224,7 +248,9 @@ export default function CircularTimer({
             }`}
           />
           <div
-            className={`font-mono tabular-nums text-3xl sm:text-4xl font-extrabold tracking-tight transition-colors ${
+            className={`font-mono tabular-nums font-extrabold tracking-tight transition-colors ${
+              compact ? "text-2xl sm:text-3xl" : "text-3xl sm:text-4xl"
+            } ${
               isCritical
                 ? "text-rose-500"
                 : isWarning
@@ -234,7 +260,11 @@ export default function CircularTimer({
           >
             {formatTime(clampedTime)}
           </div>
-          <span className="text-[10px] sm:text-[11px] uppercase font-bold tracking-widest text-slate-400 mt-1">
+          <span
+            className={`uppercase font-bold tracking-widest text-slate-400 mt-0.5 sm:mt-1 ${
+              compact ? "text-[9px]" : "text-[10px] sm:text-[11px]"
+            }`}
+          >
             Time Remaining
           </span>
         </div>
