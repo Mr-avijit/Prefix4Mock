@@ -1652,6 +1652,7 @@ model mocks {
   quiz_entry_keys                              quiz_entry_keys?
   quiz_key_rate_limits                         quiz_key_rate_limits[]
   session_question_reservations                session_question_reservations[]
+  expert_usage_events                          expert_usage_events[]
 
   @@index([created_by], map: "idx_mocks_created_by")
   @@index([created_by], map: "idx_mocks_creator")
@@ -2595,8 +2596,11 @@ model test_sessions {
   visited_questions   Json?                    @default("[]")
   question_timings    Json?                    @default("{}")
   current_question_id String?                  @db.Uuid
+  termination_reason  String?                  @db.VarChar(50)
   test_answers        test_answers[]
   test_results        test_results?
+  trial_usage_logs          trial_usage_logs[]
+  assessment_attempt_events assessment_attempt_events[]
   questions           questions?               @relation(fields: [current_question_id], references: [id], onUpdate: NoAction)
   mocks               mocks?                   @relation(fields: [mock_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   users               public_users             @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
@@ -2829,6 +2833,8 @@ model user_subscriptions {
   subscription_notifications  subscription_notifications[]
   subscription_plan_changes   subscription_plan_changes[]
   upcoming_bills              upcoming_bills[]
+  expert_monthly_usage        expert_monthly_usage[]
+  expert_usage_events         expert_usage_events[]
   subscription_plan_durations subscription_plan_durations? @relation(fields: [plan_duration_id], references: [id], onUpdate: NoAction)
   subscription_plans          subscription_plans           @relation(fields: [plan_id], references: [id], onUpdate: NoAction)
   users                       public_users                 @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
@@ -2920,6 +2926,15 @@ model public_users {
   session_registrations                                                       session_registrations[]
   quiz_key_rate_limits                                                        quiz_key_rate_limits[]
   session_question_reservations                                               session_question_reservations[]
+  trial_policy_revisions_created                                              trial_policy_revisions[]        @relation("trial_policy_revisions_created_by")
+  user_trials                                                                 user_trials[]
+  trial_usage_logs                                                            trial_usage_logs[]
+  trial_migrations_created                                                    trial_migrations[]              @relation("trial_migrations_admin_user")
+  expert_monthly_usage                                                        expert_monthly_usage[]
+  expert_usage_events                                                         expert_usage_events[]
+  assessment_rate_limit_policies_updated                                      assessment_rate_limit_policies[] @relation("rate_limit_policy_updated_by")
+  assessment_attempt_events                                                   assessment_attempt_events[]
+  assessment_rate_limit_locks                                                 assessment_rate_limit_locks[]
 
   @@index([account_status], map: "idx_users_account_status")
   @@index([created_at(sort: Desc)], map: "idx_users_created_at")
@@ -3229,5 +3244,217 @@ enum verification_status_enum {
   submitted
   under_review
 
+  @@schema("public")
+}
+
+
+// =============================================================================
+// PHASE 1B: TRIAL, QUOTA & EXPERT USAGE ARCHITECTURE
+// =============================================================================
+
+model trial_policies {
+  role                String                  @id @db.VarChar(20)
+  current_revision_id String?                 @db.Uuid
+  updated_at          DateTime                @default(now()) @db.Timestamptz(6)
+  current_revision    trial_policy_revisions? @relation("CurrentPolicyRevision", fields: [current_revision_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@schema("public")
+}
+
+model trial_policy_revisions {
+  id              String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  role            String             @db.VarChar(20)
+  revision_number Int
+  is_enabled      Boolean            @default(true)
+  duration_days   Int
+  mock_quota      Int
+  quiz_quota      Int
+  created_by      String?            @db.Uuid
+  created_at      DateTime           @default(now()) @db.Timestamptz(6)
+  change_summary  String?            @db.Text
+  creator         public_users?      @relation("trial_policy_revisions_created_by", fields: [created_by], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  user_trials     user_trials[]
+  active_policies trial_policies[]   @relation("CurrentPolicyRevision")
+  migrations_from trial_migrations[] @relation("trial_migrations_from_revision")
+  migrations_to   trial_migrations[] @relation("trial_migrations_to_revision")
+
+  @@unique([role, revision_number], map: "unique_role_revision")
+  @@index([role], map: "idx_trial_policy_revisions_role")
+  @@schema("public")
+}
+
+model user_trials {
+  id                    String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id               String                  @db.Uuid
+  role                  String                  @db.VarChar(20)
+  policy_revision_id    String                  @db.Uuid
+  status                String                  @default("active") @db.VarChar(30)
+  started_at            DateTime?               @db.Timestamptz(6)
+  expires_at            DateTime?               @db.Timestamptz(6)
+  mock_quota_total      Int
+  mock_quota_used       Int                     @default(0)
+  quiz_quota_total      Int
+  quiz_quota_used       Int                     @default(0)
+  locked_reason         String?                 @db.VarChar(100)
+  created_at            DateTime                @default(now()) @db.Timestamptz(6)
+  updated_at            DateTime                @default(now()) @db.Timestamptz(6)
+  policy_revision       trial_policy_revisions  @relation(fields: [policy_revision_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  users                 public_users            @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  trial_usage_logs      trial_usage_logs[]
+  trial_migration_items trial_migration_items[]
+
+  @@unique([user_id, role], map: "unique_user_role_trial")
+  @@index([user_id, status], map: "idx_user_trials_user_status")
+  @@index([policy_revision_id], map: "idx_user_trials_policy_revision")
+  @@schema("public")
+}
+
+model trial_usage_logs {
+  id                   String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  idempotency_key      String         @unique @db.VarChar(150)
+  user_trial_id        String         @db.Uuid
+  user_id              String         @db.Uuid
+  session_id           String?        @db.Uuid
+  attempt_type         String         @db.VarChar(20)
+  action_type          String         @db.VarChar(30)
+  delta_mock           Int            @default(0)
+  delta_quiz           Int            @default(0)
+  remaining_mock_quota Int
+  remaining_quiz_quota Int
+  created_at           DateTime       @default(now()) @db.Timestamptz(6)
+  reason               String?        @db.Text
+  user_trials          user_trials    @relation(fields: [user_trial_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  users                public_users   @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  test_sessions        test_sessions? @relation(fields: [session_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([user_trial_id], map: "idx_trial_usage_user_trial")
+  @@index([session_id, attempt_type], map: "idx_trial_usage_session_attempt")
+  @@index([user_id], map: "idx_trial_usage_user")
+  @@schema("public")
+}
+
+model trial_migrations {
+  id                      String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  migration_batch_id      String                  @unique @db.VarChar(100)
+  admin_user_id           String                  @db.Uuid
+  target_role             String                  @db.VarChar(20)
+  from_policy_revision_id String                  @db.Uuid
+  to_policy_revision_id   String                  @db.Uuid
+  total_candidates        Int
+  successful_count        Int                     @default(0)
+  failed_count            Int                     @default(0)
+  status                  String                  @default("preview") @db.VarChar(30)
+  created_at              DateTime                @default(now()) @db.Timestamptz(6)
+  completed_at            DateTime?               @db.Timestamptz(6)
+  admin_user              public_users            @relation("trial_migrations_admin_user", fields: [admin_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  from_policy_revision    trial_policy_revisions  @relation("trial_migrations_from_revision", fields: [from_policy_revision_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  to_policy_revision      trial_policy_revisions  @relation("trial_migrations_to_revision", fields: [to_policy_revision_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  items                   trial_migration_items[]
+
+  @@schema("public")
+}
+
+model trial_migration_items {
+  id              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  migration_id    String           @db.Uuid
+  user_trial_id   String           @db.Uuid
+  user_id         String           @db.Uuid
+  status          String           @default("migrated") @db.VarChar(30)
+  before_snapshot Json
+  after_snapshot  Json
+  migrated_at     DateTime         @default(now()) @db.Timestamptz(6)
+  migration       trial_migrations @relation(fields: [migration_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  user_trial      user_trials      @relation(fields: [user_trial_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([migration_id], map: "idx_trial_migration_items_batch")
+  @@index([user_trial_id], map: "idx_trial_migration_items_user_trial")
+  @@schema("public")
+}
+
+model expert_monthly_usage {
+  id                       String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id                  String             @db.Uuid
+  subscription_id          String             @db.Uuid
+  billing_cycle_start      DateTime           @db.Timestamptz(6)
+  billing_cycle_end        DateTime           @db.Timestamptz(6)
+  mocks_created_count      Int                @default(0)
+  questions_authored_count Int                @default(0)
+  created_at               DateTime           @default(now()) @db.Timestamptz(6)
+  updated_at               DateTime           @default(now()) @db.Timestamptz(6)
+  user_subscriptions       user_subscriptions @relation(fields: [subscription_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  users                    public_users       @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([subscription_id, billing_cycle_start], map: "unique_expert_billing_cycle")
+  @@index([user_id], map: "idx_expert_monthly_usage_user")
+  @@schema("public")
+}
+
+model expert_usage_events {
+  id                  String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  idempotency_key     String             @unique @db.VarChar(150)
+  user_id             String             @db.Uuid
+  subscription_id     String             @db.Uuid
+  event_type          String             @db.VarChar(40)
+  delta               Int                @default(1)
+  mock_id             String?            @db.Uuid
+  billing_cycle_start DateTime           @db.Timestamptz(6)
+  billing_cycle_end   DateTime           @db.Timestamptz(6)
+  created_at          DateTime           @default(now()) @db.Timestamptz(6)
+  metadata            Json?              @default("{}")
+  user_subscriptions  user_subscriptions @relation(fields: [subscription_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  users               public_users       @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  mocks               mocks?             @relation(fields: [mock_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([subscription_id, event_type], map: "idx_expert_events_sub_type")
+  @@index([user_id], map: "idx_expert_events_user")
+  @@schema("public")
+}
+
+model assessment_rate_limit_policies {
+  id                     String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  role                   String        @db.VarChar(20)
+  applies_to             String        @default("all") @db.VarChar(20)
+  is_enabled             Boolean       @default(false)
+  max_attempts_per_hour  Int?
+  max_attempts_per_day   Int?
+  max_attempts_per_week  Int?
+  max_attempts_per_month Int?
+  count_scope            String        @default("combined") @db.VarChar(30)
+  created_at             DateTime      @default(now()) @db.Timestamptz(6)
+  updated_at             DateTime      @default(now()) @db.Timestamptz(6)
+  updated_by             String?       @db.Uuid
+  admin_user             public_users? @relation("rate_limit_policy_updated_by", fields: [updated_by], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@unique([role, applies_to], map: "uq_rate_limit_policy_role_scope")
+  @@index([role, is_enabled], map: "idx_rate_limit_policies_role_status")
+  @@schema("public")
+}
+
+model assessment_attempt_events {
+  id               String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  idempotency_key  String        @unique @db.VarChar(150)
+  user_id          String        @db.Uuid
+  role             String        @db.VarChar(20)
+  session_id       String        @unique @db.Uuid
+  assessment_type  String        @db.VarChar(30)
+  entitlement_type String        @db.VarChar(20)
+  started_at       DateTime      @default(now()) @db.Timestamptz(6)
+  created_at       DateTime      @default(now()) @db.Timestamptz(6)
+  users            public_users  @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  test_sessions    test_sessions @relation(fields: [session_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([user_id, role, started_at], map: "idx_attempt_events_user_role_window")
+  @@index([user_id, assessment_type, started_at], map: "idx_attempt_events_user_type_window")
+  @@schema("public")
+}
+
+model assessment_rate_limit_locks {
+  user_id    String       @db.Uuid
+  role       String       @db.VarChar(20)
+  created_at DateTime     @default(now()) @db.Timestamptz(6)
+  updated_at DateTime     @default(now()) @db.Timestamptz(6)
+  users      public_users @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([user_id, role])
   @@schema("public")
 }

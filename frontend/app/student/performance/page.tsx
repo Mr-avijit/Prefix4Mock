@@ -4,7 +4,7 @@ import StudentPerformanceClient from "@/components/dashboard/student/StudentPerf
 
 export default function StudentPerformancePage() {
   return (
-    <PageContainer className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
+    <PageContainer className="max-w-7xl mx-auto">
       <StudentPerformanceClient />
     </PageContainer>
   );

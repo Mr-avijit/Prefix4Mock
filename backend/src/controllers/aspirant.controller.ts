@@ -9,44 +9,53 @@ import { logger } from "../utils/logger";
 export class AspirantController {
   /**
    * Helper to calculate active streak days from test_sessions via pg.Pool
+   * Authentic calculation based on user timezone and qualifying completed test_sessions.
    */
-  private static async getStreakDays(userId: string): Promise<number> {
+  private static async getStreakDays(userId: string, tz: string = "Asia/Kolkata"): Promise<number> {
     try {
       const res = await query<{ sub_date: string }>(
-        `SELECT DISTINCT to_char(submitted_at, 'YYYY-MM-DD') as sub_date
+        `SELECT DISTINCT to_char(submitted_at AT TIME ZONE $2, 'YYYY-MM-DD') as sub_date
          FROM public.test_sessions
          WHERE user_id = $1
            AND status IN ('submitted', 'force_submitted')
            AND submitted_at IS NOT NULL
          ORDER BY sub_date DESC`,
-        [userId]
+        [userId, tz]
       );
 
       if (res.rows.length === 0) return 0;
 
       const dateSet = new Set(res.rows.map((r) => r.sub_date));
+
+      // Use Intl.DateTimeFormat for accurate date boundary in target timezone
+      const formatter = new Intl.DateTimeFormat("en-CA", {
+        timeZone: tz,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      });
       const now = new Date();
-      const todayStr = now.toISOString().split("T")[0];
+      const todayStr = formatter.format(now);
 
-      const yesterday = new Date(now);
-      yesterday.setDate(yesterday.getDate() - 1);
-      const yesterdayStr = yesterday.toISOString().split("T")[0];
+      const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+      const yesterdayStr = formatter.format(yesterday);
 
-      let cursor: Date;
+      let cursorStr: string;
       if (dateSet.has(todayStr)) {
-        cursor = new Date(now);
+        cursorStr = todayStr;
       } else if (dateSet.has(yesterdayStr)) {
-        cursor = new Date(yesterday);
+        cursorStr = yesterdayStr;
       } else {
         return 0;
       }
 
       let streak = 0;
+      let checkDate = new Date(cursorStr + "T12:00:00Z");
       while (true) {
-        const cursorStr = cursor.toISOString().split("T")[0];
-        if (dateSet.has(cursorStr)) {
+        const curFormatted = formatter.format(checkDate);
+        if (dateSet.has(curFormatted)) {
           streak++;
-          cursor.setDate(cursor.getDate() - 1);
+          checkDate = new Date(checkDate.getTime() - 24 * 60 * 60 * 1000);
         } else {
           break;
         }
@@ -274,6 +283,8 @@ export class AspirantController {
 
       const dayStates = Array.from({ length: 7 }, (_, i) => {
         const dayNum = i + 1;
+        const dayDate = new Date(accountCreatedAt.getTime() + i * msPerDay);
+        const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short" }).format(dayDate);
         let status: "completed" | "current" | "upcoming" = "upcoming";
         if (isJourneyCompleted || dayNum < currentDay) {
           status = "completed";
@@ -282,10 +293,14 @@ export class AspirantController {
         }
         return {
           day: dayNum,
-          label: `Day ${dayNum}`,
+          label: `DAY 0${dayNum}`,
+          weekday,
           status,
         };
       });
+
+      const completedDays = isJourneyCompleted ? 7 : Math.max(0, currentDay - 1);
+      const percentage = Math.round((completedDays / 7) * 100);
 
       const journey = {
         accountCreatedAt: accountCreatedAt.toISOString(),
@@ -294,10 +309,13 @@ export class AspirantController {
         elapsedDays,
         isCompleted: isJourneyCompleted,
         daysRemaining: journeyDaysRemaining,
+        completedDays,
+        percentage,
         dayStates,
       };
 
-      const streakDays = await AspirantController.getStreakDays(userId);
+      const userTz = (req.headers["x-timezone"] as string) || "Asia/Kolkata";
+      const streakDays = await AspirantController.getStreakDays(userId, userTz);
 
       const stats = {
         targetExam: targetExamName,

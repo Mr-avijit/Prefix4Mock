@@ -11,6 +11,7 @@ import toast from "react-hot-toast";
 import { useAuth } from "@/components/shared/AuthProvider";
 import { useTheme } from "@/components/shared/ThemeProvider";
 import EditStudentProfileModal from "./EditStudentProfileModal";
+import ProfileSkeleton from "@/components/dashboard/shared/ProfileSkeleton";
 
 export default function StudentProfileClient() {
   const { refreshSession } = useAuth();
@@ -152,12 +153,14 @@ export default function StudentProfileClient() {
     { id: "activity", label: "Recent Activity", icon: History, group: "Progress" },
   ];
 
+  if (isProfileLoading && !profile) {
+    return <ProfileSkeleton />;
+  }
+
   return (
     <div className="w-full space-y-6 pb-16">
       {/* ── 1. Hero Profile Banner with premium gradients ── */}
-      {isProfileLoading ? (
-        <div className="h-48 rounded-3xl bg-slate-100 dark:bg-slate-900/60 animate-pulse border border-slate-200 dark:border-slate-800" />
-      ) : profile ? (
+      {profile ? (
         <div className="relative rounded-3xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0b1329] p-6 sm:p-8 shadow-xl">
           {/* Gradients backdrop */}
           <div className="absolute inset-0 pointer-events-none bg-gradient-to-r from-indigo-500/5 via-violet-500/2 to-transparent" />

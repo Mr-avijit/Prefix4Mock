@@ -9,7 +9,7 @@ import PerformanceHistorySkeleton from "./PerformanceHistorySkeleton";
 
 export default function PerformancePageSkeleton() {
   return (
-    <div className="space-y-6 text-slate-200" aria-busy="true">
+    <div className="space-y-6 text-slate-800 dark:text-slate-200" aria-busy="true">
       {/* 1. Header bar */}
       <PerformanceHeaderSkeleton />
 

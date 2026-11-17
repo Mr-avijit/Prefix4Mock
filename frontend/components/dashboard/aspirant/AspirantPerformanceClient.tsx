@@ -203,7 +203,7 @@ export default function AspirantPerformanceClient() {
     if (!dateStr) return "bg-transparent pointer-events-none";
     const dayTests = tests.filter((t) => new Date(t.completed_at).toDateString() === new Date(dateStr).toDateString());
     if (dayTests.length === 0) {
-      return "bg-[#0b1220] border border-slate-800 hover:border-slate-700 text-slate-500";
+      return "bg-slate-50 dark:bg-[#0b1220] border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-slate-500 dark:text-slate-400";
     }
 
     const maxScore = Math.max(...dayTests.map((t) => Number(t.score_pct || 0)));
@@ -529,11 +529,11 @@ export default function AspirantPerformanceClient() {
 
   if (!tests || tests.length === 0) {
     return (
-      <div className="max-w-md mx-auto text-center py-16 space-y-6 text-slate-200 border border-slate-800/80 bg-slate-900/40 p-8 rounded-2xl shadow-2xl backdrop-blur-xl my-12">
-        <Bookmark className="w-12 h-12 text-slate-500 mx-auto mb-2" />
+      <div className="max-w-md mx-auto text-center py-16 space-y-6 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900/40 p-8 rounded-2xl shadow-xl backdrop-blur-xl my-12">
+        <Bookmark className="w-12 h-12 text-slate-400 dark:text-slate-500 mx-auto mb-2" />
         <div className="space-y-2">
-          <h2 className="text-lg font-bold text-white uppercase tracking-wider">No Performance Data Yet</h2>
-          <p className="text-xs text-slate-450 leading-relaxed max-w-[280px] mx-auto">
+          <h2 className="text-lg font-bold text-slate-900 dark:text-white uppercase tracking-wider">No Performance Data Yet</h2>
+          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed max-w-[280px] mx-auto">
             Complete your first mock test to populate your performance analytics.
           </p>
         </div>
@@ -550,20 +550,20 @@ export default function AspirantPerformanceClient() {
   const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
   return (
-    <div className="space-y-6 text-slate-200">
+    <div className="space-y-6 text-slate-800 dark:text-slate-200">
       
       {/* Header bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-850 pb-5">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
         <div>
-          <h1 className="text-xl font-bold tracking-tight text-white leading-none font-display">Performance Intelligence</h1>
-          <p className="text-[10px] text-slate-550 mt-1 uppercase tracking-widest font-bold font-sans">
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white leading-none font-display">Performance Intelligence</h1>
+          <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 uppercase tracking-widest font-bold font-sans">
             Enterprise Analytics, Real-time Strengths, and Adaptive Goals
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 select-none">
           {/* Category Tabs: All, Mock, Quiz */}
-          <div className="flex items-center bg-slate-900/80 border border-slate-800 rounded-xl p-0.5 gap-0.5">
+          <div className="flex items-center bg-slate-100 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 rounded-xl p-0.5 gap-0.5">
             {[
               { id: "all", label: "All Sessions" },
               { id: "mock", label: "Mock Tests" },
@@ -575,7 +575,7 @@ export default function AspirantPerformanceClient() {
                 className={`px-3 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-wide transition-all cursor-pointer ${
                   category === cat.id
                     ? "bg-sky-600 text-white shadow-sm shadow-sky-600/30"
-                    : "text-slate-500 hover:text-slate-350"
+                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
                 }`}
               >
                 {cat.label}
@@ -583,7 +583,7 @@ export default function AspirantPerformanceClient() {
             ))}
           </div>
 
-          <div className="flex items-center bg-slate-900/80 border border-slate-800 rounded-xl p-0.5 gap-0.5">
+          <div className="flex items-center bg-slate-100 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 rounded-xl p-0.5 gap-0.5">
             {["day", "week", "month", "year", "custom"].map((tf) => (
               <button
                 key={tf}
@@ -591,7 +591,7 @@ export default function AspirantPerformanceClient() {
                 className={`px-3 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-wide transition-all cursor-pointer ${
                   timeframe === tf
                     ? "bg-sky-600 text-white shadow-sm shadow-sky-600/30"
-                    : "text-slate-500 hover:text-slate-350"
+                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
                 }`}
               >
                 {tf}
@@ -605,23 +605,23 @@ export default function AspirantPerformanceClient() {
                 type="date"
                 value={customStart}
                 onChange={(e) => setCustomStart(e.target.value)}
-                className="bg-slate-900 border border-slate-800 rounded-lg py-1.5 px-2.5 text-[10px] text-slate-305 font-bold focus:ring-1 focus:ring-sky-500 outline-none transition-all cursor-pointer"
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg py-1.5 px-2.5 text-[10px] text-slate-800 dark:text-slate-300 font-bold focus:ring-1 focus:ring-sky-500 outline-none transition-all cursor-pointer"
               />
-              <span className="text-[10px] text-slate-550 font-bold uppercase">to</span>
+              <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">to</span>
               <input
                 type="date"
                 value={customEnd}
                 onChange={(e) => setCustomEnd(e.target.value)}
-                className="bg-slate-900 border border-slate-800 rounded-lg py-1.5 px-2.5 text-[10px] text-slate-305 font-bold focus:ring-1 focus:ring-sky-500 outline-none transition-all cursor-pointer"
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg py-1.5 px-2.5 text-[10px] text-slate-800 dark:text-slate-300 font-bold focus:ring-1 focus:ring-sky-500 outline-none transition-all cursor-pointer"
               />
             </div>
           )}
 
           <button
             onClick={window.print}
-            className="cursor-pointer p-2 rounded-xl bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-300 transition-all flex items-center gap-1.5 text-xs font-semibold select-none"
+            className="cursor-pointer p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 transition-all flex items-center gap-1.5 text-xs font-semibold select-none shadow-sm"
           >
-            <Download size={13} className="text-sky-405" />
+            <Download size={13} className="text-sky-600 dark:text-sky-400" />
             <span className="hidden sm:inline">Export PDF</span>
           </button>
         </div>
@@ -630,65 +630,65 @@ export default function AspirantPerformanceClient() {
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
         {/* KPI 1: Attempted */}
-        <div className="bg-[#0b1220]/60 border border-slate-800/80 p-4 rounded-2xl relative overflow-hidden group hover:border-sky-500/40 transition-all shadow-sm min-w-0">
+        <div className="bg-white dark:bg-[#0b1220]/60 border border-slate-200 dark:border-slate-800/80 p-4 rounded-2xl relative overflow-hidden group hover:border-sky-500/40 transition-all shadow-sm min-w-0">
           <div className="absolute -right-3 -top-3 w-16 h-16 bg-sky-500/5 rounded-full flex items-center justify-center group-hover:scale-110 transition-transform">
             <BookOpen className="w-8 h-8 text-sky-500/20" />
           </div>
-          <p className="text-[9px] font-black text-slate-500 uppercase tracking-widest leading-none">Total Attempts</p>
+          <p className="text-[9px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest leading-none">Total Attempts</p>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-black text-white font-display">{calculatedKPIs.attempted}</span>
+            <span className="text-2xl font-black text-slate-900 dark:text-white font-display">{calculatedKPIs.attempted}</span>
           </div>
-          <p className="text-[9.5px] text-slate-500 mt-1 uppercase tracking-wide">
+          <p className="text-[9.5px] text-slate-500 dark:text-slate-400 mt-1 uppercase tracking-wide">
             {category === "mock" ? "Mock Tests" : category === "quiz" ? "Quizzes" : "All Sessions"}
           </p>
         </div>
 
         {/* KPI 2: Completed Assessments */}
-        <div className="bg-[#0b1220]/60 border border-slate-800/80 p-4 rounded-2xl relative overflow-hidden group hover:border-teal-500/40 transition-all shadow-sm min-w-0">
+        <div className="bg-white dark:bg-[#0b1220]/60 border border-slate-200 dark:border-slate-800/80 p-4 rounded-2xl relative overflow-hidden group hover:border-teal-500/40 transition-all shadow-sm min-w-0">
           <div className="absolute -right-3 -top-3 w-16 h-16 bg-teal-500/5 rounded-full flex items-center justify-center group-hover:scale-110 transition-transform">
             <CheckCircle2 className="w-8 h-8 text-teal-500/20" />
           </div>
-          <p className="text-[9px] font-black text-slate-500 uppercase tracking-widest leading-none">Completed</p>
+          <p className="text-[9px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest leading-none">Completed</p>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-black text-white font-display">{calculatedKPIs.completed}</span>
+            <span className="text-2xl font-black text-slate-900 dark:text-white font-display">{calculatedKPIs.completed}</span>
           </div>
-          <p className="text-[9.5px] text-slate-500 mt-1 uppercase tracking-wide">Sessions Finalized</p>
+          <p className="text-[9.5px] text-slate-500 dark:text-slate-400 mt-1 uppercase tracking-wide">Sessions Finalized</p>
         </div>
 
         {/* KPI 3: Average Score */}
-        <div className="bg-[#0b1220]/60 border border-slate-800/80 p-4 rounded-2xl relative overflow-hidden group hover:border-blue-500/40 transition-all shadow-sm min-w-0">
+        <div className="bg-white dark:bg-[#0b1220]/60 border border-slate-200 dark:border-slate-800/80 p-4 rounded-2xl relative overflow-hidden group hover:border-blue-500/40 transition-all shadow-sm min-w-0">
           <div className="absolute -right-3 -top-3 w-16 h-16 bg-blue-500/5 rounded-full flex items-center justify-center group-hover:scale-110 transition-transform">
             <Award className="w-8 h-8 text-blue-500/20" />
           </div>
-          <p className="text-[9px] font-black text-slate-500 uppercase tracking-widest leading-none">Average Score</p>
+          <p className="text-[9px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest leading-none">Average Score</p>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-black text-white font-display">{calculatedKPIs.score}</span>
+            <span className="text-2xl font-black text-slate-900 dark:text-white font-display">{calculatedKPIs.score}</span>
           </div>
-          <p className="text-[9.5px] text-slate-500 mt-1 uppercase tracking-wide">Mean Score %</p>
+          <p className="text-[9.5px] text-slate-500 dark:text-slate-400 mt-1 uppercase tracking-wide">Mean Score %</p>
         </div>
 
         {/* KPI 4: Average Accuracy */}
-        <div className="bg-[#0b1220]/60 border border-slate-800/80 p-4 rounded-2xl relative overflow-hidden group hover:border-emerald-500/40 transition-all shadow-sm min-w-0">
+        <div className="bg-white dark:bg-[#0b1220]/60 border border-slate-200 dark:border-slate-800/80 p-4 rounded-2xl relative overflow-hidden group hover:border-emerald-500/40 transition-all shadow-sm min-w-0">
           <div className="absolute -right-3 -top-3 w-16 h-16 bg-emerald-500/5 rounded-full flex items-center justify-center group-hover:scale-110 transition-transform">
             <Award className="w-8 h-8 text-emerald-500/20" />
           </div>
-          <p className="text-[9px] font-black text-slate-500 uppercase tracking-widest leading-none">Average Accuracy</p>
+          <p className="text-[9px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest leading-none">Average Accuracy</p>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-black text-white font-display">{calculatedKPIs.accuracy}</span>
+            <span className="text-2xl font-black text-slate-900 dark:text-white font-display">{calculatedKPIs.accuracy}</span>
           </div>
-          <p className="text-[9.5px] text-slate-500 mt-1 uppercase tracking-wide">Target rate: 85%</p>
+          <p className="text-[9.5px] text-slate-500 dark:text-slate-400 mt-1 uppercase tracking-wide">Target rate: 85%</p>
         </div>
 
         {/* KPI 5: Total Study Time */}
-        <div className="bg-[#0b1220]/60 border border-slate-800/80 p-4 rounded-2xl relative overflow-hidden group hover:border-sky-500/40 transition-all shadow-sm min-w-0">
+        <div className="bg-white dark:bg-[#0b1220]/60 border border-slate-200 dark:border-slate-800/80 p-4 rounded-2xl relative overflow-hidden group hover:border-sky-500/40 transition-all shadow-sm min-w-0">
           <div className="absolute -right-3 -top-3 w-16 h-16 bg-sky-500/5 rounded-full flex items-center justify-center group-hover:scale-110 transition-transform">
             <Clock className="w-8 h-8 text-sky-500/20" />
           </div>
-          <p className="text-[9px] font-black text-slate-500 uppercase tracking-widest leading-none">Total study time</p>
+          <p className="text-[9px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest leading-none">Total study time</p>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-black text-white font-display">{calculatedKPIs.hours}</span>
+            <span className="text-2xl font-black text-slate-900 dark:text-white font-display">{calculatedKPIs.hours}</span>
           </div>
-          <p className="text-[9.5px] text-slate-500 mt-1 uppercase tracking-wide">Logged Hours</p>
+          <p className="text-[9.5px] text-slate-500 dark:text-slate-400 mt-1 uppercase tracking-wide">Logged Hours</p>
         </div>
       </div>
 
@@ -696,20 +696,20 @@ export default function AspirantPerformanceClient() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
         
         {/* Calendar */}
-        <div className="bg-[#0b1220]/40 border border-slate-800/80 rounded-2xl overflow-hidden shadow-sm flex flex-col">
-          <div className="p-4 border-b border-slate-850 bg-slate-950/20 flex items-center justify-between">
+        <div className="bg-white dark:bg-[#0b1220]/40 border border-slate-200 dark:border-slate-800/80 rounded-2xl overflow-hidden shadow-sm flex flex-col">
+          <div className="p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/20 flex items-center justify-between">
             <div className="flex items-center gap-2 select-none">
-              <CalendarIcon className="text-sky-400 w-4 h-4" />
-              <h3 className="text-xs font-black text-white uppercase tracking-wider">Performance Calendar</h3>
+              <CalendarIcon className="text-sky-600 dark:text-sky-400 w-4 h-4" />
+              <h3 className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider">Performance Calendar</h3>
             </div>
             <div className="flex items-center gap-1.5 select-none">
-              <button onClick={() => navigateCalendarMonth(-1)} className="p-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer">
+              <button onClick={() => navigateCalendarMonth(-1)} className="p-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer">
                 <ChevronLeft size={12} />
               </button>
-              <span className="text-[10px] font-black text-white px-2 uppercase tracking-wider">
+              <span className="text-[10px] font-black text-slate-900 dark:text-white px-2 uppercase tracking-wider">
                 {monthNames[calMonth]} {calYear}
               </span>
-              <button onClick={() => navigateCalendarMonth(1)} className="p-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer">
+              <button onClick={() => navigateCalendarMonth(1)} className="p-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer">
                 <ChevronRight size={12} />
               </button>
             </div>
@@ -717,7 +717,7 @@ export default function AspirantPerformanceClient() {
 
           <div className="grid grid-cols-1 sm:grid-cols-12 flex-1 min-h-0">
             <div className="sm:col-span-8 p-4 flex flex-col justify-between space-y-3">
-              <div className="grid grid-cols-7 text-center text-[9px] font-black text-slate-500 uppercase tracking-widest border-b border-slate-855 pb-2">
+              <div className="grid grid-cols-7 text-center text-[9px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest border-b border-slate-200 dark:border-slate-800 pb-2">
                 <span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span>
               </div>
               <div className="grid grid-cols-7 gap-1.5 flex-1 min-h-[200px]">
@@ -729,14 +729,14 @@ export default function AspirantPerformanceClient() {
                     className={`h-8 w-full rounded-lg text-xs font-bold flex items-center justify-center transition-all ${
                       cell.isCurrentMonth
                         ? `${getCalendarDayColor(cell.dateStr)} cursor-pointer`
-                        : "bg-transparent text-slate-800 pointer-events-none"
+                        : "bg-transparent text-slate-300 dark:text-slate-800 pointer-events-none"
                     } ${selectedCalDate === cell.dateStr ? "ring-2 ring-sky-500" : ""}`}
                   >
                     {cell.day}
                   </button>
                 ))}
               </div>
-              <div className="flex items-center justify-start gap-3.5 pt-3 border-t border-slate-855 flex-wrap text-[8px] font-black text-slate-500 select-none">
+              <div className="flex items-center justify-start gap-3.5 pt-3 border-t border-slate-200 dark:border-slate-800 flex-wrap text-[8px] font-black text-slate-500 dark:text-slate-400 select-none">
                 <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded bg-emerald-500/20 border border-emerald-500/40"></span><span>90-100%</span></div>
                 <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded bg-sky-500/20 border border-sky-500/40"></span><span>75-89%</span></div>
                 <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded bg-amber-500/20 border border-amber-500/40"></span><span>50-74%</span></div>
@@ -744,10 +744,10 @@ export default function AspirantPerformanceClient() {
               </div>
             </div>
 
-            <div className="sm:col-span-4 p-4 border-t sm:border-t-0 sm:border-l border-slate-855 bg-slate-950/5 flex flex-col justify-between">
-              <div className="border-b border-slate-855 pb-2">
-                <span className="text-[9px] font-bold text-slate-500 uppercase tracking-widest block">Selected Date</span>
-                <h4 className="text-xs font-black text-white mt-0.5 leading-none">
+            <div className="sm:col-span-4 p-4 border-t sm:border-t-0 sm:border-l border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/5 flex flex-col justify-between">
+              <div className="border-b border-slate-200 dark:border-slate-800 pb-2">
+                <span className="text-[9px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest block">Selected Date</span>
+                <h4 className="text-xs font-black text-slate-900 dark:text-white mt-0.5 leading-none">
                   {selectedCalDate ? new Date(selectedCalDate).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "Click a date"}
                 </h4>
               </div>
@@ -756,21 +756,21 @@ export default function AspirantPerformanceClient() {
                 {selectedCalDate ? (
                   calDateDetails.length > 0 ? (
                     calDateDetails.map((t, idx) => (
-                      <div key={idx} className="p-2.5 rounded-xl border border-slate-855 bg-slate-900/30 flex flex-col gap-1">
-                        <p className="text-[10px] font-extrabold text-white truncate leading-none">{t.test_name}</p>
-                        <div className="flex justify-between items-center text-[9px] font-bold text-slate-450 mt-1">
+                      <div key={idx} className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/30 flex flex-col gap-1 shadow-sm">
+                        <p className="text-[10px] font-extrabold text-slate-900 dark:text-white truncate leading-none">{t.test_name}</p>
+                        <div className="flex justify-between items-center text-[9px] font-bold text-slate-600 dark:text-slate-400 mt-1">
                           <span>Accuracy: {t.score_pct}%</span>
                           <span className={`px-1.5 py-0.5 rounded text-[8px] uppercase font-black ${
-                            t.status === "passed" ? "bg-emerald-500/10 text-emerald-450" : "bg-rose-500/10 text-rose-455"
+                            t.status === "passed" ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-450" : "bg-rose-500/10 text-rose-600 dark:text-rose-455"
                           }`}>{t.status}</span>
                         </div>
                       </div>
                     ))
                   ) : (
-                    <p className="text-[10px] text-slate-500 italic py-4">No attempts recorded on this date.</p>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400 italic py-4">No attempts recorded on this date.</p>
                   )
                 ) : (
-                  <p className="text-[10px] text-slate-500 italic py-4">Select a date highlighted in the heatmap calendar.</p>
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400 italic py-4">Select a date highlighted in the heatmap calendar.</p>
                 )}
               </div>
             </div>
@@ -778,17 +778,17 @@ export default function AspirantPerformanceClient() {
         </div>
 
         {/* Compare */}
-        <div className="bg-[#0b1220]/40 border border-slate-800/80 rounded-2xl overflow-hidden shadow-sm flex flex-col space-y-4 p-4 justify-between">
-          <div className="flex items-center justify-between border-b border-slate-850 pb-3 flex-wrap gap-2 select-none">
+        <div className="bg-white dark:bg-[#0b1220]/40 border border-slate-200 dark:border-slate-800/80 rounded-2xl overflow-hidden shadow-sm flex flex-col space-y-4 p-4 justify-between">
+          <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3 flex-wrap gap-2 select-none">
             <div className="flex items-center gap-2">
-              <TrendingUp className="text-sky-400 w-4 h-4" />
-              <h3 className="text-xs font-black text-white uppercase tracking-wider">Compare Performance</h3>
+              <TrendingUp className="text-sky-600 dark:text-sky-400 w-4 h-4" />
+              <h3 className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider">Compare Performance</h3>
             </div>
             <div className="relative">
               <select
                 value={comparePeriod}
                 onChange={(e) => setComparePeriod(e.target.value)}
-                className="bg-slate-900 border border-slate-800 rounded-lg py-1 px-2.5 text-[9px] text-slate-400 font-bold outline-none cursor-pointer appearance-none pr-6"
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg py-1 px-2.5 text-[9px] text-slate-700 dark:text-slate-300 font-bold outline-none cursor-pointer appearance-none pr-6"
               >
                 <option value="mock_vs_quiz">Mock Sessions vs Quiz Sessions</option>
                 <option value="day">Today vs Yesterday</option>
@@ -801,29 +801,29 @@ export default function AspirantPerformanceClient() {
           </div>
 
           <div className="grid grid-cols-2 gap-4 flex-1">
-            <div className="p-4 rounded-2xl border border-slate-850 bg-slate-900/10 space-y-3 flex flex-col justify-between min-w-0">
+            <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/10 space-y-3 flex flex-col justify-between min-w-0 shadow-sm">
               <div>
-                <span className="text-[10px] font-black uppercase text-sky-400 tracking-wider truncate block">{compareData.currentLabel}</span>
-                <p className="text-2xl font-black text-white mt-1 leading-none">{compareData.current?.count || 0}</p>
-                <p className="text-[9px] text-slate-500 mt-1 uppercase font-semibold">Sessions Completed</p>
+                <span className="text-[10px] font-black uppercase text-sky-600 dark:text-sky-400 tracking-wider truncate block">{compareData.currentLabel}</span>
+                <p className="text-2xl font-black text-slate-900 dark:text-white mt-1 leading-none">{compareData.current?.count || 0}</p>
+                <p className="text-[9px] text-slate-500 dark:text-slate-400 mt-1 uppercase font-semibold">Sessions Completed</p>
               </div>
-              <div className="border-t border-slate-850 pt-2 space-y-1.5 text-[10px] font-bold text-slate-450">
-                <p className="flex justify-between"><span>Avg Score:</span><span className="text-white">{compareData.current?.avgScore}%</span></p>
-                <p className="flex justify-between"><span>Accuracy:</span><span className="text-white">{compareData.current?.accuracy}%</span></p>
-                <p className="flex justify-between"><span>Study Hrs:</span><span className="text-white">{compareData.current?.hours}h</span></p>
+              <div className="border-t border-slate-200 dark:border-slate-800 pt-2 space-y-1.5 text-[10px] font-bold text-slate-600 dark:text-slate-400">
+                <p className="flex justify-between"><span>Avg Score:</span><span className="text-slate-900 dark:text-white font-extrabold">{compareData.current?.avgScore}%</span></p>
+                <p className="flex justify-between"><span>Accuracy:</span><span className="text-slate-900 dark:text-white font-extrabold">{compareData.current?.accuracy}%</span></p>
+                <p className="flex justify-between"><span>Study Hrs:</span><span className="text-slate-900 dark:text-white font-extrabold">{compareData.current?.hours}h</span></p>
               </div>
             </div>
 
-            <div className="p-4 rounded-2xl border border-slate-850 bg-slate-900/10 space-y-3 flex flex-col justify-between min-w-0">
+            <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/10 space-y-3 flex flex-col justify-between min-w-0 shadow-sm">
               <div>
-                <span className="text-[10px] font-black uppercase text-slate-500 tracking-wider truncate block">{compareData.priorLabel}</span>
-                <p className="text-2xl font-black text-slate-400 mt-1 leading-none">{compareData.prior?.count || 0}</p>
-                <p className="text-[9px] text-slate-500 mt-1 uppercase font-semibold">Sessions Completed</p>
+                <span className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 tracking-wider truncate block">{compareData.priorLabel}</span>
+                <p className="text-2xl font-black text-slate-700 dark:text-slate-300 mt-1 leading-none">{compareData.prior?.count || 0}</p>
+                <p className="text-[9px] text-slate-500 dark:text-slate-400 mt-1 uppercase font-semibold">Sessions Completed</p>
               </div>
-              <div className="border-t border-slate-850 pt-2 space-y-1.5 text-[10px] font-bold text-slate-450">
-                <p className="flex justify-between"><span>Avg Score:</span><span className="text-slate-400">{compareData.prior?.avgScore}%</span></p>
-                <p className="flex justify-between"><span>Accuracy:</span><span className="text-slate-400">{compareData.prior?.accuracy}%</span></p>
-                <p className="flex justify-between"><span>Study Hrs:</span><span className="text-slate-400">{compareData.prior?.hours}h</span></p>
+              <div className="border-t border-slate-200 dark:border-slate-800 pt-2 space-y-1.5 text-[10px] font-bold text-slate-600 dark:text-slate-400">
+                <p className="flex justify-between"><span>Avg Score:</span><span className="text-slate-700 dark:text-slate-300 font-extrabold">{compareData.prior?.avgScore}%</span></p>
+                <p className="flex justify-between"><span>Accuracy:</span><span className="text-slate-700 dark:text-slate-300 font-extrabold">{compareData.prior?.accuracy}%</span></p>
+                <p className="flex justify-between"><span>Study Hrs:</span><span className="text-slate-700 dark:text-slate-300 font-extrabold">{compareData.prior?.hours}h</span></p>
               </div>
             </div>
           </div>
@@ -832,11 +832,11 @@ export default function AspirantPerformanceClient() {
       </div>
 
       {/* Subject analytics */}
-      <div className="bg-[#0b1220]/40 border border-slate-800/80 rounded-2xl p-6 space-y-6 flex flex-col shadow-sm">
-        <div className="flex items-center justify-between border-b border-slate-850 pb-3 flex-wrap gap-3 select-none">
+      <div className="bg-white dark:bg-[#0b1220]/40 border border-slate-200 dark:border-slate-800/80 rounded-2xl p-4 sm:p-6 space-y-6 flex flex-col shadow-sm">
+        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3 flex-wrap gap-3 select-none">
           <div className="flex items-center gap-2">
-            <Activity className="text-sky-400 w-4 h-4" />
-            <h3 className="text-xs font-black text-white uppercase tracking-wider">Subject Performance Analytics</h3>
+            <Activity className="text-sky-600 dark:text-sky-400 w-4 h-4" />
+            <h3 className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider">Subject Performance Analytics</h3>
           </div>
         </div>
         
@@ -844,17 +844,17 @@ export default function AspirantPerformanceClient() {
           <div ref={subjectChartRef} className="w-full h-full"></div>
         </div>
 
-        <div className="space-y-4 pt-4 border-t border-slate-850 flex-grow">
+        <div className="space-y-4 pt-4 border-t border-slate-200 dark:border-slate-800 flex-grow">
           <div className="flex items-center justify-between flex-wrap gap-3">
-            <h4 className="text-[9px] font-black text-slate-500 uppercase tracking-widest">Subject Statistics</h4>
+            <h4 className="text-[9px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest">Subject Statistics</h4>
             <div className="relative w-full sm:w-64 select-text">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 w-3.5 h-3.5" />
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500 w-3.5 h-3.5" />
               <input
                 type="text"
                 value={subjectSearch}
                 onChange={(e) => { setSubjectSearch(e.target.value); setSubjectPage(1); }}
                 placeholder="Search subject..."
-                className="w-full bg-slate-950 border border-slate-850 rounded-xl pl-9 pr-4 py-1.5 text-xs font-bold text-white focus:border-sky-655 outline-none transition-all placeholder-slate-600"
+                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-4 py-1.5 text-xs font-bold text-slate-900 dark:text-white focus:border-sky-600 outline-none transition-all placeholder-slate-400 dark:placeholder-slate-600"
               />
             </div>
           </div>
@@ -862,7 +862,7 @@ export default function AspirantPerformanceClient() {
           <div className="overflow-x-auto w-full relative">
             <table className="w-full text-left border-collapse min-w-[600px] text-xs">
               <thead>
-                <tr className="border-b border-slate-850 text-[9px] font-black text-slate-500 uppercase tracking-widest bg-slate-950/20 select-none">
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-[9px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest bg-slate-50 dark:bg-slate-950/20 select-none">
                   {["subject", "attempts", "avg_score", "highest", "lowest", "avg_accuracy", "growth"].map((field) => {
                     const labelMap: Record<string, string> = {
                       subject: "Subject",
@@ -877,10 +877,10 @@ export default function AspirantPerformanceClient() {
                       <th
                         key={field}
                         onClick={() => toggleSubjectSort(field)}
-                        className={`py-3 px-4 cursor-pointer hover:text-white transition-colors ${field !== "subject" ? "text-center" : ""}`}
+                        className={`py-3 px-4 cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors ${field !== "subject" ? "text-center" : ""}`}
                       >
                         {labelMap[field]}{" "}
-                        <span className="text-[8px] text-slate-655 font-normal">
+                        <span className="text-[8px] text-slate-400 dark:text-slate-600 font-normal">
                           {subjectSortField === field ? (subjectSortOrder === "asc" ? "▲" : "▼") : "↕"}
                         </span>
                       </th>
@@ -888,38 +888,38 @@ export default function AspirantPerformanceClient() {
                   })}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-850">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
                 {paginatedSubjectStats.length > 0 ? (
                   paginatedSubjectStats.map((s, idx) => (
-                    <tr key={idx} className="hover:bg-slate-900/20 text-slate-300 font-medium">
-                      <td className="py-3 px-4 font-bold text-white">{s.subject}</td>
+                    <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-slate-900/20 text-slate-700 dark:text-slate-300 font-medium">
+                      <td className="py-3 px-4 font-bold text-slate-900 dark:text-white">{s.subject}</td>
                       <td className="py-3 px-4 text-center">{s.attempts}</td>
                       <td className="py-3 px-4 text-center">{s.avg_score}%</td>
                       <td className="py-3 px-4 text-center">{s.highest}%</td>
                       <td className="py-3 px-4 text-center">{s.lowest}%</td>
                       <td className="py-3 px-4 text-center">{s.avg_accuracy}%</td>
-                      <td className={`py-3 px-4 text-center font-bold ${s.growth >= 0 ? "text-emerald-450" : "text-rose-450"}`}>
+                      <td className={`py-3 px-4 text-center font-bold ${s.growth >= 0 ? "text-emerald-600 dark:text-emerald-450" : "text-rose-600 dark:text-rose-450"}`}>
                         {s.growth >= 0 ? `+${s.growth}%` : `${s.growth}%`}
                       </td>
                     </tr>
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={7} className="py-6 text-center text-slate-500 italic">No subject matches found.</td>
+                    <td colSpan={7} className="py-6 text-center text-slate-500 dark:text-slate-400 italic">No subject matches found.</td>
                   </tr>
                 )}
               </tbody>
             </table>
           </div>
 
-          <div className="flex justify-between items-center pt-3 border-t border-slate-850 flex-wrap gap-2 text-xs select-none">
+          <div className="flex justify-between items-center pt-3 border-t border-slate-200 dark:border-slate-800 flex-wrap gap-2 text-xs select-none">
             <div className="flex items-center gap-2">
-              <span className="font-bold text-slate-500">Page {subjectPage} of {totalSubjectPages}</span>
+              <span className="font-bold text-slate-500 dark:text-slate-400">Page {subjectPage} of {totalSubjectPages}</span>
               <div className="relative">
                 <select
                   value={subjectPageSize}
                   onChange={(e) => { setSubjectPageSize(Number(e.target.value)); setSubjectPage(1); }}
-                  className="bg-slate-950 border border-slate-850 text-[9px] font-bold text-slate-400 rounded p-1 appearance-none pr-6 cursor-pointer"
+                  className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[9px] font-bold text-slate-750 dark:text-slate-400 rounded p-1 appearance-none pr-6 cursor-pointer"
                 >
                   <option value={5}>5 Rows</option>
                   <option value={10}>10 Rows</option>
@@ -932,14 +932,14 @@ export default function AspirantPerformanceClient() {
               <button
                 disabled={subjectPage === 1}
                 onClick={() => setSubjectPage(p => p - 1)}
-                className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-850 text-slate-355 hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-850 text-slate-700 dark:text-slate-355 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
               >
                 Prev
               </button>
               <button
                 disabled={subjectPage === totalSubjectPages}
                 onClick={() => setSubjectPage(p => p + 1)}
-                className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-855 text-slate-355 hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-855 text-slate-700 dark:text-slate-355 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
               >
                 Next
               </button>
@@ -951,32 +951,32 @@ export default function AspirantPerformanceClient() {
       {/* Timeline and Accuracy Trend */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         
-        <div className="bg-[#0b1220]/40 border border-slate-800/80 rounded-2xl p-6 lg:col-span-7 flex flex-col space-y-6 shadow-sm">
-          <div className="flex items-center justify-between gap-3 flex-wrap border-b border-slate-850 pb-3">
+        <div className="bg-white dark:bg-[#0b1220]/40 border border-slate-200 dark:border-slate-800/80 rounded-2xl p-4 sm:p-6 lg:col-span-7 flex flex-col space-y-6 shadow-sm">
+          <div className="flex items-center justify-between gap-3 flex-wrap border-b border-slate-200 dark:border-slate-800 pb-3">
             <div className="space-y-0.5 select-none">
-              <h3 className="text-xs font-black text-white uppercase tracking-wider">Performance Timeline</h3>
-              <p className="text-[10px] text-slate-500">Competitive mocks evaluation attempts history logs.</p>
+              <h3 className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider">Performance Timeline</h3>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400">Competitive mocks evaluation attempts history logs.</p>
             </div>
             <div className="relative w-full sm:w-56 select-text">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 w-3.5 h-3.5" />
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500 w-3.5 h-3.5" />
               <input
                 type="text"
                 value={timelineSearch}
                 onChange={(e) => { setTimelineSearch(e.target.value); setTimelinePage(1); }}
                 placeholder="Search mock test..."
-                className="w-full bg-slate-950 border border-slate-850 rounded-xl pl-9 pr-4 py-1.5 text-xs font-bold text-white focus:border-sky-655 outline-none transition-all placeholder-slate-600"
+                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-4 py-1.5 text-xs font-bold text-slate-900 dark:text-white focus:border-sky-600 outline-none transition-all placeholder-slate-400 dark:placeholder-slate-600"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-slate-950/20 p-4 rounded-xl border border-slate-850 select-none">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-slate-50 dark:bg-slate-950/20 p-4 rounded-xl border border-slate-200 dark:border-slate-800 select-none">
             <div className="space-y-1">
-              <label className="text-[9px] font-black text-slate-500 uppercase tracking-widest block">Month</label>
+              <label className="text-[9px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest block">Month</label>
               <div className="relative">
                 <select
                   value={timelineMonth}
                   onChange={(e) => { setTimelineMonth(e.target.value); setTimelinePage(1); }}
-                  className="w-full bg-slate-950 border border-slate-850 rounded-xl p-2 text-xs font-bold text-white outline-none cursor-pointer appearance-none pr-8"
+                  className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2 text-xs font-bold text-slate-900 dark:text-white outline-none cursor-pointer appearance-none pr-8"
                 >
                   <option value="">All Months</option>
                   {monthNames.map((m, idx) => (
@@ -988,12 +988,12 @@ export default function AspirantPerformanceClient() {
             </div>
 
             <div className="space-y-1">
-              <label className="text-[9px] font-black text-slate-500 uppercase tracking-widest block">Year</label>
+              <label className="text-[9px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest block">Year</label>
               <div className="relative">
                 <select
                   value={timelineYear}
                   onChange={(e) => { setTimelineYear(e.target.value); setTimelinePage(1); }}
-                  className="w-full bg-slate-950 border border-slate-850 rounded-xl p-2 text-xs font-bold text-white outline-none cursor-pointer appearance-none pr-8"
+                  className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2 text-xs font-bold text-slate-900 dark:text-white outline-none cursor-pointer appearance-none pr-8"
                 >
                   <option value="">All Years</option>
                   {uniqueAttemptYears.map((yr) => (
@@ -1005,12 +1005,12 @@ export default function AspirantPerformanceClient() {
             </div>
 
             <div className="space-y-1 col-span-2 sm:col-span-1">
-              <label className="text-[9px] font-black text-slate-500 uppercase tracking-widest block">Sort Order</label>
+              <label className="text-[9px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest block">Sort Order</label>
               <div className="relative">
                 <select
                   value={timelineSort}
                   onChange={(e) => { setTimelineSort(e.target.value); setTimelinePage(1); }}
-                  className="w-full bg-slate-950 border border-slate-850 rounded-xl p-2 text-xs font-bold text-white outline-none cursor-pointer appearance-none pr-8"
+                  className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2 text-xs font-bold text-slate-900 dark:text-white outline-none cursor-pointer appearance-none pr-8"
                 >
                   <option value="newest">Newest First</option>
                   <option value="oldest">Oldest First</option>
@@ -1023,53 +1023,53 @@ export default function AspirantPerformanceClient() {
           <div className="space-y-3 overflow-y-auto max-h-[360px] pr-0.5 no-scrollbar">
             {paginatedTimeline.length > 0 ? (
               paginatedTimeline.map((item, idx) => (
-                <div key={idx} className="p-4 rounded-2xl border border-slate-855 bg-slate-900/10 hover:border-sky-500/20 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div key={idx} className="p-4 rounded-2xl border border-slate-200 dark:border-slate-855 bg-slate-50/70 dark:bg-slate-900/10 hover:border-sky-500/30 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
                   <div className="space-y-1 min-w-0">
-                    <p className="text-xs font-bold text-white truncate">{item.test_name}</p>
-                    <p className="text-[9px] text-slate-550">
+                    <p className="text-xs font-bold text-slate-900 dark:text-white truncate">{item.test_name}</p>
+                    <p className="text-[9px] text-slate-500 dark:text-slate-400">
                       {new Date(item.completed_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })} · {item.subject}
                     </p>
                   </div>
                   <div className="flex items-center gap-3 shrink-0 select-none">
-                    <span className="text-xs font-black text-white">{Math.round(item.score_pct)}%</span>
+                    <span className="text-xs font-black text-slate-900 dark:text-white">{Math.round(item.score_pct)}%</span>
                     <span className={`px-2 py-1 rounded-lg text-[9px] font-extrabold uppercase ${
                       item.status === "passed"
-                        ? "bg-emerald-500/10 text-emerald-450 border border-emerald-500/20"
-                        : "bg-rose-500/10 text-rose-455 border border-rose-500/20"
+                        ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-450 border border-emerald-500/20"
+                        : "bg-rose-500/10 text-rose-600 dark:text-rose-455 border border-rose-500/20"
                     }`}>{item.status}</span>
                   </div>
                 </div>
               ))
             ) : (
-              <p className="text-xs text-slate-500 italic py-6 text-center">No tests match timeline criteria.</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 italic py-6 text-center">No tests match timeline criteria.</p>
             )}
           </div>
 
-          <div className="flex justify-between items-center pt-3 border-t border-slate-850 select-none">
+          <div className="flex justify-between items-center pt-3 border-t border-slate-200 dark:border-slate-850 select-none">
             <button
               disabled={timelinePage === 1}
               onClick={() => setTimelinePage(p => p - 1)}
-              className="px-3.5 py-1.5 rounded-lg bg-slate-900 border border-slate-850 hover:bg-slate-800 text-slate-350 disabled:opacity-30 disabled:pointer-events-none text-[10px] font-extrabold uppercase transition-all cursor-pointer"
+              className="px-3.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-850 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-350 disabled:opacity-30 disabled:pointer-events-none text-[10px] font-extrabold uppercase transition-all cursor-pointer"
             >
               Prev
             </button>
-            <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">
+            <span className="text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest">
               Page {timelinePage} of {totalTimelinePages}
             </span>
             <button
               disabled={timelinePage === totalTimelinePages}
               onClick={() => setTimelinePage(p => p + 1)}
-              className="px-3.5 py-1.5 rounded-lg bg-slate-900 border border-slate-855 hover:bg-slate-800 text-slate-350 disabled:opacity-30 disabled:pointer-events-none text-[10px] font-extrabold uppercase transition-all cursor-pointer"
+              className="px-3.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-855 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-350 disabled:opacity-30 disabled:pointer-events-none text-[10px] font-extrabold uppercase transition-all cursor-pointer"
             >
               Next
             </button>
           </div>
         </div>
 
-        <div className="bg-[#0b1220]/40 border border-slate-800/80 rounded-2xl p-6 lg:col-span-5 flex flex-col space-y-6 shadow-sm h-full justify-between">
-          <div className="border-b border-slate-855 pb-3 select-none">
-            <h3 className="text-xs font-black text-white uppercase tracking-wider leading-none">Accuracy Trend</h3>
-            <p className="text-[9.5px] text-slate-500 mt-1 uppercase font-semibold">GS test accuracy progression (%)</p>
+        <div className="bg-white dark:bg-[#0b1220]/40 border border-slate-200 dark:border-slate-800/80 rounded-2xl p-4 sm:p-6 lg:col-span-5 flex flex-col space-y-6 shadow-sm h-full justify-between">
+          <div className="border-b border-slate-200 dark:border-slate-855 pb-3 select-none">
+            <h3 className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider leading-none">Accuracy Trend</h3>
+            <p className="text-[9.5px] text-slate-500 dark:text-slate-400 mt-1 uppercase font-semibold">GS test accuracy progression (%)</p>
           </div>
 
           <div className="relative h-[300px] w-full min-h-0">

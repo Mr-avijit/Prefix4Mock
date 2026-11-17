@@ -20,6 +20,7 @@ import {
 import TestHubClient from "@/components/dashboard/student/mock/TestHubClient";
 import { AspirantDashboardSkeleton } from "@/components/dashboard/shared/DashboardSkeletons";
 import ExecuteSessionModal from "@/components/dashboard/student/mock/ExecuteSessionModal";
+import SevenDayJourneyCard from "@/components/dashboard/shared/SevenDayJourneyCard";
 
 // Module-level cache to prevent duplicate fetches & unnecessary skeleton unmounts
 let cachedAspirantSummary: any = null;
@@ -101,55 +102,13 @@ export default function AspirantDashboardClient() {
       
       {/* ── Header Overview Bar ───────────────────────────────── */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-200/50 dark:border-slate-800/50 pb-4">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 flex-wrap">
-          <div>
-            <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 tracking-wider uppercase block">
-              Aspirant Insights Center
-            </span>
-            <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white mt-0.5">
-              Competitive Exam Insights
-            </h1>
-          </div>
-
-          {/* Integrated 7-Day Induction Journey Notch Pill */}
-          <div
-            className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800/80 text-[10px] select-none shadow-sm"
-            title={
-              journey?.isCompleted
-                ? "7-Day Induction Journey Completed"
-                : `Day ${journey?.currentDay ?? 1} of 7 Active (${journey?.daysRemaining ?? 7}d remaining)`
-            }
-          >
-            <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 dark:text-slate-500 px-1 hidden lg:inline">
-              7D Journey:
-            </span>
-            {(journey?.dayStates || [
-              { day: 1, label: "Day 1", status: "current" },
-              { day: 2, label: "Day 2", status: "upcoming" },
-              { day: 3, label: "Day 3", status: "upcoming" },
-              { day: 4, label: "Day 4", status: "upcoming" },
-              { day: 5, label: "Day 5", status: "upcoming" },
-              { day: 6, label: "Day 6", status: "upcoming" },
-              { day: 7, label: "Day 7", status: "upcoming" },
-            ]).map((st: any) => {
-              const isDone = st.status === "completed";
-              const isCurr = st.status === "current";
-              return (
-                <span
-                  key={`notch-d-${st.day}`}
-                  className={`px-1.5 py-0.5 rounded-lg text-[10px] font-bold leading-none transition-all ${
-                    isDone
-                      ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
-                      : isCurr
-                      ? "bg-sky-600 text-white font-extrabold shadow-sm ring-1 ring-sky-400/40"
-                      : "text-slate-400 dark:text-slate-500"
-                  }`}
-                >
-                  {isDone ? "✓" : `D${st.day}`}
-                </span>
-              );
-            })}
-          </div>
+        <div>
+          <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 tracking-wider uppercase block">
+            Aspirant Insights Center
+          </span>
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white mt-0.5">
+            Competitive Exam Insights
+          </h1>
         </div>
 
         <div className="flex items-center gap-2.5 select-none flex-wrap">
@@ -200,6 +159,9 @@ export default function AspirantDashboardClient() {
           </button>
         </div>
       </div>
+
+      {/* ── First-Week Induction 7-Day Journey (Phase 5.4A.14) ───── */}
+      <SevenDayJourneyCard journey={journey} />
 
       {/* ── KPI Grid (Row 1) ────────────────────────────────────────── */}
       <div className="grid grid-cols-2 md:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 lg:gap-5">

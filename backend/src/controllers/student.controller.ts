@@ -3,6 +3,10 @@ import { query } from "../config/db";
 import { getAdminClient } from "../config/supabase";
 import { SubscriptionService } from "../services/subscription.service";
 import { QuizKeyService } from "../services/quiz-key.service";
+import { EntitlementService } from "../services/entitlement.service";
+import { QuotaManager } from "../services/quota-manager.service";
+import { MidExamGuard } from "../services/mid-exam-guard.service";
+import { AssessmentRateLimitService } from "../services/assessment-rate-limit.service";
 import { AuthenticatedRequest } from "../types";
 import { sendSuccess, sendError } from "../utils/response";
 import { logger } from "../utils/logger";
@@ -10,44 +14,53 @@ import { logger } from "../utils/logger";
 export class StudentController {
   /**
    * Helper to calculate active streak days from test_sessions via pg.Pool
+   * Authentic calculation based on user timezone and qualifying completed test_sessions.
    */
-  private static async getStreakDays(userId: string): Promise<number> {
+  private static async getStreakDays(userId: string, tz: string = "Asia/Kolkata"): Promise<number> {
     try {
       const res = await query<{ sub_date: string }>(
-        `SELECT DISTINCT to_char(submitted_at, 'YYYY-MM-DD') as sub_date
+        `SELECT DISTINCT to_char(submitted_at AT TIME ZONE $2, 'YYYY-MM-DD') as sub_date
          FROM public.test_sessions
          WHERE user_id = $1
            AND status IN ('submitted', 'force_submitted')
            AND submitted_at IS NOT NULL
          ORDER BY sub_date DESC`,
-        [userId]
+        [userId, tz]
       );
 
       if (res.rows.length === 0) return 0;
 
       const dateSet = new Set(res.rows.map((r) => r.sub_date));
+
+      // Use Intl.DateTimeFormat for accurate date boundary in target timezone
+      const formatter = new Intl.DateTimeFormat("en-CA", {
+        timeZone: tz,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      });
       const now = new Date();
-      const todayStr = now.toISOString().split("T")[0];
+      const todayStr = formatter.format(now);
 
-      const yesterday = new Date(now);
-      yesterday.setDate(yesterday.getDate() - 1);
-      const yesterdayStr = yesterday.toISOString().split("T")[0];
+      const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+      const yesterdayStr = formatter.format(yesterday);
 
-      let cursor: Date;
+      let cursorStr: string;
       if (dateSet.has(todayStr)) {
-        cursor = new Date(now);
+        cursorStr = todayStr;
       } else if (dateSet.has(yesterdayStr)) {
-        cursor = new Date(yesterday);
+        cursorStr = yesterdayStr;
       } else {
         return 0;
       }
 
       let streak = 0;
+      let checkDate = new Date(cursorStr + "T12:00:00Z");
       while (true) {
-        const cursorStr = cursor.toISOString().split("T")[0];
-        if (dateSet.has(cursorStr)) {
+        const curFormatted = formatter.format(checkDate);
+        if (dateSet.has(curFormatted)) {
           streak++;
-          cursor.setDate(cursor.getDate() - 1);
+          checkDate = new Date(checkDate.getTime() - 24 * 60 * 60 * 1000);
         } else {
           break;
         }
@@ -162,7 +175,8 @@ export class StudentController {
       const totalSeconds = timeRes.rows[0]?.total_seconds || 0;
       const hrs = (totalSeconds / 3600).toFixed(1);
       const xpPoints = totalCorrectAnswers * 10 + completedCount * 50;
-      const streakDays = await StudentController.getStreakDays(userId);
+      const userTz = (req.headers["x-timezone"] as string) || "Asia/Kolkata";
+      const streakDays = await StudentController.getStreakDays(userId, userTz);
 
       // 5. Score progression (last 6 completed, chronologically oldest to newest)
       const progressionRes = await query<{
@@ -295,6 +309,8 @@ export class StudentController {
 
       const dayStates = Array.from({ length: 7 }, (_, i) => {
         const dayNum = i + 1;
+        const dayDate = new Date(accountCreatedAt.getTime() + i * msPerDay);
+        const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short" }).format(dayDate);
         let status: "completed" | "current" | "upcoming" = "upcoming";
         if (isJourneyCompleted || dayNum < currentDay) {
           status = "completed";
@@ -303,10 +319,14 @@ export class StudentController {
         }
         return {
           day: dayNum,
-          label: `Day ${dayNum}`,
+          label: `DAY 0${dayNum}`,
+          weekday,
           status,
         };
       });
+
+      const completedDays = isJourneyCompleted ? 7 : Math.max(0, currentDay - 1);
+      const percentage = Math.round((completedDays / 7) * 100);
 
       const journey = {
         accountCreatedAt: accountCreatedAt.toISOString(),
@@ -315,6 +335,8 @@ export class StudentController {
         elapsedDays,
         isCompleted: isJourneyCompleted,
         daysRemaining,
+        completedDays,
+        percentage,
         dayStates,
       };
 
@@ -962,21 +984,7 @@ export class StudentController {
         }
       }
 
-      // 3. Subscription check: Only required for private / premium sessions
-      if (mock.visibility === "private") {
-        let entitlement = null;
-        try {
-          entitlement = await SubscriptionService.getSubscriptionEntitlement(req.user.id);
-        } catch (e: any) {
-          logger.error("[startMock] Entitlement check failed:", e.message);
-        }
-        if (!entitlement || !entitlement.hasPremiumAccess) {
-          sendError(res, "You must have an active subscription or free trial to attempt mock exams.", 402);
-          return;
-        }
-      }
-
-      // 4. Check duplicate ongoing session
+      // 3. Check duplicate ongoing session
       const { data: existingSession } = await adminClient
         .from("test_sessions")
         .select("id, status")
@@ -995,38 +1003,70 @@ export class StudentController {
         return;
       }
 
-      // 5. Prior attempts count
-      const { count: priorAttemptsCount } = await adminClient
-        .from("test_sessions")
-        .select("id", { count: "exact", head: true })
-        .eq("user_id", req.user.id)
-        .eq("mock_id", mockId)
-        .in("status", ["submitted", "expired", "abandoned", "force_submitted"]);
+      // 4. Centralized Entitlement, Trial Quota & Assessment Frequency Limit Enforcement
+      const assessmentType = mock.session_type === "quiz" ? "quiz" : "mock";
 
-      const nextAttemptNumber = (priorAttemptsCount || 0) + 1;
-      const expiresAt = new Date(Date.now() + mock.duration_seconds * 1000).toISOString();
+      try {
+        const quotaResult = await QuotaManager.startAssessmentAttempt(
+          req.user.id,
+          userRole,
+          mockId,
+          assessmentType,
+          {
+            timeLimitSeconds: mock.duration_seconds,
+          }
+        );
 
-      const { data: newSession, error: insertErr } = await adminClient
-        .from("test_sessions")
-        .insert({
-          mock_id: mockId,
-          user_id: req.user.id,
-          status: "active",
-          mock_session_type: "live",
-          started_at: new Date().toISOString(),
-          time_limit_seconds: mock.duration_seconds,
-          expires_at: expiresAt,
-          attempt_number: nextAttemptNumber,
-        })
-        .select("id, started_at, time_limit_seconds, expires_at")
-        .single();
+        sendSuccess(
+          res,
+          {
+            session: {
+              id: quotaResult.sessionId,
+              started_at: new Date().toISOString(),
+              time_limit_seconds: mock.duration_seconds,
+              expires_at: quotaResult.expiresAt,
+            },
+            accessMode: quotaResult.accessMode,
+            remainingMockQuota: quotaResult.remainingMockQuota,
+            remainingQuizQuota: quotaResult.remainingQuizQuota,
+          },
+          "Session started successfully"
+        );
+      } catch (quotaErr: any) {
+        logger.warn("[startMock] Quota/Entitlement start rejected:", quotaErr.message || quotaErr);
+        const code = quotaErr.code;
+        if (
+          code === "HOURLY_ATTEMPT_LIMIT_EXCEEDED" ||
+          code === "DAILY_ATTEMPT_LIMIT_EXCEEDED" ||
+          code === "WEEKLY_ATTEMPT_LIMIT_EXCEEDED" ||
+          code === "MONTHLY_ATTEMPT_LIMIT_EXCEEDED"
+        ) {
+          res.status(429).json({
+            success: false,
+            error: quotaErr.message,
+            code,
+            retryAfter: quotaErr.retryAfter,
+          });
+          return;
+        }
 
-      if (insertErr || !newSession) {
-        sendError(res, "Failed to initialize test session", 500);
+        if (
+          code === "NO_ACTIVE_ENTITLEMENT" ||
+          code === "TRIAL_DISABLED" ||
+          code === "TRIAL_TIME_EXPIRED" ||
+          code === "TRIAL_QUOTA_LOCKED"
+        ) {
+          res.status(403).json({
+            success: false,
+            error: quotaErr.message,
+            code,
+          });
+          return;
+        }
+
+        sendError(res, quotaErr.message || "Failed to start mock session", 400);
         return;
       }
-
-      sendSuccess(res, { session: newSession }, "Session started successfully");
     } catch (err: any) {
       logger.error("[startMock] Error:", err.message || err);
       sendError(res, "Failed to start mock exam", 500);
