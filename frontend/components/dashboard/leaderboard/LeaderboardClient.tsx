@@ -198,12 +198,13 @@ export default function LeaderboardClient({ role }: LeaderboardClientProps) {
         </div>
       </div>
 
-      {/* ── Category tabs ────────────────── */}
-      <div className="flex border-b border-slate-850 gap-4 pb-0.5 select-none">
+      {/* ── Category tabs (Phase 5.4A.12) ────────────────── */}
+      <div className="flex border-b border-slate-850 gap-2 sm:gap-4 pb-0.5 select-none overflow-x-auto no-scrollbar flex-nowrap">
         {[
           { id: "overall", label: "Overall Standings", icon: Trophy },
-          { id: "accuracy", label: "Accuracy Leader", icon: Award },
-          { id: "most_improved", label: "Most Improved", icon: TrendingUp }
+          { id: "mock", label: "Mock Sessions", icon: Award },
+          { id: "quiz", label: "Quiz Sessions", icon: Sparkles },
+          { id: "accuracy", label: "Accuracy Leader", icon: TrendingUp },
         ].map((tab) => {
           const Icon = tab.icon;
           const isActive = category === tab.id;
@@ -211,7 +212,7 @@ export default function LeaderboardClient({ role }: LeaderboardClientProps) {
             <button
               key={tab.id}
               onClick={() => { setCategory(tab.id); setPage(1); }}
-              className={`flex items-center gap-2 pb-2 px-1 border-b-2 text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
+              className={`flex items-center gap-2 pb-2 px-2 border-b-2 text-xs font-black uppercase tracking-wider transition-all cursor-pointer shrink-0 whitespace-nowrap ${
                 isActive
                   ? themeActiveTabClass
                   : "border-transparent text-slate-500 hover:text-slate-300"

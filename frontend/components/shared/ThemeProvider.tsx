@@ -49,8 +49,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         setThemeState(savedTheme);
         applyThemeToDOM(savedTheme);
       } else {
-        const systemPrefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-        const initialTheme = systemPrefersDark ? "dark" : "light";
+        const initialTheme: Theme = "dark";
         setThemeState(initialTheme);
         applyThemeToDOM(initialTheme);
       }

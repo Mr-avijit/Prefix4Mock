@@ -80,7 +80,7 @@ export default function AspirantDashboardClient() {
     return <AspirantDashboardSkeleton />;
   }
 
-  const { stats, syllabusTracker, schedule, entitlement } = data || {};
+  const { stats, syllabusTracker, schedule, entitlement, journey } = data || {};
   const mockAttempts =
     data?.attemptAnalytics?.mockAttempts ??
     stats?.pureMocksTaken ??
@@ -100,17 +100,72 @@ export default function AspirantDashboardClient() {
     <div className="space-y-5 relative">
       
       {/* ── Header Overview Bar ───────────────────────────────── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/50 dark:border-slate-800/50 pb-4">
-        <div>
-          <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 tracking-wider uppercase block">
-            Aspirant Insights Center
-          </span>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white mt-0.5">
-            Competitive Exam Insights
-          </h1>
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-200/50 dark:border-slate-800/50 pb-4">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 flex-wrap">
+          <div>
+            <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 tracking-wider uppercase block">
+              Aspirant Insights Center
+            </span>
+            <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white mt-0.5">
+              Competitive Exam Insights
+            </h1>
+          </div>
+
+          {/* Integrated 7-Day Induction Journey Notch Pill */}
+          <div
+            className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800/80 text-[10px] select-none shadow-sm"
+            title={
+              journey?.isCompleted
+                ? "7-Day Induction Journey Completed"
+                : `Day ${journey?.currentDay ?? 1} of 7 Active (${journey?.daysRemaining ?? 7}d remaining)`
+            }
+          >
+            <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 dark:text-slate-500 px-1 hidden lg:inline">
+              7D Journey:
+            </span>
+            {(journey?.dayStates || [
+              { day: 1, label: "Day 1", status: "current" },
+              { day: 2, label: "Day 2", status: "upcoming" },
+              { day: 3, label: "Day 3", status: "upcoming" },
+              { day: 4, label: "Day 4", status: "upcoming" },
+              { day: 5, label: "Day 5", status: "upcoming" },
+              { day: 6, label: "Day 6", status: "upcoming" },
+              { day: 7, label: "Day 7", status: "upcoming" },
+            ]).map((st: any) => {
+              const isDone = st.status === "completed";
+              const isCurr = st.status === "current";
+              return (
+                <span
+                  key={`notch-d-${st.day}`}
+                  className={`px-1.5 py-0.5 rounded-lg text-[10px] font-bold leading-none transition-all ${
+                    isDone
+                      ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
+                      : isCurr
+                      ? "bg-sky-600 text-white font-extrabold shadow-sm ring-1 ring-sky-400/40"
+                      : "text-slate-400 dark:text-slate-500"
+                  }`}
+                >
+                  {isDone ? "✓" : `D${st.day}`}
+                </span>
+              );
+            })}
+          </div>
         </div>
 
-        <div className="flex items-center gap-3 select-none">
+        <div className="flex items-center gap-2.5 select-none flex-wrap">
+          {/* Streak Indicator (Authentic Activity Driven) */}
+          {(stats?.streakDays ?? data?.kpis?.streakDays ?? 0) > 0 ? (
+            <span className="flex items-center gap-1.5 text-[10px] font-bold text-amber-500 bg-amber-500/10 px-2.5 py-1 rounded-full border border-amber-500/20 shadow-sm">
+              <Zap size={11} className="animate-pulse fill-amber-500" />
+              {stats?.streakDays ?? data?.kpis?.streakDays ?? 0} DAY STREAK
+            </span>
+          ) : (
+            <span className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-400 dark:text-slate-500 bg-slate-100 dark:bg-slate-900/60 px-2.5 py-1 rounded-full border border-slate-200 dark:border-slate-800">
+              <Zap size={11} className="text-slate-400" />
+              0 Day Streak
+            </span>
+          )}
+
           {/* Target Exam code */}
           <span className="flex items-center gap-1.5 text-[10px] font-bold text-sky-500 bg-sky-500/10 px-2.5 py-1 rounded-full border border-sky-500/20">
             <Compass size={11} className="animate-spin" style={{ animationDuration: "12s" }} />
@@ -138,7 +193,7 @@ export default function AspirantDashboardClient() {
           {/* Primary Action Button */}
           <button
             onClick={() => setShowSessionModal(true)}
-            className="flex items-center gap-1.5 px-4 py-1.5 bg-sky-655 hover:bg-sky-600 text-white rounded-lg text-xs font-bold shadow-md transition-all transform hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+            className="flex items-center gap-1.5 px-4 py-1.5 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-xs font-bold shadow-md shadow-sky-600/10 transition-all transform hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
           >
             <Play size={11} className="fill-white" />
             <span>Execute Session</span>
@@ -362,7 +417,7 @@ function AttemptAnalyticsChart({
     new Set([0, Math.round(maxVal * 0.33), Math.round(maxVal * 0.67), maxVal])
   ).sort((a, b) => a - b);
 
-  const barW = 72;
+  const barW = 40;
 
   // Mock Tests Bar
   const mockCenterX = padL + chartW * 0.3;
@@ -381,7 +436,7 @@ function AttemptAnalyticsChart({
       <svg
         viewBox={`0 0 ${svgW} ${svgH}`}
         className="w-full h-full text-slate-200 dark:text-slate-800 overflow-visible"
-        preserveAspectRatio="none"
+        preserveAspectRatio="xMidYMid meet"
       >
         <defs>
           <linearGradient id="aspirantMockAttemptsGrad" x1="0" y1="0" x2="0" y2="1">
@@ -537,7 +592,7 @@ function AttemptAnalyticsChart({
           </text>
         </g>
 
-        {/* ── Rich Clean Tooltip (Category Name and Attempt Count ONLY) ── */}
+        {/* ── Precision Hover Tooltip (Category Name and Attempt Count ONLY) ── */}
         {hoveredCategory !== null && (() => {
           const isMock = hoveredCategory === "mock";
           const count = isMock ? mockAttempts : quizAttempts;
@@ -545,11 +600,11 @@ function AttemptAnalyticsChart({
           const targetX = isMock ? mockCenterX : quizCenterX;
           const targetY = isMock ? mockY : quizY;
 
-          const boxW = 140;
-          const boxH = 44;
+          const boxW = 120;
+          const boxH = 38;
           let boxX = targetX - boxW / 2;
           boxX = Math.max(padL, Math.min(svgW - padR - boxW, boxX));
-          const boxY = Math.max(4, targetY - boxH - 18);
+          const boxY = Math.max(6, targetY - boxH - 24);
 
           return (
             <g className="pointer-events-none transition-all duration-150">
@@ -558,22 +613,26 @@ function AttemptAnalyticsChart({
                 y={boxY}
                 width={boxW}
                 height={boxH}
-                rx="8"
+                rx="6"
                 className="fill-slate-900/95 dark:fill-slate-950/95 stroke-slate-700/80 dark:stroke-slate-600/80 shadow-2xl"
+              />
+              <polygon
+                points={`${targetX - 4},${boxY + boxH} ${targetX + 4},${boxY + boxH} ${targetX},${boxY + boxH + 4}`}
+                className="fill-slate-900 dark:fill-slate-950 stroke-slate-700/80 dark:stroke-slate-600/80"
               />
               <text
                 x={boxX + boxW / 2}
-                y={boxY + 18}
+                y={boxY + 16}
                 textAnchor="middle"
-                className="fill-white font-black text-[11px]"
+                className="fill-white font-bold text-[10px]"
               >
                 {categoryName}
               </text>
               <text
                 x={boxX + boxW / 2}
-                y={boxY + 33}
+                y={boxY + 29}
                 textAnchor="middle"
-                className={`font-bold text-[10px] ${
+                className={`font-black text-[10px] ${
                   isMock ? "fill-indigo-400" : "fill-purple-400"
                 }`}
               >

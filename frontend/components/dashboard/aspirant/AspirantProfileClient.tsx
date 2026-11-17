@@ -55,11 +55,25 @@ export default function AspirantProfileClient() {
     setIsProfileLoading(true);
     try {
       const res = await fetch("/api/profile");
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setProfile(data.profile);
+      const json = await res.json();
+      if (res.ok && (json.success || json.status === "success" || json.profile || json.data)) {
+        const payload = json.data || json;
+        const prof = payload.profile || payload;
+        const user = payload.user || {};
+        const roleProf = payload.roleProfile || payload.aspirant_profile || prof.aspirant_profile || {};
+        const combined = {
+          ...prof,
+          id: prof.id || user.id || "",
+          email: prof.email || user.email || "",
+          phone: prof.phone || user.phone || "",
+          member_since: prof.member_since || user.created_at || prof.created_at || new Date().toISOString(),
+          account_status: prof.account_status || user.account_status || "ACTIVE",
+          full_name: prof.full_name || prof.display_name || [prof.first_name, prof.last_name].filter(Boolean).join(" ") || "Aspirant",
+          aspirant_profile: roleProf,
+        };
+        setProfile(combined);
       } else {
-        toast.error(data.error || "Failed to load profile");
+        toast.error(json.error || "Failed to load profile");
       }
     } catch {
       toast.error("An error occurred while loading profile information");
@@ -71,7 +85,7 @@ export default function AspirantProfileClient() {
   const fetchStats = useCallback(async () => {
     setIsStatsLoading(true);
     try {
-      const res = await fetch("/api/student/dashboard/summary"); // Aspirant shares same student metrics summary helper
+      const res = await fetch("/api/aspirant/dashboard/summary");
       const data = await res.json();
       if (res.ok && data.success) {
         if (data.stats) setStats(data.stats);

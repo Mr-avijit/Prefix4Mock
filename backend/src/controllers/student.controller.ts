@@ -25,28 +25,34 @@ export class StudentController {
 
       if (res.rows.length === 0) return 0;
 
-      const uniqueDates = res.rows.map((r) => r.sub_date);
-      let streak = 0;
-      let checkDate = new Date();
+      const dateSet = new Set(res.rows.map((r) => r.sub_date));
+      const now = new Date();
+      const todayStr = now.toISOString().split("T")[0];
 
-      for (let i = 0; i < uniqueDates.length; i++) {
-        const expectedDateStr = checkDate.toISOString().split("T")[0];
-        if (uniqueDates.includes(expectedDateStr)) {
+      const yesterday = new Date(now);
+      yesterday.setDate(yesterday.getDate() - 1);
+      const yesterdayStr = yesterday.toISOString().split("T")[0];
+
+      let cursor: Date;
+      if (dateSet.has(todayStr)) {
+        cursor = new Date(now);
+      } else if (dateSet.has(yesterdayStr)) {
+        cursor = new Date(yesterday);
+      } else {
+        return 0;
+      }
+
+      let streak = 0;
+      while (true) {
+        const cursorStr = cursor.toISOString().split("T")[0];
+        if (dateSet.has(cursorStr)) {
           streak++;
-          checkDate.setDate(checkDate.getDate() - 1);
-        } else if (i === 0) {
-          checkDate.setDate(checkDate.getDate() - 1);
-          const yesterdayStr = checkDate.toISOString().split("T")[0];
-          if (uniqueDates.includes(yesterdayStr)) {
-            streak++;
-            checkDate.setDate(checkDate.getDate() - 1);
-          } else {
-            break;
-          }
+          cursor.setDate(cursor.getDate() - 1);
         } else {
           break;
         }
       }
+
       return streak;
     } catch {
       return 0;
@@ -256,6 +262,62 @@ export class StudentController {
          LIMIT 4`
       );
 
+      // 8. 7-Day Countdown Journey calculation
+      let accountCreatedAt = new Date();
+      try {
+        const userRes = await query<{ created_at: string }>(
+          `SELECT created_at FROM public.users WHERE id = $1 LIMIT 1`,
+          [userId]
+        );
+        if (userRes.rows[0]?.created_at) {
+          accountCreatedAt = new Date(userRes.rows[0].created_at);
+        } else {
+          const profRes = await query<{ created_at: string }>(
+            `SELECT created_at FROM public.user_profiles WHERE user_id = $1 LIMIT 1`,
+            [userId]
+          );
+          if (profRes.rows[0]?.created_at) {
+            accountCreatedAt = new Date(profRes.rows[0].created_at);
+          }
+        }
+      } catch (e: any) {
+        logger.error("[StudentController.getDashboardSummary] User created_at error:", e.message);
+      }
+
+      const nowMs = Date.now();
+      const createdMs = accountCreatedAt.getTime();
+      const elapsedMs = Math.max(0, nowMs - createdMs);
+      const msPerDay = 24 * 60 * 60 * 1000;
+      const elapsedDays = Math.floor(elapsedMs / msPerDay);
+      const currentDay = Math.min(7, elapsedDays + 1);
+      const isJourneyCompleted = elapsedDays >= 7;
+      const daysRemaining = Math.max(0, 7 - elapsedDays);
+
+      const dayStates = Array.from({ length: 7 }, (_, i) => {
+        const dayNum = i + 1;
+        let status: "completed" | "current" | "upcoming" = "upcoming";
+        if (isJourneyCompleted || dayNum < currentDay) {
+          status = "completed";
+        } else if (dayNum === currentDay) {
+          status = "current";
+        }
+        return {
+          day: dayNum,
+          label: `Day ${dayNum}`,
+          status,
+        };
+      });
+
+      const journey = {
+        accountCreatedAt: accountCreatedAt.toISOString(),
+        totalDays: 7,
+        currentDay,
+        elapsedDays,
+        isCompleted: isJourneyCompleted,
+        daysRemaining,
+        dayStates,
+      };
+
       const stats = {
         mocksTaken: completedCount,
         pureMocksTaken: mocksCount,
@@ -280,6 +342,7 @@ export class StudentController {
         stats,
         chartData,
         schedule,
+        journey,
         kpis: {
           mocksCompleted: completedCount,
           pureMocksCompleted: mocksCount,
@@ -320,6 +383,7 @@ export class StudentController {
       const adminClient = getAdminClient();
       const page = Math.max(1, parseInt((req.query.page as string) || "1", 10));
       const limit = Math.max(1, parseInt((req.query.limit as string) || "25", 10));
+      const categoryFilter = ((req.query.category as string) || "all").toLowerCase();
       const offset = (page - 1) * limit;
 
       const { data: allStudentRoles, error: rolesErr } = await adminClient
@@ -334,7 +398,7 @@ export class StudentController {
 
       const studentUserIds = allStudentRoles.map((r) => r.user_id);
       if (studentUserIds.length === 0) {
-        sendSuccess(res, { entries: [], currentUser: null, total: 0, page, limit });
+        sendSuccess(res, { entries: [], currentUser: null, total: 0, page, limit, category: categoryFilter });
         return;
       }
 
@@ -343,14 +407,26 @@ export class StudentController {
         .select("user_id, display_name, first_name, last_name, avatar_url")
         .in("user_id", studentUserIds);
 
-      const { data: sessions } = await adminClient
+      const { data: rawSessions } = await adminClient
         .from("test_sessions")
-        .select("user_id, score, accuracy, test_results(percentage, correct_answers)")
+        .select("user_id, score, accuracy, mock_session_type, mocks(session_type), test_results(percentage, correct_answers)")
         .in("user_id", studentUserIds)
         .in("status", ["submitted", "force_submitted", "expired"]);
 
+      const filteredSessions = (rawSessions || []).filter((s: any) => {
+        if (categoryFilter === "all" || categoryFilter === "overall") return true;
+        const mockType = s.mocks?.session_type || s.mock_session_type || "mock";
+        if (categoryFilter === "quiz") {
+          return mockType === "quiz" || s.mock_session_type === "quiz";
+        }
+        if (categoryFilter === "mock") {
+          return mockType !== "quiz" && s.mock_session_type !== "quiz";
+        }
+        return true;
+      });
+
       const statsMap = new Map<string, { totalScore: number; attempts: number; totalPct: number; totalAccuracy: number }>();
-      (sessions || []).forEach((s: any) => {
+      filteredSessions.forEach((s: any) => {
         const tr = Array.isArray(s.test_results) ? s.test_results[0] : s.test_results;
         const cur = statsMap.get(s.user_id) || { totalScore: 0, attempts: 0, totalPct: 0, totalAccuracy: 0 };
         cur.totalScore += Number(s.score || 0);
@@ -375,12 +451,13 @@ export class StudentController {
           accuracy: avgAcc,
           attempts: stat.attempts,
           attemptsCount: stat.attempts,
+          category: categoryFilter,
           trend: "—",
           diffAbove: null,
         };
       });
 
-      entries.sort((a, b) => b.totalScore - a.totalScore || b.averagePercentage - a.averagePercentage || b.accuracy - a.accuracy || a.name.localeCompare(b.name));
+      entries.sort((a, b) => b.totalScore - a.totalScore || b.averagePercentage - a.averagePercentage || b.accuracy - a.accuracy || b.attempts - a.attempts || a.name.localeCompare(b.name));
 
       const ranked = entries.map((e, idx) => ({ ...e, rank: idx + 1 }));
       const paginated = ranked.slice(offset, offset + limit);
@@ -392,6 +469,7 @@ export class StudentController {
         total: ranked.length,
         page,
         limit,
+        category: categoryFilter,
       });
     } catch (err: any) {
       logger.error("[getLeaderboard] Error:", err.message || err);
@@ -411,6 +489,7 @@ export class StudentController {
       const adminClient = getAdminClient();
       const page = Math.max(1, parseInt((req.query.page as string) || "1", 10));
       const limit = Math.min(1000, Math.max(1, parseInt((req.query.limit as string) || "25", 10)));
+      const categoryFilter = ((req.query.category as string) || "all").toLowerCase();
       const offset = (page - 1) * limit;
 
       const { data: sessions, count, error } = await adminClient
@@ -426,7 +505,7 @@ export class StudentController {
           accuracy,
           time_spent_seconds,
           attempt_number,
-          mocks(title, mock_code, total_marks, duration_seconds, subjects(name)),
+          mocks(title, mock_code, total_marks, duration_seconds, session_type, subjects(name)),
           test_results(id, percentage, correct_answers, incorrect_answers, unanswered_questions)
         `, { count: "exact" })
         .eq("user_id", req.user.id)
@@ -439,7 +518,7 @@ export class StudentController {
         return;
       }
 
-      const mappedTests = (sessions || []).map((s: any) => {
+      const allMapped = (sessions || []).map((s: any) => {
         const tr = Array.isArray(s.test_results) ? s.test_results[0] : s.test_results;
         const mock = Array.isArray(s.mocks) ? s.mocks[0] : s.mocks;
         const subject = Array.isArray(mock?.subjects) ? mock?.subjects[0] : mock?.subjects;
@@ -450,6 +529,8 @@ export class StudentController {
           ? Number(s.accuracy) 
           : scorePct;
         const durationMins = Math.round((Number(s.time_spent_seconds) || 0) / 60);
+        const rawType = (mock?.session_type || s.mock_session_type || "mock").toLowerCase();
+        const category = rawType === "quiz" ? "quiz" : (rawType === "open" || rawType === "practice" ? "practice" : "mock");
 
         return {
           id: s.id,
@@ -466,16 +547,35 @@ export class StudentController {
           unanswered_questions: tr?.unanswered_questions || 0,
           total_marks: mock?.total_marks || 0,
           mock_session_type: s.mock_session_type,
+          category,
         };
       });
 
-      const totalCompleted = mappedTests.length;
-      const sumScore = mappedTests.reduce((acc, t) => acc + t.score_pct, 0);
-      const sumAccuracy = mappedTests.reduce((acc, t) => acc + t.accuracy, 0);
-      const totalMinutes = mappedTests.reduce((acc, t) => acc + t.duration_mins, 0);
-      const avgScore = totalCompleted > 0 ? Math.round(sumScore / totalCompleted) : 0;
-      const avgAccuracy = totalCompleted > 0 ? Math.round(sumAccuracy / totalCompleted) : 0;
-      const totalHours = Math.round((totalMinutes / 60) * 10) / 10;
+      const computeCategoryMetrics = (items: typeof allMapped) => {
+        const total = items.length;
+        const sumScore = items.reduce((acc, t) => acc + t.score_pct, 0);
+        const sumAccuracy = items.reduce((acc, t) => acc + t.accuracy, 0);
+        const totalMinutes = items.reduce((acc, t) => acc + t.duration_mins, 0);
+        return {
+          total_tests: total,
+          avg_score: total > 0 ? Math.round(sumScore / total) : 0,
+          avg_accuracy: total > 0 ? Math.round(sumAccuracy / total) : 0,
+          total_study_hours: Math.round((totalMinutes / 60) * 10) / 10,
+        };
+      };
+
+      const overallMetrics = computeCategoryMetrics(allMapped);
+      const mockMetrics = computeCategoryMetrics(allMapped.filter((t) => t.category === "mock"));
+      const quizMetrics = computeCategoryMetrics(allMapped.filter((t) => t.category === "quiz"));
+
+      const mappedTests = allMapped.filter((t) => {
+        if (categoryFilter === "all" || categoryFilter === "overall") return true;
+        if (categoryFilter === "quiz") return t.category === "quiz";
+        if (categoryFilter === "mock") return t.category === "mock";
+        return true;
+      });
+
+      const summary = computeCategoryMetrics(mappedTests);
 
       const now = Date.now();
       const weekMs = 7 * 24 * 60 * 60 * 1000;
@@ -488,18 +588,15 @@ export class StudentController {
         }
       });
 
-      const summary = {
-        total_tests: totalCompleted,
-        avg_score: avgScore,
-        avg_accuracy: avgAccuracy,
-        total_study_hours: totalHours,
-      };
-
       sendSuccess(res, {
         sessions: sessions || [],
         tests: { data: mappedTests },
         summary,
+        mock_metrics: mockMetrics,
+        quiz_metrics: quizMetrics,
+        overall_metrics: overallMetrics,
         weekly_hours: weeklyHours,
+        category: categoryFilter,
         total: count || 0,
         page,
         limit,

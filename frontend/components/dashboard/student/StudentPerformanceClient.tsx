@@ -17,7 +17,8 @@ import {
   Search,
   ChevronDown,
   AlertCircle,
-  Loader2
+  Loader2,
+  CheckCircle2
 } from "lucide-react";
 import PerformancePageSkeleton from "@/components/dashboard/performance/PerformancePageSkeleton";
 
@@ -32,6 +33,7 @@ export default function StudentPerformanceClient() {
 
   // Master Filters
   const [timeframe, setTimeframe] = useState<string>("year"); // day | week | month | year | custom
+  const [category, setCategory] = useState<"all" | "mock" | "quiz">("all");
   const [customStart, setCustomStart] = useState<string>("");
   const [customEnd, setCustomEnd] = useState<string>("");
 
@@ -42,7 +44,7 @@ export default function StudentPerformanceClient() {
   const [calDateDetails, setCalDateDetails] = useState<any[]>([]);
 
   // Compare State
-  const [comparePeriod, setComparePeriod] = useState<string>("month"); // day | week | month | year
+  const [comparePeriod, setComparePeriod] = useState<string>("mock_vs_quiz"); // mock_vs_quiz | day | week | month | year
 
   // Subject Table State
   const [subjectSearch, setSubjectSearch] = useState<string>("");
@@ -95,9 +97,19 @@ export default function StudentPerformanceClient() {
     fetchPerformanceData();
   }, []);
 
-  // 2. Filter tests based on Master Timeframe (Day, Week, Month, Year, Custom)
+  // 2. Filter tests based on Master Category & Timeframe (Day, Week, Month, Year, Custom)
   const getFilteredData = () => {
     if (!tests || tests.length === 0) return [];
+    
+    let base = tests;
+    if (category === "mock") {
+      base = tests.filter((t) => t.category === "mock" || (t.mock_session_type !== "quiz" && !t.test_name.toLowerCase().includes("quiz")));
+    } else if (category === "quiz") {
+      base = tests.filter((t) => t.category === "quiz" || t.mock_session_type === "quiz" || t.test_name.toLowerCase().includes("quiz"));
+    }
+
+    if (!base || base.length === 0) return [];
+
     const now = new Date();
     let cutoff: Date | null = null;
 
@@ -110,19 +122,19 @@ export default function StudentPerformanceClient() {
     } else if (timeframe === "year") {
       cutoff = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
     } else if (timeframe === "custom") {
-      if (!customStart || !customEnd) return tests;
+      if (!customStart || !customEnd) return base;
       const sDate = new Date(customStart);
       sDate.setHours(0, 0, 0, 0);
       const eDate = new Date(customEnd);
       eDate.setHours(23, 59, 59, 999);
-      return tests.filter((t) => {
+      return base.filter((t) => {
         const d = new Date(t.completed_at);
         return d >= sDate && d <= eDate;
       });
     }
 
-    if (!cutoff) return tests;
-    return tests.filter((t) => new Date(t.completed_at) >= cutoff);
+    if (!cutoff) return base;
+    return base.filter((t) => new Date(t.completed_at) >= cutoff);
   };
 
   const filteredTests = getFilteredData();
@@ -130,9 +142,10 @@ export default function StudentPerformanceClient() {
   // Dynamic KPI Card Calculations
   const calculatedKPIs = React.useMemo(() => {
     if (filteredTests.length === 0) {
-      return { attempted: 0, score: "0%", accuracy: "0%", hours: "0.0 hrs", rank: "N/A" };
+      return { attempted: 0, completed: 0, score: "0%", accuracy: "0%", hours: "0.0 hrs", rank: "N/A" };
     }
     const attempted = filteredTests.length;
+    const completed = filteredTests.filter((t) => t.status === "passed" || t.status === "completed").length;
     
     const sumScore = filteredTests.reduce((sum, t) => sum + Number(t.score_pct || 0), 0);
     const avgScore = Math.round(sumScore / attempted);
@@ -150,6 +163,7 @@ export default function StudentPerformanceClient() {
 
     return {
       attempted,
+      completed,
       score: `${avgScore}%`,
       accuracy: `${avgAccuracy}%`,
       hours: `${hrs} hrs`,
@@ -232,7 +246,28 @@ export default function StudentPerformanceClient() {
 
   // 4. Compare Section Metrics (Aggregations)
   const getCompareMetrics = () => {
-    if (!tests || tests.length === 0) return { current: null, prior: null };
+    if (!tests || tests.length === 0) return { current: null, prior: null, currentLabel: "Current", priorLabel: "Prior" };
+
+    const computeSet = (tList: any[]) => {
+      if (tList.length === 0) return { count: 0, avgScore: 0, accuracy: 0, hours: 0 };
+      const count = tList.length;
+      const avgScore = Math.round(tList.reduce((sum, t) => sum + Number(t.score_pct || 0), 0) / count);
+      const accuracy = avgScore; // Map score percentage as average correctness accuracy
+      const hours = Math.round((tList.reduce((sum, t) => sum + Number(t.duration_mins || 0), 0) / 60) * 10) / 10;
+      return { count, avgScore, accuracy, hours };
+    };
+
+    if (comparePeriod === "mock_vs_quiz") {
+      const mockList = tests.filter((t) => t.category === "mock" || (t.mock_session_type !== "quiz" && !t.test_name.toLowerCase().includes("quiz")));
+      const quizList = tests.filter((t) => t.category === "quiz" || t.mock_session_type === "quiz" || t.test_name.toLowerCase().includes("quiz"));
+      return {
+        current: computeSet(mockList),
+        prior: computeSet(quizList),
+        currentLabel: "Mock Sessions",
+        priorLabel: "Quiz Sessions",
+      };
+    }
+
     const now = Date.now();
     let currentCutoff = 0, priorCutoff = 0, periodMs = 0;
 
@@ -259,18 +294,11 @@ export default function StudentPerformanceClient() {
       return time >= priorCutoff && time < currentCutoff;
     });
 
-    const computeSet = (tList: any[]) => {
-      if (tList.length === 0) return { count: 0, avgScore: 0, accuracy: 0, hours: 0 };
-      const count = tList.length;
-      const avgScore = Math.round(tList.reduce((sum, t) => sum + Number(t.score_pct || 0), 0) / count);
-      const accuracy = avgScore; // Map score percentage as average correctness accuracy
-      const hours = Math.round(tList.reduce((sum, t) => sum + Number(t.duration_mins || 0), 0) / 60 * 10) / 10;
-      return { count, avgScore, accuracy, hours };
-    };
-
     return {
       current: computeSet(currentPeriodTests),
-      prior: computeSet(priorPeriodTests)
+      prior: computeSet(priorPeriodTests),
+      currentLabel: "Current Period",
+      priorLabel: "Prior Period",
     };
   };
 
@@ -557,6 +585,27 @@ export default function StudentPerformanceClient() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 select-none">
+          {/* Category Tabs: All, Mock, Quiz */}
+          <div className="flex items-center bg-slate-900/80 border border-slate-800 rounded-xl p-0.5 gap-0.5">
+            {[
+              { id: "all", label: "All Sessions" },
+              { id: "mock", label: "Mock Tests" },
+              { id: "quiz", label: "Quizzes" },
+            ].map((cat) => (
+              <button
+                key={cat.id}
+                onClick={() => setCategory(cat.id as any)}
+                className={`px-3 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-wide transition-all cursor-pointer ${
+                  category === cat.id
+                    ? "bg-indigo-600 text-white shadow-sm shadow-indigo-600/30"
+                    : "text-slate-500 hover:text-slate-350"
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+
           {/* Timeframe selector toggles */}
           <div className="flex items-center bg-slate-900/80 border border-slate-800 rounded-xl p-0.5 gap-0.5">
             {["day", "week", "month", "year", "custom"].map((tf) => (
@@ -608,19 +657,33 @@ export default function StudentPerformanceClient() {
       {/* ── KPI cards list (Row 1) ─────────────────────────────────── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
         {/* KPI 1: Attempted */}
-        <div className="bg-[#0b1220]/60 border border-slate-800/80 p-4 rounded-2xl relative overflow-hidden group hover:border-indigo-500/40 transition-all shadow-sm">
+        <div className="bg-[#0b1220]/60 border border-slate-800/80 p-4 rounded-2xl relative overflow-hidden group hover:border-indigo-500/40 transition-all shadow-sm min-w-0">
           <div className="absolute -right-3 -top-3 w-16 h-16 bg-indigo-500/5 rounded-full flex items-center justify-center group-hover:scale-110 transition-transform">
             <BookOpen className="w-8 h-8 text-indigo-500/20" />
           </div>
-          <p className="text-[9px] font-black text-slate-500 uppercase tracking-widest leading-none">Mocks Attempted</p>
+          <p className="text-[9px] font-black text-slate-500 uppercase tracking-widest leading-none">Total Attempts</p>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-2xl font-black text-white font-display">{calculatedKPIs.attempted}</span>
           </div>
-          <p className="text-[9.5px] text-slate-500 mt-1 uppercase tracking-wide">In Selected Timeframe</p>
+          <p className="text-[9.5px] text-slate-500 mt-1 uppercase tracking-wide">
+            {category === "mock" ? "Mock Tests" : category === "quiz" ? "Quizzes" : "All Sessions"}
+          </p>
         </div>
 
-        {/* KPI 2: Average Score */}
-        <div className="bg-[#0b1220]/60 border border-slate-800/80 p-4 rounded-2xl relative overflow-hidden group hover:border-blue-500/40 transition-all shadow-sm">
+        {/* KPI 2: Completed Assessments */}
+        <div className="bg-[#0b1220]/60 border border-slate-800/80 p-4 rounded-2xl relative overflow-hidden group hover:border-teal-500/40 transition-all shadow-sm min-w-0">
+          <div className="absolute -right-3 -top-3 w-16 h-16 bg-teal-500/5 rounded-full flex items-center justify-center group-hover:scale-110 transition-transform">
+            <CheckCircle2 className="w-8 h-8 text-teal-500/20" />
+          </div>
+          <p className="text-[9px] font-black text-slate-500 uppercase tracking-widest leading-none">Completed</p>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-2xl font-black text-white font-display">{calculatedKPIs.completed}</span>
+          </div>
+          <p className="text-[9.5px] text-slate-500 mt-1 uppercase tracking-wide">Sessions Finalized</p>
+        </div>
+
+        {/* KPI 3: Average Score */}
+        <div className="bg-[#0b1220]/60 border border-slate-800/80 p-4 rounded-2xl relative overflow-hidden group hover:border-blue-500/40 transition-all shadow-sm min-w-0">
           <div className="absolute -right-3 -top-3 w-16 h-16 bg-blue-500/5 rounded-full flex items-center justify-center group-hover:scale-110 transition-transform">
             <Award className="w-8 h-8 text-blue-500/20" />
           </div>
@@ -631,8 +694,8 @@ export default function StudentPerformanceClient() {
           <p className="text-[9.5px] text-slate-500 mt-1 uppercase tracking-wide">Mean Score %</p>
         </div>
 
-        {/* KPI 3: Average Accuracy */}
-        <div className="bg-[#0b1220]/60 border border-slate-800/80 p-4 rounded-2xl relative overflow-hidden group hover:border-emerald-500/40 transition-all shadow-sm">
+        {/* KPI 4: Average Accuracy */}
+        <div className="bg-[#0b1220]/60 border border-slate-800/80 p-4 rounded-2xl relative overflow-hidden group hover:border-emerald-500/40 transition-all shadow-sm min-w-0">
           <div className="absolute -right-3 -top-3 w-16 h-16 bg-emerald-500/5 rounded-full flex items-center justify-center group-hover:scale-110 transition-transform">
             <Award className="w-8 h-8 text-emerald-500/20" />
           </div>
@@ -640,11 +703,11 @@ export default function StudentPerformanceClient() {
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-2xl font-black text-white font-display">{calculatedKPIs.accuracy}</span>
           </div>
-          <p className="text-[9.5px] text-slate-500 mt-1 uppercase tracking-wide">Correctness Target 85%</p>
+          <p className="text-[9.5px] text-slate-500 mt-1 uppercase tracking-wide">Target 85%+</p>
         </div>
 
-        {/* KPI 4: Total Study Time */}
-        <div className="bg-[#0b1220]/60 border border-slate-800/80 p-4 rounded-2xl relative overflow-hidden group hover:border-purple-500/40 transition-all shadow-sm">
+        {/* KPI 5: Total Study Time */}
+        <div className="bg-[#0b1220]/60 border border-slate-800/80 p-4 rounded-2xl relative overflow-hidden group hover:border-purple-500/40 transition-all shadow-sm min-w-0">
           <div className="absolute -right-3 -top-3 w-16 h-16 bg-purple-500/5 rounded-full flex items-center justify-center group-hover:scale-110 transition-transform">
             <Clock className="w-8 h-8 text-purple-500/20" />
           </div>
@@ -652,21 +715,7 @@ export default function StudentPerformanceClient() {
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-2xl font-black text-white font-display">{calculatedKPIs.hours}</span>
           </div>
-          <p className="text-[9.5px] text-slate-500 mt-1 uppercase tracking-wide">Mock Sessions Logged</p>
-        </div>
-
-        {/* KPI 5: Estimated Rank */}
-        <div className="bg-[#0b1220]/60 border border-slate-800/80 p-4 rounded-2xl relative overflow-hidden group hover:border-orange-500/40 transition-all shadow-sm">
-          <div className="absolute -right-3 -top-3 w-16 h-16 bg-orange-500/5 rounded-full flex items-center justify-center group-hover:scale-110 transition-transform">
-            <Trophy className="w-8 h-8 text-orange-500/20" />
-          </div>
-          <p className="text-[9px] font-black text-slate-500 uppercase tracking-widest leading-none">Estimated Rank</p>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-black text-white font-display">{calculatedKPIs.rank}</span>
-          </div>
-          <p className="text-[9.5px] text-slate-450 mt-1 leading-tight">
-            Estimated from available performance data. This is not an official examination rank.
-          </p>
+          <p className="text-[9.5px] text-slate-500 mt-1 uppercase tracking-wide">Logged Hours</p>
         </div>
       </div>
 
@@ -789,6 +838,7 @@ export default function StudentPerformanceClient() {
                 onChange={(e) => setComparePeriod(e.target.value)}
                 className="bg-slate-900 border border-slate-800 rounded-lg py-1 px-2.5 text-[9px] text-slate-400 font-bold outline-none cursor-pointer appearance-none pr-6"
               >
+                <option value="mock_vs_quiz">Mock Sessions vs Quiz Sessions</option>
                 <option value="day">Today vs Yesterday</option>
                 <option value="week">This Week vs Last Week</option>
                 <option value="month">This Month vs Last Month</option>
@@ -799,27 +849,29 @@ export default function StudentPerformanceClient() {
           </div>
 
           <div className="grid grid-cols-2 gap-4 flex-1">
-            {/* Current Period Summary */}
-            <div className="p-4 rounded-2xl border border-slate-850 bg-slate-900/10 space-y-3 flex flex-col justify-between">
+            {/* Current / Mode 1 Summary */}
+            <div className="p-4 rounded-2xl border border-slate-850 bg-slate-900/10 space-y-3 flex flex-col justify-between min-w-0">
               <div>
-                <span className="text-[10px] font-black uppercase text-indigo-455 tracking-wider">Current Period</span>
+                <span className="text-[10px] font-black uppercase text-indigo-400 tracking-wider truncate block">{compareData.currentLabel}</span>
                 <p className="text-2xl font-black text-white mt-1 leading-none">{compareData.current?.count || 0}</p>
-                <p className="text-[9px] text-slate-500 mt-1 uppercase font-semibold">Mocks Completed</p>
+                <p className="text-[9px] text-slate-500 mt-1 uppercase font-semibold">Sessions Completed</p>
               </div>
               <div className="border-t border-slate-850 pt-2 space-y-1.5 text-[10px] font-bold text-slate-450">
+                <p className="flex justify-between"><span>Avg Score:</span><span className="text-white">{compareData.current?.avgScore}%</span></p>
                 <p className="flex justify-between"><span>Accuracy:</span><span className="text-white">{compareData.current?.accuracy}%</span></p>
                 <p className="flex justify-between"><span>Study Hrs:</span><span className="text-white">{compareData.current?.hours}h</span></p>
               </div>
             </div>
 
-            {/* Prior Period Summary */}
-            <div className="p-4 rounded-2xl border border-slate-850 bg-slate-900/10 space-y-3 flex flex-col justify-between">
+            {/* Prior / Mode 2 Summary */}
+            <div className="p-4 rounded-2xl border border-slate-850 bg-slate-900/10 space-y-3 flex flex-col justify-between min-w-0">
               <div>
-                <span className="text-[10px] font-black uppercase text-slate-500 tracking-wider">Prior Period</span>
+                <span className="text-[10px] font-black uppercase text-slate-500 tracking-wider truncate block">{compareData.priorLabel}</span>
                 <p className="text-2xl font-black text-slate-400 mt-1 leading-none">{compareData.prior?.count || 0}</p>
-                <p className="text-[9px] text-slate-500 mt-1 uppercase font-semibold">Mocks Completed</p>
+                <p className="text-[9px] text-slate-500 mt-1 uppercase font-semibold">Sessions Completed</p>
               </div>
               <div className="border-t border-slate-850 pt-2 space-y-1.5 text-[10px] font-bold text-slate-450">
+                <p className="flex justify-between"><span>Avg Score:</span><span className="text-slate-400">{compareData.prior?.avgScore}%</span></p>
                 <p className="flex justify-between"><span>Accuracy:</span><span className="text-slate-400">{compareData.prior?.accuracy}%</span></p>
                 <p className="flex justify-between"><span>Study Hrs:</span><span className="text-slate-400">{compareData.prior?.hours}h</span></p>
               </div>

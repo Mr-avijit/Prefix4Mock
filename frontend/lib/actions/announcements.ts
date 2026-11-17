@@ -128,11 +128,20 @@ export async function getUserAnnouncements(filters: UserAnnouncementFilters = {}
   return fetchBackend(`/api/announcements/user?${params.toString()}`);
 }
 
+const unreadCountCache = new Map<string, { count: number; timestamp: number }>();
+const CACHE_TTL_MS = 60 * 1000;
+
 export async function markAnnouncementAsRead(announcementId: string) {
   try {
     await fetchBackend(`/api/announcements/${announcementId}/read`, {
       method: "POST",
     });
+    const cookieStore = await cookies();
+    const token =
+      cookieStore.get("app_access_token")?.value ||
+      cookieStore.get("app_session")?.value ||
+      "";
+    if (token) unreadCountCache.delete(token);
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err.message };
@@ -144,6 +153,12 @@ export async function acknowledgeAnnouncement(announcementId: string) {
     await fetchBackend(`/api/announcements/${announcementId}/ack`, {
       method: "POST",
     });
+    const cookieStore = await cookies();
+    const token =
+      cookieStore.get("app_access_token")?.value ||
+      cookieStore.get("app_session")?.value ||
+      "";
+    if (token) unreadCountCache.delete(token);
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err.message };
@@ -152,8 +167,22 @@ export async function acknowledgeAnnouncement(announcementId: string) {
 
 export async function getUserUnreadAnnouncementCount(): Promise<number> {
   try {
+    const cookieStore = await cookies();
+    const token =
+      cookieStore.get("app_access_token")?.value ||
+      cookieStore.get("app_session")?.value ||
+      "anonymous";
+
+    const cached = unreadCountCache.get(token);
+    const now = Date.now();
+    if (cached && now - cached.timestamp < CACHE_TTL_MS) {
+      return cached.count;
+    }
+
     const data = await fetchBackend(`/api/announcements/user/unread-count`);
-    return data?.count || 0;
+    const count = data?.count || 0;
+    unreadCountCache.set(token, { count, timestamp: now });
+    return count;
   } catch {
     return 0;
   }

@@ -1,4 +1,5 @@
 import { Response } from "express";
+import { query } from "../config/db";
 import { getAdminClient } from "../config/supabase";
 import { AuthenticatedRequest } from "../types";
 import { SchoolsController } from "./schools.controller";
@@ -41,19 +42,86 @@ export class ProfileController {
 
       let roleSpecificProfile: any = null;
       if (userRoles.includes("student")) {
-        const { data } = await adminClient.from("student_profiles").select("*").eq("user_id", req.user.id).maybeSingle();
-        roleSpecificProfile = data;
+        try {
+          const spRes = await query<any>(
+            `SELECT sp.*, c.name as class_name, b.name as board_name, b.code as board_code, s.name as school_db_name, s.udise_code
+             FROM public.student_profiles sp
+             LEFT JOIN public.classes c ON sp.class_id = c.id
+             LEFT JOIN public.boards b ON sp.board_id = b.id
+             LEFT JOIN public.schools s ON sp.school_id = s.id
+             WHERE sp.user_id = $1 LIMIT 1`,
+            [req.user.id]
+          );
+          if (spRes.rows.length > 0) {
+            const row = spRes.rows[0];
+            roleSpecificProfile = {
+              ...row,
+              classes: { id: row.class_id, name: row.class_name },
+              boards: { id: row.board_id, name: row.board_name, code: row.board_code },
+              schools: { id: row.school_id, name: row.school_db_name, udise_code: row.udise_code },
+            };
+          }
+        } catch (e: any) {
+          logger.error("[ProfileController.getProfile] student_profile query error:", e.message);
+        }
       } else if (userRoles.includes("aspirant")) {
-        const { data } = await adminClient.from("aspirant_profiles").select("*").eq("user_id", req.user.id).maybeSingle();
-        roleSpecificProfile = data;
+        try {
+          const apRes = await query<any>(
+            `SELECT ap.*, e.name as exam_name, e.code as exam_code
+             FROM public.aspirant_profiles ap
+             LEFT JOIN public.exams e ON ap.target_exam_id = e.id
+             WHERE ap.user_id = $1 LIMIT 1`,
+            [req.user.id]
+          );
+          if (apRes.rows.length > 0) {
+            const row = apRes.rows[0];
+            roleSpecificProfile = {
+              ...row,
+              exams: { id: row.target_exam_id, name: row.exam_name, code: row.exam_code },
+            };
+          }
+        } catch (e: any) {
+          logger.error("[ProfileController.getProfile] aspirant_profile query error:", e.message);
+        }
       } else if (userRoles.includes("expert")) {
         const { data } = await adminClient.from("expert_profiles").select("*").eq("user_id", req.user.id).maybeSingle();
         roleSpecificProfile = data;
       }
 
+      const fullName = (
+        dbProfile?.display_name ||
+        [dbProfile?.first_name, dbProfile?.last_name].filter(Boolean).join(" ") ||
+        dbUser?.email?.split("@")[0] ||
+        "User"
+      );
+
+      const combinedProfile = {
+        id: req.user.id,
+        email: dbUser?.email || req.user.email || "",
+        phone: dbUser?.phone || "",
+        full_name: fullName,
+        display_name: dbProfile?.display_name || fullName,
+        first_name: dbProfile?.first_name || "",
+        last_name: dbProfile?.last_name || "",
+        avatar_url: dbProfile?.avatar_url || null,
+        bio: dbProfile?.bio || "",
+        gender: dbProfile?.gender || null,
+        date_of_birth: dbProfile?.date_of_birth || null,
+        address: dbProfile?.address || null,
+        city: dbProfile?.city || null,
+        state: dbProfile?.state || null,
+        postal_code: dbProfile?.postal_code || null,
+        member_since: dbUser?.created_at || dbProfile?.created_at || new Date().toISOString(),
+        account_status: dbUser?.account_status || "ACTIVE",
+        auth_provider_label: "Direct Email Authentication",
+        roles: userRoles,
+        student_profile: userRoles.includes("student") ? roleSpecificProfile : undefined,
+        aspirant_profile: userRoles.includes("aspirant") ? roleSpecificProfile : undefined,
+      };
+
       sendSuccess(res, {
         user: dbUser,
-        profile: dbProfile,
+        profile: combinedProfile,
         roles: userRoles,
         roleProfile: roleSpecificProfile,
       });
