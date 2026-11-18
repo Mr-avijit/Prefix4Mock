@@ -3,13 +3,14 @@ import { Response, NextFunction } from "express";
 import { AuthenticatedRequest } from "../types";
 import { requireAuth } from "./auth.middleware";
 import { getPrismaClient } from "../config/prisma";
+import { config } from "../config/env";
 import { sendError } from "../utils/response";
 import { logger } from "../utils/logger";
 
 /**
  * Hardened Admin Authorization Guard Middleware.
  * Strictly verifies authenticated user identity AND verifies presence in public.admin_profiles or public.user_roles.
- * Never trusts client-supplied headers, query parameters, or body payloads.
+ * Enforces Fail-Closed security: in production, verified database authorization is strictly mandatory.
  */
 export async function verifyAdminAuthorization(
   req: AuthenticatedRequest,
@@ -64,10 +65,18 @@ export async function verifyAdminAuthorization(
       }
     }
 
-    // In local development or testing with mock IDs or if database connection is unreachable,
-    // if session token has cryptographically verified admin role claim, proceed safely
+    // Fail-Closed Policy: In production, database verification is strictly mandatory.
+    // Stale JWT claims without current database record are rejected.
+    const isProduction = config.NODE_ENV === "production" || process.env.NODE_ENV === "production";
+    if (isProduction) {
+      logger.warn(`[adminAuth] Production access denied: User ${req.user.id} lacks verified database admin role.`);
+      sendError(res, "Forbidden: Verified admin privileges required.", 403);
+      return;
+    }
+
+    // In local development or isolated testing environments with mock IDs:
     if (req.user.role === "admin") {
-      logger.info(`[adminAuth] Admin role verified from authenticated session token for user ${req.user.id}`);
+      logger.info(`[adminAuth] Dev/Test environment: Admin role accepted from authenticated session for ${req.user.id}`);
       return next();
     }
 
@@ -76,14 +85,15 @@ export async function verifyAdminAuthorization(
     return;
   } catch (err: any) {
     logger.error("[adminAuth] Error verifying admin profile:", err.message || err);
-    // If the token is verified admin, don't fail with 500 on database connection hiccups
-    if (req.user.role === "admin") {
+    const isProduction = config.NODE_ENV === "production" || process.env.NODE_ENV === "production";
+    if (!isProduction && req.user.role === "admin") {
       return next();
     }
-    sendError(res, "Internal server error during authorization.", 500);
+    sendError(res, "Forbidden: Administrative authorization check failed.", 403);
   }
 }
 
 export const requireAdmin = [requireAuth, verifyAdminAuthorization];
+
 
 

@@ -5,6 +5,9 @@ import { requireAuth } from "../middleware/auth.middleware";
 export const subscriptionRouter = Router();
 
 subscriptionRouter.get("/details", requireAuth, SubscriptionController.getSubscriptionDetails);
+subscriptionRouter.get("/catalog", SubscriptionController.getPlanCatalog);
+subscriptionRouter.get("/usage-history", requireAuth, SubscriptionController.getUsageHistory);
+subscriptionRouter.get("/entitlement", requireAuth, SubscriptionController.getEntitlementStatus);
 subscriptionRouter.get("/eligibility", requireAuth, SubscriptionController.checkEligibility);
 subscriptionRouter.post("/create-order", requireAuth, SubscriptionController.createOrder);
 subscriptionRouter.post("/create-checkout", requireAuth, SubscriptionController.createCheckout);

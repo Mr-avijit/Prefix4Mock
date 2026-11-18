@@ -14,6 +14,18 @@ import {
   CreateSubscriptionPlanInput,
   UpdateSubscriptionPlanInput,
   AuditLogsResponse,
+  MigrationMetrics,
+  ListMigrationUsersResponse,
+  MigrationPreviewInput,
+  MigrationPreviewResponse,
+  CreateMigrationJobInput,
+  MigrationJob,
+  ListMigrationJobsResponse,
+  UserTrialDetailResponse,
+  UserTrialOverrideInput,
+  IndividualUserMigrateInput,
+  UserFrequencyStatusResponse,
+  FrequencyResetInput,
 } from "@/types/admin-subscription";
 
 export class AdminSubscriptionApiService {
@@ -126,6 +138,94 @@ export class AdminSubscriptionApiService {
 
     const query = params.toString() ? `?${params.toString()}` : "";
     return apiClient.get<AuditLogsResponse>(`/api/admin/subscriptions/audit-logs${query}`);
+  }
+
+  // ===========================================================================
+  // MODULE E: USER TRIAL MIGRATION & ADMIN OPERATIONS (PHASE 1D.3)
+  // ===========================================================================
+
+  static async getMigrationMetrics(): Promise<MigrationMetrics> {
+    return apiClient.get<MigrationMetrics>("/api/admin/subscriptions/migrations/metrics");
+  }
+
+  static async listMigrationUsers(filters?: {
+    role?: string;
+    trial_status?: string;
+    search?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<ListMigrationUsersResponse> {
+    const params = new URLSearchParams();
+    if (filters?.role && filters.role !== "all") params.append("role", filters.role);
+    if (filters?.trial_status && filters.trial_status !== "all") params.append("trial_status", filters.trial_status);
+    if (filters?.search) params.append("search", filters.search);
+    if (filters?.limit) params.append("limit", String(filters.limit));
+    if (filters?.offset !== undefined) params.append("offset", String(filters.offset));
+
+    const query = params.toString() ? `?${params.toString()}` : "";
+    return apiClient.get<ListMigrationUsersResponse>(`/api/admin/subscriptions/migrations/users${query}`);
+  }
+
+  static async generateMigrationPreview(data: MigrationPreviewInput): Promise<MigrationPreviewResponse> {
+    return apiClient.post<MigrationPreviewResponse>("/api/admin/subscriptions/migrations/preview", data);
+  }
+
+  static async createMigrationJob(
+    data: CreateMigrationJobInput
+  ): Promise<{ job: MigrationJob; message: string }> {
+    return apiClient.post<{ job: MigrationJob; message: string }>("/api/admin/subscriptions/migrations/jobs", data);
+  }
+
+  static async listMigrationJobs(limit?: number, offset?: number): Promise<ListMigrationJobsResponse> {
+    const params = new URLSearchParams();
+    if (limit) params.append("limit", String(limit));
+    if (offset !== undefined) params.append("offset", String(offset));
+
+    const query = params.toString() ? `?${params.toString()}` : "";
+    return apiClient.get<ListMigrationJobsResponse>(`/api/admin/subscriptions/migrations/jobs${query}`);
+  }
+
+  static async getMigrationJobById(id: string): Promise<MigrationJob> {
+    return apiClient.get<MigrationJob>(`/api/admin/subscriptions/migrations/jobs/${id}`);
+  }
+
+  static async cancelMigrationJob(id: string): Promise<MigrationJob> {
+    return apiClient.post<MigrationJob>(`/api/admin/subscriptions/migrations/jobs/${id}/cancel`, {});
+  }
+
+  static async getUserTrialDetails(userId: string): Promise<UserTrialDetailResponse> {
+    return apiClient.get<UserTrialDetailResponse>(`/api/admin/subscriptions/users/${userId}/trial`);
+  }
+
+  static async overrideUserTrialQuota(
+    userId: string,
+    data: UserTrialOverrideInput
+  ): Promise<UserTrialDetailResponse> {
+    return apiClient.put<UserTrialDetailResponse>(`/api/admin/subscriptions/users/${userId}/trial/override`, data);
+  }
+
+  static async migrateIndividualUser(
+    userId: string,
+    data: IndividualUserMigrateInput
+  ): Promise<{ success: boolean; message: string; userTrial: any }> {
+    return apiClient.post<{ success: boolean; message: string; userTrial: any }>(
+      `/api/admin/subscriptions/users/${userId}/trial/migrate`,
+      data
+    );
+  }
+
+  static async getUserFrequencyStatus(userId: string): Promise<UserFrequencyStatusResponse> {
+    return apiClient.get<UserFrequencyStatusResponse>(`/api/admin/subscriptions/users/${userId}/frequency`);
+  }
+
+  static async resetUserFrequencyLock(
+    userId: string,
+    data: FrequencyResetInput
+  ): Promise<{ success: boolean; message: string; resetAt: string }> {
+    return apiClient.post<{ success: boolean; message: string; resetAt: string }>(
+      `/api/admin/subscriptions/users/${userId}/frequency/reset`,
+      data
+    );
   }
 }
 

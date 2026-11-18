@@ -302,4 +302,239 @@ export class AdminSubscriptionController {
       sendError(res, "Failed to retrieve administrative audit logs", 500);
     }
   }
+
+  // ===========================================================================
+  // MODULE G: USER TRIAL MIGRATION & ADMIN OPERATIONS (PHASE 1D.3)
+  // ===========================================================================
+
+  static async getMigrationMetrics(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { AdminTrialMigrationService } = await import("../services/admin-trial-migration.service");
+      const metrics = await AdminTrialMigrationService.getMigrationMetrics();
+      sendSuccess(res, metrics);
+    } catch (err: any) {
+      logger.error("[AdminSubscriptionController.getMigrationMetrics] Error:", err.message || err);
+      sendError(res, "Failed to retrieve user migration operational metrics", 500);
+    }
+  }
+
+  static async listUsersForMigration(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { AdminTrialMigrationService } = await import("../services/admin-trial-migration.service");
+      const page = req.query.page ? parseInt(req.query.page as string, 10) : 1;
+      const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 20;
+      const search = req.query.search as string | undefined;
+      const role = req.query.role as any;
+      const status = req.query.status as string | undefined;
+      const revisionId = req.query.revision_id as string | undefined;
+      const fromDate = req.query.from_date as string | undefined;
+      const toDate = req.query.to_date as string | undefined;
+
+      const result = await AdminTrialMigrationService.listUsersForMigration({
+        page,
+        limit,
+        search,
+        role,
+        status,
+        revisionId,
+        fromDate,
+        toDate,
+      });
+
+      sendSuccess(res, result);
+    } catch (err: any) {
+      logger.error("[AdminSubscriptionController.listUsersForMigration] Error:", err.message || err);
+      sendError(res, "Failed to list users for migration", 500);
+    }
+  }
+
+  static async generateMigrationPreview(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { MigrationPreviewSchema } = await import("../validators/admin-subscription.schema");
+      const { AdminTrialMigrationService } = await import("../services/admin-trial-migration.service");
+
+      const parseResult = MigrationPreviewSchema.safeParse(req.body);
+      if (!parseResult.success) {
+        sendError(res, `Validation failed: ${formatZodErrors(parseResult.error)}`, 400);
+        return;
+      }
+
+      const preview = await AdminTrialMigrationService.generateMigrationPreview(
+        req.user!.id,
+        parseResult.data
+      );
+
+      sendSuccess(res, preview);
+    } catch (err: any) {
+      logger.error("[AdminSubscriptionController.generateMigrationPreview] Error:", err.message || err);
+      sendError(res, err.message || "Failed to generate migration preview", 400);
+    }
+  }
+
+  static async createMigrationJob(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { CreateMigrationJobSchema } = await import("../validators/admin-subscription.schema");
+      const { AdminTrialMigrationService } = await import("../services/admin-trial-migration.service");
+
+      const parseResult = CreateMigrationJobSchema.safeParse(req.body);
+      if (!parseResult.success) {
+        sendError(res, `Validation failed: ${formatZodErrors(parseResult.error)}`, 400);
+        return;
+      }
+
+      const result = await AdminTrialMigrationService.createAndExecuteMigrationJob(
+        req.user!.id,
+        parseResult.data
+      );
+
+      sendSuccess(res, result, undefined, 201);
+    } catch (err: any) {
+      logger.error("[AdminSubscriptionController.createMigrationJob] Error:", err.message || err);
+      sendError(res, err.message || "Failed to create migration job", 400);
+    }
+  }
+
+  static async listMigrationJobs(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { AdminTrialMigrationService } = await import("../services/admin-trial-migration.service");
+      const page = req.query.page ? parseInt(req.query.page as string, 10) : 1;
+      const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 20;
+
+      const jobs = await AdminTrialMigrationService.listMigrationJobs(page, limit);
+      sendSuccess(res, jobs);
+    } catch (err: any) {
+      logger.error("[AdminSubscriptionController.listMigrationJobs] Error:", err.message || err);
+      sendError(res, "Failed to retrieve migration jobs", 500);
+    }
+  }
+
+  static async getMigrationJobById(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { AdminTrialMigrationService } = await import("../services/admin-trial-migration.service");
+      const { id } = req.params;
+
+      const job = await AdminTrialMigrationService.getMigrationJobById(id);
+      sendSuccess(res, job);
+    } catch (err: any) {
+      logger.error("[AdminSubscriptionController.getMigrationJobById] Error:", err.message || err);
+      sendError(res, err.message || "Failed to retrieve migration job details", 404);
+    }
+  }
+
+  static async cancelMigrationJob(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { AdminTrialMigrationService } = await import("../services/admin-trial-migration.service");
+      const { id } = req.params;
+      const reason = req.body?.reason;
+
+      const job = await AdminTrialMigrationService.cancelMigrationJob(req.user!.id, id, reason);
+      sendSuccess(res, job);
+    } catch (err: any) {
+      logger.error("[AdminSubscriptionController.cancelMigrationJob] Error:", err.message || err);
+      sendError(res, err.message || "Failed to cancel migration job", 400);
+    }
+  }
+
+  static async getUserTrialDetails(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { AdminTrialMigrationService } = await import("../services/admin-trial-migration.service");
+      const { userId } = req.params;
+
+      const details = await AdminTrialMigrationService.getUserTrialDetails(userId);
+      sendSuccess(res, details);
+    } catch (err: any) {
+      logger.error("[AdminSubscriptionController.getUserTrialDetails] Error:", err.message || err);
+      sendError(res, err.message || "Failed to retrieve user trial details", 404);
+    }
+  }
+
+  static async overrideUserTrialQuota(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { UserTrialOverrideSchema } = await import("../validators/admin-subscription.schema");
+      const { AdminTrialMigrationService } = await import("../services/admin-trial-migration.service");
+      const { userId } = req.params;
+
+      const parseResult = UserTrialOverrideSchema.safeParse(req.body);
+      if (!parseResult.success) {
+        sendError(res, `Validation failed: ${formatZodErrors(parseResult.error)}`, 400);
+        return;
+      }
+
+      const updated = await AdminTrialMigrationService.overrideUserTrialQuota(
+        req.user!.id,
+        userId,
+        parseResult.data
+      );
+
+      sendSuccess(res, updated);
+    } catch (err: any) {
+      logger.error("[AdminSubscriptionController.overrideUserTrialQuota] Error:", err.message || err);
+      sendError(res, err.message || "Failed to override user trial quota", 400);
+    }
+  }
+
+  static async migrateIndividualUser(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { IndividualUserMigrateSchema } = await import("../validators/admin-subscription.schema");
+      const { AdminTrialMigrationService } = await import("../services/admin-trial-migration.service");
+      const { userId } = req.params;
+
+      const parseResult = IndividualUserMigrateSchema.safeParse(req.body);
+      if (!parseResult.success) {
+        sendError(res, `Validation failed: ${formatZodErrors(parseResult.error)}`, 400);
+        return;
+      }
+
+      const result = await AdminTrialMigrationService.migrateIndividualUser(
+        req.user!.id,
+        userId,
+        parseResult.data
+      );
+
+      sendSuccess(res, result);
+    } catch (err: any) {
+      logger.error("[AdminSubscriptionController.migrateIndividualUser] Error:", err.message || err);
+      sendError(res, err.message || "Failed to migrate individual user", 400);
+    }
+  }
+
+  static async getUserFrequencyStatus(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { AdminTrialMigrationService } = await import("../services/admin-trial-migration.service");
+      const { userId } = req.params;
+      const role = req.query.role as string | undefined;
+
+      const status = await AdminTrialMigrationService.getUserFrequencyStatus(userId, role);
+      sendSuccess(res, status);
+    } catch (err: any) {
+      logger.error("[AdminSubscriptionController.getUserFrequencyStatus] Error:", err.message || err);
+      sendError(res, "Failed to inspect user frequency lock status", 500);
+    }
+  }
+
+  static async resetUserFrequencyLock(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { FrequencyResetSchema } = await import("../validators/admin-subscription.schema");
+      const { AdminTrialMigrationService } = await import("../services/admin-trial-migration.service");
+      const { userId } = req.params;
+
+      const parseResult = FrequencyResetSchema.safeParse(req.body);
+      if (!parseResult.success) {
+        sendError(res, `Validation failed: ${formatZodErrors(parseResult.error)}`, 400);
+        return;
+      }
+
+      const result = await AdminTrialMigrationService.resetUserFrequencyLock(
+        req.user!.id,
+        userId,
+        parseResult.data.role,
+        parseResult.data.admin_reason
+      );
+
+      sendSuccess(res, result);
+    } catch (err: any) {
+      logger.error("[AdminSubscriptionController.resetUserFrequencyLock] Error:", err.message || err);
+      sendError(res, err.message || "Failed to reset user frequency lock", 400);
+    }
+  }
 }

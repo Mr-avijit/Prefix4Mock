@@ -193,3 +193,105 @@ export const TogglePlanStatusSchema = z.object({
 });
 
 export type TogglePlanStatusInput = z.infer<typeof TogglePlanStatusSchema>;
+
+// =============================================================================
+// MODULE F: USER TRIAL MIGRATION & ADMIN OPERATIONS SCHEMAS (PHASE 1D.3)
+// =============================================================================
+
+export const MigrationStrategySchema = z.enum([
+  "new_policy_assignment",
+  "existing_trial_adjustment",
+  "explicit_reinitialization",
+  "new_policy_only",
+  "adjust_existing",
+  "explicit_reinitialize",
+]);
+
+export type MigrationStrategy = z.infer<typeof MigrationStrategySchema>;
+
+export const CohortFiltersSchema = z.object({
+  role: z.enum(["student", "aspirant", "all"]).optional(),
+  status: z.enum(["all", "active", "expired", "exhausted", "not_started", "uninitialized"]).optional(),
+  trial_status: z.enum(["all", "active", "expired", "exhausted", "not_started", "uninitialized"]).optional(),
+  from_policy_revision_id: z.string().uuid().optional(),
+  policy_revision_id: z.string().uuid().optional(),
+  registered_after: z.string().optional(),
+  registered_before: z.string().optional(),
+  created_after: z.string().optional(),
+  created_before: z.string().optional(),
+});
+
+export type CohortFilters = z.infer<typeof CohortFiltersSchema>;
+
+export const MigrationPreviewSchema = z.object({
+  target_role: z.enum(["student", "aspirant"]).optional(),
+  to_policy_revision_id: z.string().uuid("to_policy_revision_id must be a valid UUID").optional(),
+  target_policy_revision_id: z.string().uuid("target_policy_revision_id must be a valid UUID").optional(),
+  strategy: MigrationStrategySchema,
+  cohort_filters: CohortFiltersSchema.optional(),
+  user_ids: z.array(z.string().uuid()).optional(),
+}).refine(
+  (data) => !!(data.to_policy_revision_id || data.target_policy_revision_id),
+  { message: "Either to_policy_revision_id or target_policy_revision_id must be provided", path: ["to_policy_revision_id"] }
+);
+
+export type MigrationPreviewInput = z.infer<typeof MigrationPreviewSchema>;
+
+export const CreateMigrationJobSchema = z.object({
+  target_role: z.enum(["student", "aspirant"]).optional(),
+  to_policy_revision_id: z.string().uuid("to_policy_revision_id must be a valid UUID").optional(),
+  target_policy_revision_id: z.string().uuid("target_policy_revision_id must be a valid UUID").optional(),
+  strategy: MigrationStrategySchema,
+  cohort_filters: CohortFiltersSchema.optional(),
+  user_ids: z.array(z.string().uuid()).optional(),
+  admin_reason: z.string().min(5, "Administrative reason must be at least 5 characters").max(500).optional(),
+  reason: z.string().min(5, "Administrative reason must be at least 5 characters").max(500).optional(),
+  description: z.string().max(500).optional(),
+}).refine(
+  (data) => !!(data.to_policy_revision_id || data.target_policy_revision_id),
+  { message: "Either to_policy_revision_id or target_policy_revision_id must be provided", path: ["to_policy_revision_id"] }
+);
+
+export type CreateMigrationJobInput = z.infer<typeof CreateMigrationJobSchema>;
+
+export const UserTrialOverrideSchema = z.object({
+  mock_quota_total: z.number().int().min(0).optional(),
+  mock_quota_used: z.number().int().min(0).optional(),
+  quiz_quota_total: z.number().int().min(0).optional(),
+  quiz_quota_used: z.number().int().min(0).optional(),
+  expires_at: z.string().nullable().optional(),
+  extend_days: z.number().int().min(1).max(365).optional(),
+  status: z.enum(["active", "expired", "locked", "completed", "exhausted"]).optional(),
+  admin_reason: z.string().min(5, "Administrative reason must be at least 5 characters").max(500).optional(),
+  reason: z.string().min(5, "Administrative reason must be at least 5 characters").max(500).optional(),
+}).refine(
+  (data) => !!(data.admin_reason || data.reason),
+  { message: "An administrative reason (min 5 chars) is strictly required", path: ["admin_reason"] }
+);
+
+export type UserTrialOverrideInput = z.infer<typeof UserTrialOverrideSchema>;
+
+export const IndividualUserMigrateSchema = z.object({
+  to_policy_revision_id: z.string().uuid("to_policy_revision_id must be a valid UUID").optional(),
+  target_policy_revision_id: z.string().uuid("target_policy_revision_id must be a valid UUID").optional(),
+  strategy: MigrationStrategySchema,
+  admin_reason: z.string().min(5, "Administrative reason must be at least 5 characters").max(500).optional(),
+  reason: z.string().min(5, "Administrative reason must be at least 5 characters").max(500).optional(),
+}).refine(
+  (data) => !!(data.to_policy_revision_id || data.target_policy_revision_id),
+  { message: "Either to_policy_revision_id or target_policy_revision_id must be provided", path: ["to_policy_revision_id"] }
+);
+
+export type IndividualUserMigrateInput = z.infer<typeof IndividualUserMigrateSchema>;
+
+export const FrequencyResetSchema = z.object({
+  role: z.enum(["student", "aspirant"]).optional(),
+  admin_reason: z.string().min(5, "Administrative reason must be at least 5 characters").max(500).optional(),
+  reason: z.string().min(5, "Administrative reason must be at least 5 characters").max(500).optional(),
+}).refine(
+  (data) => !!(data.admin_reason || data.reason),
+  { message: "An administrative reason (min 5 chars) is strictly required", path: ["admin_reason"] }
+);
+
+export type FrequencyResetInput = z.infer<typeof FrequencyResetSchema>;
+

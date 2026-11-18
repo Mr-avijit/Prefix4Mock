@@ -12,6 +12,7 @@ import {
   History,
   FileText,
   ArrowLeft,
+  Users,
 } from "lucide-react";
 import { Toaster } from "react-hot-toast";
 
@@ -23,6 +24,7 @@ import AspirantPlansSection from "./sections/AspirantPlansSection";
 import ExpertPlansSection from "./sections/ExpertPlansSection";
 import PolicyHistorySection from "./sections/PolicyHistorySection";
 import AuditLogsSection from "./sections/AuditLogsSection";
+import UserMigrationSection from "./sections/UserMigrationSection";
 
 export type DashboardTab =
   | "overview"
@@ -31,6 +33,7 @@ export type DashboardTab =
   | "student-plans"
   | "aspirant-plans"
   | "expert-plans"
+  | "user-migration"
   | "policy-history"
   | "audit-logs";
 
@@ -48,6 +51,7 @@ const TABS: TabDefinition[] = [
   { id: "student-plans", label: "Student Plans", icon: GraduationCap },
   { id: "aspirant-plans", label: "Aspirant Plans", icon: Trophy },
   { id: "expert-plans", label: "Expert Plans", icon: Briefcase },
+  { id: "user-migration", label: "User Migration & Ops", icon: Users },
   { id: "policy-history", label: "Policy History", icon: History },
   { id: "audit-logs", label: "Audit Logs", icon: FileText },
 ];
@@ -139,6 +143,7 @@ export default function AdminSubscriptionDashboard({
         {activeTab === "student-plans" && <StudentPlansSection />}
         {activeTab === "aspirant-plans" && <AspirantPlansSection />}
         {activeTab === "expert-plans" && <ExpertPlansSection />}
+        {activeTab === "user-migration" && <UserMigrationSection />}
         {activeTab === "policy-history" && <PolicyHistorySection />}
         {activeTab === "audit-logs" && <AuditLogsSection />}
       </div>

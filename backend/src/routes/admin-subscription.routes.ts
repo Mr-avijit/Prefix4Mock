@@ -90,3 +90,67 @@ adminSubscriptionRouter.get(
   AdminSubscriptionController.getAuditLogs
 );
 
+// =============================================================================
+// MODULE G: USER TRIAL MIGRATION & ADMIN OPERATIONS (PHASE 1D.3)
+// =============================================================================
+adminSubscriptionRouter.get(
+  "/migration/metrics",
+  AdminSubscriptionController.getMigrationMetrics
+);
+
+adminSubscriptionRouter.get(
+  "/migration/users",
+  AdminSubscriptionController.listUsersForMigration
+);
+
+adminSubscriptionRouter.post(
+  "/migration/preview",
+  AdminSubscriptionController.generateMigrationPreview
+);
+
+adminSubscriptionRouter.post(
+  "/migration/jobs",
+  AdminSubscriptionController.createMigrationJob
+);
+
+adminSubscriptionRouter.get(
+  "/migration/jobs",
+  AdminSubscriptionController.listMigrationJobs
+);
+
+adminSubscriptionRouter.get(
+  "/migration/jobs/:id",
+  AdminSubscriptionController.getMigrationJobById
+);
+
+adminSubscriptionRouter.post(
+  "/migration/jobs/:id/cancel",
+  AdminSubscriptionController.cancelMigrationJob
+);
+
+adminSubscriptionRouter.get(
+  "/users/:userId/trial",
+  AdminSubscriptionController.getUserTrialDetails
+);
+
+adminSubscriptionRouter.post(
+  "/users/:userId/trial/override",
+  AdminSubscriptionController.overrideUserTrialQuota
+);
+
+adminSubscriptionRouter.post(
+  "/users/:userId/trial/migrate",
+  AdminSubscriptionController.migrateIndividualUser
+);
+
+adminSubscriptionRouter.get(
+  "/users/:userId/frequency-status",
+  AdminSubscriptionController.getUserFrequencyStatus
+);
+
+adminSubscriptionRouter.post(
+  "/users/:userId/frequency-reset",
+  AdminSubscriptionController.resetUserFrequencyLock
+);
+
+

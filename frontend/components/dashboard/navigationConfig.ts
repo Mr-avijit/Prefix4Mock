@@ -245,6 +245,13 @@ export const dashboardNavigation: DashboardNavItem[] = [
     roles: ["expert"],
     section: "secondary"
   },
+  {
+    label: "Subscriptions",
+    href: "/expert/billing",
+    icon: CreditCard,
+    roles: ["expert"],
+    section: "secondary"
+  },
 
   // Admin items
   {

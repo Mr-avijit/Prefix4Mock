@@ -1,8 +1,10 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useAuthGate } from "@/hooks/useAuthGate";
+import { CheckCircle2, Sparkles, ArrowRight } from "lucide-react";
+import { CatalogPlanItem, PlanComparisonRow } from "@/types/user-subscription";
 
 const PRICING_TENURE_DATA: Record<
   string,
@@ -60,18 +62,46 @@ const PRICING_TENURE_DATA: Record<
 const indexMap: Record<string, number> = { "1m": 0, "3m": 1, "6m": 2, "12m": 3 };
 
 export default function Pricing() {
-  const [activeTab, setActiveTab] = useState<"student" | "aspirant">("student");
+  const [activeTab, setActiveTab] = useState<"student" | "aspirant" | "expert">("student");
   const [studentTenures, setStudentTenures] = useState<string[]>(["12m", "12m", "12m"]);
   const [aspirantTenure, setAspirantTenure] = useState<string>("12m");
   const [showMoreExams, setShowMoreExams] = useState(false);
 
+  // Dynamic Catalog Data from Backend
+  const [dynamicPlans, setDynamicPlans] = useState<CatalogPlanItem[]>([]);
+  const [comparisonMatrix, setComparisonMatrix] = useState<PlanComparisonRow[]>([]);
+  const [isLoadingPlans, setIsLoadingPlans] = useState(false);
+
+  useEffect(() => {
+    async function loadCatalog() {
+      setIsLoadingPlans(true);
+      try {
+        const res = await fetch("/api/subscription/catalog");
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.data?.plans) {
+            setDynamicPlans(data.data.plans);
+            setComparisonMatrix(data.data.comparisonMatrix || []);
+          }
+        }
+      } catch (e) {
+        console.error("Failed to load backend pricing catalog:", e);
+      } finally {
+        setIsLoadingPlans(false);
+      }
+    }
+    loadCatalog();
+  }, []);
+
   const { roles } = useAuth();
   const { handleProtectedAction } = useAuthGate();
 
-  const handleStartPrep = () => {
-    const primaryRole = roles.length > 0 ? roles[0].role_code : "student";
-    handleProtectedAction(`/${primaryRole}/dashboard`);
+  const handleStartPrep = (targetRole?: string) => {
+    const roleToUse = typeof targetRole === "string" ? targetRole : (roles.length > 0 ? roles[0].role_code : "student");
+    handleProtectedAction(`/${roleToUse}/billing`);
   };
+
+  const onStartPrep = () => handleStartPrep();
 
   const getGliderStyle = (tenure: string) => {
     const idx = indexMap[tenure] ?? 3;
@@ -80,6 +110,13 @@ export default function Pricing() {
       width: "calc(25% - 4px)",
     };
   };
+
+  const currentTabPlans = dynamicPlans.filter((p) => {
+    if (activeTab === "expert") return p.visibilityType === "expert";
+    if (activeTab === "student") return p.visibilityType === "student" || p.visibilityType === "both";
+    if (activeTab === "aspirant") return p.visibilityType === "aspirant" || p.visibilityType === "both";
+    return true;
+  });
 
   return (
     <section id="pricing" className="py-20 bg-slate-50 dark:bg-slate-950 transition-colors duration-300 relative">
@@ -104,9 +141,14 @@ export default function Pricing() {
             {/* Glider */}
             <div
               id="pricing-tab-glider"
-              className="absolute top-1.5 left-1.5 w-[calc(50%-6px)] h-[calc(100%-12px)] bg-white dark:bg-slate-700 rounded-lg shadow-sm transition-transform duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] z-0"
+              className="absolute top-1.5 left-1.5 w-[calc(33.333%-4px)] h-[calc(100%-12px)] bg-white dark:bg-slate-700 rounded-lg shadow-sm transition-transform duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] z-0"
               style={{
-                transform: activeTab === "student" ? "translateX(0)" : "translateX(100%)",
+                transform:
+                  activeTab === "student"
+                    ? "translateX(0)"
+                    : activeTab === "aspirant"
+                    ? "translateX(100%)"
+                    : "translateX(200%)",
               }}
             />
 
@@ -114,10 +156,11 @@ export default function Pricing() {
               type="button"
               id="pricing-btn-student"
               onClick={() => setActiveTab("student")}
-              className={`relative z-10 px-7 py-2 rounded-lg text-sm transition-colors duration-300 w-32 cursor-pointer select-none ${activeTab === "student"
+              className={`relative z-10 px-5 py-2 rounded-lg text-sm transition-colors duration-300 w-28 sm:w-32 cursor-pointer select-none text-center ${
+                activeTab === "student"
                   ? "font-bold text-slate-900 dark:text-white"
                   : "font-medium text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300"
-                }`}
+              }`}
             >
               School
             </button>
@@ -125,15 +168,109 @@ export default function Pricing() {
               type="button"
               id="pricing-btn-aspirant"
               onClick={() => setActiveTab("aspirant")}
-              className={`relative z-10 px-7 py-2 rounded-lg text-sm transition-colors duration-300 w-32 cursor-pointer select-none ${activeTab === "aspirant"
+              className={`relative z-10 px-5 py-2 rounded-lg text-sm transition-colors duration-300 w-28 sm:w-32 cursor-pointer select-none text-center ${
+                activeTab === "aspirant"
                   ? "font-bold text-slate-900 dark:text-white"
                   : "font-medium text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300"
-                }`}
+              }`}
             >
               Aspirant
             </button>
+            <button
+              type="button"
+              id="pricing-btn-expert"
+              onClick={() => setActiveTab("expert")}
+              className={`relative z-10 px-5 py-2 rounded-lg text-sm transition-colors duration-300 w-28 sm:w-32 cursor-pointer select-none text-center ${
+                activeTab === "expert"
+                  ? "font-bold text-slate-900 dark:text-white"
+                  : "font-medium text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300"
+              }`}
+            >
+              Faculty
+            </button>
           </div>
         </div>
+
+        {/* Dynamic Backend Plans (When available from Catalog API) */}
+        {currentTabPlans.length > 0 && (
+          <div className="mb-14">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 max-w-6xl mx-auto">
+              {currentTabPlans.map((plan) => (
+                <div
+                  key={plan.id}
+                  className={`rounded-2xl bg-white dark:bg-slate-900 border p-6 flex flex-col justify-between shadow-md relative transition-all duration-300 hover:shadow-xl ${
+                    plan.isRecommended
+                      ? "border-indigo-500 ring-2 ring-indigo-500/20 shadow-indigo-500/10"
+                      : "border-slate-200 dark:border-slate-800"
+                  }`}
+                >
+                  {plan.isRecommended && (
+                    <div className="absolute -top-3 left-1/2 -translate-x-1/2 bg-gradient-to-r from-indigo-600 to-purple-600 text-white text-[10px] font-black uppercase tracking-widest px-3 py-0.5 rounded-full shadow-xs">
+                      Recommended
+                    </div>
+                  )}
+                  {plan.isPopular && !plan.isRecommended && (
+                    <div className="absolute -top-3 left-1/2 -translate-x-1/2 bg-amber-500 text-white text-[10px] font-black uppercase tracking-widest px-3 py-0.5 rounded-full shadow-xs">
+                      Most Popular
+                    </div>
+                  )}
+
+                  <div className="space-y-4">
+                    <div>
+                      <h4 className="text-xl font-black text-slate-900 dark:text-white">
+                        {plan.name}
+                      </h4>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 min-h-[32px]">
+                        {plan.description || "Official program subscription tier."}
+                      </p>
+                    </div>
+
+                    <div className="py-3 border-y border-slate-100 dark:border-slate-800 flex items-baseline gap-1">
+                      <span className="text-3xl font-black text-slate-900 dark:text-white font-mono">
+                        ₹{plan.price}
+                      </span>
+                      <span className="text-xs text-slate-400 font-mono">
+                        / {plan.durationDays} days
+                      </span>
+                    </div>
+
+                    <div className="space-y-2">
+                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                        Included Entitlements:
+                      </span>
+                      <ul className="space-y-2 text-xs">
+                        {Object.entries(plan.permissions || {}).map(([k, v], idx) => {
+                          if (!v) return null;
+                          return (
+                            <li key={idx} className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                              <span className="capitalize">{k.replace(/_/g, " ")}</span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  </div>
+
+                  <div className="pt-6 mt-4 border-t border-slate-100 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => handleStartPrep(plan.visibilityType === "expert" ? "expert" : activeTab)}
+                      className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer ${
+                        plan.isRecommended
+                          ? "bg-indigo-600 hover:bg-indigo-500 text-white shadow-indigo-600/20"
+                          : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-900 dark:text-white"
+                      }`}
+                    >
+                      <span>Choose {plan.name}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Content Area Stack (Grid Stacking for zero layout shift) */}
         <div className="grid grid-cols-1 items-start">
@@ -255,7 +392,7 @@ export default function Pricing() {
                   {/* CTA Button */}
                   <button
                     type="button"
-                    onClick={handleStartPrep}
+                    onClick={onStartPrep}
                     className="w-full mt-6 py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition-all duration-300 shadow-md shadow-indigo-500/25 hover:shadow-indigo-500/40 hover:-translate-y-0.5 active:scale-95 flex items-center justify-center gap-1.5 group shrink-0 cursor-pointer"
                   >
                     <span>Start Learning</span>
@@ -451,7 +588,7 @@ export default function Pricing() {
                     <div className="space-y-3 pt-1">
                       <button
                         type="button"
-                        onClick={handleStartPrep}
+                        onClick={onStartPrep}
                         className="w-full py-3.5 px-5 rounded-xl bg-gradient-to-r from-indigo-600 via-indigo-500 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-bold text-xs sm:text-sm transition-all duration-300 shadow-xl shadow-indigo-500/25 hover:shadow-purple-500/40 hover:scale-[1.01] active:scale-[0.99] flex items-center justify-center gap-1.5 group cursor-pointer"
                       >
                         <span>Start Preparation</span>
@@ -820,6 +957,43 @@ export default function Pricing() {
             </div>
 
           </div>
+
+          {/* Real Plan Comparison Matrix */}
+          {comparisonMatrix.length > 0 && (
+            <div className="mt-12 p-6 rounded-2xl bg-white/70 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 shadow-md">
+              <div className="text-center mb-6">
+                <h3 className="text-xl font-bold text-slate-900 dark:text-white">
+                  Cross-Program Feature Comparison
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Transparent breakdown of capabilities across School, Aspirant, and Faculty tiers.
+                </p>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold border-b border-slate-200 dark:border-slate-700">
+                    <tr>
+                      <th className="py-3 px-4">Feature / Track</th>
+                      <th className="py-3 px-4">School Students</th>
+                      <th className="py-3 px-4">Exam Aspirants</th>
+                      <th className="py-3 px-4">Expert Faculty</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {comparisonMatrix.map((row, i) => (
+                      <tr key={i} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                        <td className="py-3 px-4 font-bold text-slate-900 dark:text-white">{row.feature}</td>
+                        <td className="py-3 px-4 text-slate-600 dark:text-slate-400">{row.student}</td>
+                        <td className="py-3 px-4 text-slate-600 dark:text-slate-400">{row.aspirant}</td>
+                        <td className="py-3 px-4 font-mono font-medium text-indigo-600 dark:text-indigo-400">{row.expert}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           {/* CONVERSION TRUST STRIP */}
           <div className="mt-10 sm:mt-12 py-6 px-4 rounded-2xl bg-white/60 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 backdrop-blur-xl shadow-lg w-full">

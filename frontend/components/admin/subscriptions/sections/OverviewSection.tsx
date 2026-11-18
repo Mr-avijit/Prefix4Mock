@@ -325,6 +325,14 @@ export default function OverviewSection({ onNavigateTab }: OverviewSectionProps)
               </span>
             </div>
           </div>
+
+          <button
+            onClick={() => onNavigateTab("user-migration")}
+            className="mt-5 pt-3 border-t border-border/60 text-xs font-semibold text-primary hover:text-primary/80 flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <span>Open User Trial Migration & Operations</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
         </div>
 
         {/* Right Column: Recent Administrative Audit Activity */}

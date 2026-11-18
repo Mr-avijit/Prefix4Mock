@@ -1,5 +1,10 @@
 // frontend/lib/services/subscription.service.ts
 import { fetchFromBackend } from "./http-client";
+import {
+  UserSubscriptionDetailsResponse,
+  PlanCatalogResponse,
+  UsageHistoryResponse,
+} from "@/types/user-subscription";
 
 export interface PlanDuration {
   id: string;
@@ -50,8 +55,31 @@ export class SubscriptionService {
     });
   }
 
-  static async getSubscriptionEntitlement(userId: string): Promise<any> {
+  static async getSubscriptionEntitlement(_userId?: string): Promise<UserSubscriptionDetailsResponse> {
     return fetchFromBackend("/api/subscription/details");
+  }
+
+  static async getPlanCatalog(role?: string): Promise<PlanCatalogResponse> {
+    const query = role && role !== "all" ? `?role=${role}` : "";
+    return fetchFromBackend(`/api/subscription/catalog${query}`);
+  }
+
+  static async getUsageHistory(params?: {
+    page?: number;
+    limit?: number;
+    type?: string;
+  }): Promise<UsageHistoryResponse> {
+    const searchParams = new URLSearchParams();
+    if (params?.page) searchParams.append("page", String(params.page));
+    if (params?.limit) searchParams.append("limit", String(params.limit));
+    if (params?.type && params.type !== "all") searchParams.append("type", params.type);
+
+    const query = searchParams.toString() ? `?${searchParams.toString()}` : "";
+    return fetchFromBackend(`/api/subscription/usage-history${query}`);
+  }
+
+  static async getEntitlement(): Promise<any> {
+    return fetchFromBackend("/api/subscription/entitlement");
   }
 
   static async calculateProration(userId: string, targetPlanId: string, durationType: string): Promise<any> {

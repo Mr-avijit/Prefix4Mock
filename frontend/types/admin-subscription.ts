@@ -153,3 +153,252 @@ export interface AuditLogsResponse {
   logs: AuditLog[];
 }
 
+// =============================================================================
+// PHASE 1D.3: USER TRIAL MIGRATION & ADMIN OPS TYPES
+// =============================================================================
+
+export type MigrationStrategy = "new_policy_only" | "adjust_existing" | "explicit_reinitialize";
+
+export type MigrationJobStatus =
+  | "draft"
+  | "previewed"
+  | "queued"
+  | "running"
+  | "completed"
+  | "completed_with_errors"
+  | "failed"
+  | "cancelled";
+
+export interface MigrationMetrics {
+  total_users: number;
+  students_count: number;
+  aspirants_count: number;
+  active_trials_count: number;
+  expired_trials_count: number;
+  exhausted_trials_count: number;
+  uninitialized_trials_count: number;
+  migrated_users_count: number;
+  jobs_count: {
+    pending: number;
+    running: number;
+    completed: number;
+    failed: number;
+    cancelled: number;
+  };
+}
+
+export interface UserMigrationItem {
+  id: string;
+  email: string;
+  fullName: string;
+  role: RoleType;
+  isPaidSubscriber: boolean;
+  trialStatus: "uninitialized" | "active" | "expired" | "exhausted";
+  trial: {
+    id: string;
+    startedAt: string | null;
+    expiresAt: string | null;
+    mockQuotaTotal: number;
+    mockQuotaUsed: number;
+    quizQuotaTotal: number;
+    quizQuotaUsed: number;
+    policyRevisionId: string | null;
+    policyRevision: {
+      revisionNumber: number;
+      role: RoleType;
+    } | null;
+  } | null;
+}
+
+export interface ListMigrationUsersResponse {
+  total: number;
+  limit: number;
+  offset: number;
+  users: UserMigrationItem[];
+}
+
+export interface CohortFilters {
+  role?: RoleType;
+  trial_status?: "all" | "uninitialized" | "active" | "expired" | "exhausted";
+  policy_revision_id?: string;
+  created_after?: string;
+  created_before?: string;
+}
+
+export interface MigrationPreviewInput {
+  target_policy_revision_id: string;
+  strategy: MigrationStrategy;
+  cohort_filters?: CohortFilters;
+}
+
+export interface MigrationPreviewResponse {
+  target_revision: {
+    id: string;
+    role: RoleType;
+    revision_number: number;
+    mock_quota: number;
+    quiz_quota: number;
+    duration_days: number;
+  };
+  strategy: MigrationStrategy;
+  total_cohort_users: number;
+  eligible_for_migration: number;
+  ineligible_paid_subscribers: number;
+  already_on_target_revision: number;
+  expired_trial_users: number;
+  exhausted_trial_users: number;
+  uninitialized_trial_users: number;
+  action_summary: string;
+}
+
+export interface CreateMigrationJobInput {
+  target_policy_revision_id: string;
+  strategy: MigrationStrategy;
+  cohort_filters?: CohortFilters;
+  description?: string;
+}
+
+export interface MigrationJobItem {
+  id: string;
+  userId: string;
+  status: "success" | "failed" | "skipped";
+  beforeSnapshot: Record<string, any> | null;
+  afterSnapshot: Record<string, any> | null;
+  errorMessage: string | null;
+  processedAt: string;
+  user?: {
+    id: string;
+    email: string;
+    fullName: string;
+  };
+}
+
+export interface MigrationJob {
+  id: string;
+  sourceRole: RoleType;
+  targetPolicyRevisionId: string;
+  strategy: MigrationStrategy;
+  status: MigrationJobStatus;
+  totalTargetUsers: number;
+  processedUsers: number;
+  successfulUsers: number;
+  failedUsers: number;
+  skippedUsers: number;
+  startedAt: string | null;
+  completedAt: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+  targetPolicyRevision?: TrialPolicyRevision;
+  items?: MigrationJobItem[];
+}
+
+export interface ListMigrationJobsResponse {
+  total: number;
+  limit: number;
+  offset: number;
+  jobs: MigrationJob[];
+}
+
+export interface UserTrialUsageLog {
+  id: string;
+  assessmentType: string;
+  assessmentId: string | null;
+  attemptType: string;
+  quotaConsumed: number;
+  createdAt: string;
+}
+
+export interface UserTrialDetailResponse {
+  user: {
+    id: string;
+    email: string;
+    fullName: string;
+    role: RoleType;
+    isPaidSubscriber: boolean;
+  };
+  trial: {
+    id: string;
+    status: "uninitialized" | "active" | "expired" | "exhausted";
+    startedAt: string | null;
+    expiresAt: string | null;
+    mockQuotaTotal: number;
+    mockQuotaUsed: number;
+    quizQuotaTotal: number;
+    quizQuotaUsed: number;
+    mockQuotaRemaining: number;
+    quizQuotaRemaining: number;
+    policyRevision: {
+      id: string;
+      revisionNumber: number;
+      role: RoleType;
+      durationDays: number;
+      mockQuota: number;
+      quizQuota: number;
+      isEnabled: boolean;
+    } | null;
+  } | null;
+  usageLogs: UserTrialUsageLog[];
+  migrationHistory: Array<{
+    id: string;
+    migrationId: string;
+    status: string;
+    beforeSnapshot: Record<string, any> | null;
+    afterSnapshot: Record<string, any> | null;
+    errorMessage: string | null;
+    processedAt: string;
+  }>;
+}
+
+export interface UserTrialOverrideInput {
+  mock_quota_total?: number;
+  quiz_quota_total?: number;
+  expires_at?: string;
+  reason: string;
+}
+
+export interface IndividualUserMigrateInput {
+  target_policy_revision_id: string;
+  strategy: MigrationStrategy;
+  reason: string;
+}
+
+export interface WindowFrequencyStatus {
+  count: number;
+  limit: number | null;
+  isExceeded: boolean;
+}
+
+export interface UserFrequencyStatusResponse {
+  userId: string;
+  role: RoleType;
+  isPaidSubscriber: boolean;
+  applicablePolicy: {
+    id: string;
+    role: RoleType;
+    appliesTo: ScopeType;
+    isEnabled: boolean;
+    maxAttemptsPerHour: number | null;
+    maxAttemptsPerDay: number | null;
+    maxAttemptsPerWeek: number | null;
+    maxAttemptsPerMonth: number | null;
+    countScope: CountScopeType;
+  } | null;
+  windows: {
+    pastHour: WindowFrequencyStatus;
+    pastDay: WindowFrequencyStatus;
+    pastWeek: WindowFrequencyStatus;
+    pastMonth: WindowFrequencyStatus;
+  };
+  lockStatus: {
+    isLocked: boolean;
+    lockReason: string | null;
+    lockedAt: string | null;
+    resetAt: string | null;
+  };
+}
+
+export interface FrequencyResetInput {
+  reason: string;
+}
+
+
