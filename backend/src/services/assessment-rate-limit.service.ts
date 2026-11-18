@@ -353,12 +353,11 @@ export class AssessmentRateLimitService {
     const prisma = getPrismaClient();
 
     // Verify admin
-    const adminUser = await prisma.public_users.findUnique({
-      where: { id: adminUserId },
-      select: { role: true },
-    });
+    const adminRecord = await prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM public.admin_profiles WHERE user_id = ${adminUserId}::uuid LIMIT 1;
+    `;
 
-    if (!adminUser || adminUser.role !== "admin") {
+    if (!adminRecord || adminRecord.length === 0) {
       throw new Error("Unauthorized: Only administrators can configure frequency limit policies.");
     }
 

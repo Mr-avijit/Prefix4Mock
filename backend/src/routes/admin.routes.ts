@@ -1,9 +1,13 @@
 import { Router } from "express";
 import { AdminController } from "../controllers/admin.controller";
+import { adminSubscriptionRouter } from "./admin-subscription.routes";
 import { requireAuth } from "../middleware/auth.middleware";
 import { requireRole } from "../middleware/role.middleware";
 
 export const adminRouter = Router();
+
+// Subscriptions management subrouter fallback (mounted before route handlers)
+adminRouter.use("/subscriptions", adminSubscriptionRouter);
 
 // Enforce admin role for all routes in this router
 adminRouter.use(requireAuth, requireRole(["admin"]));

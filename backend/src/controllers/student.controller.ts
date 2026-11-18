@@ -3,7 +3,7 @@ import { query } from "../config/db";
 import { getAdminClient } from "../config/supabase";
 import { SubscriptionService } from "../services/subscription.service";
 import { QuizKeyService } from "../services/quiz-key.service";
-import { EntitlementService } from "../services/entitlement.service";
+import { EntitlementService, EntitlementResolutionResult } from "../services/entitlement.service";
 import { QuotaManager } from "../services/quota-manager.service";
 import { MidExamGuard } from "../services/mid-exam-guard.service";
 import { AssessmentRateLimitService } from "../services/assessment-rate-limit.service";
@@ -1109,18 +1109,26 @@ export class StudentController {
         sendError(res, "Session not found or unauthorized", 404);
         return;
       }
-      if (!["created", "active"].includes(session.status)) {
-        sendError(res, "Exam session is not active", 400);
+
+      // Server-authoritative in-flight guard: validates ownership, active status, session time limit, and trial expiry
+      const userRole = (req.user.role || "student").toLowerCase();
+      const guardResult = await MidExamGuard.validateInFlightSession(sessionId, req.user.id, userRole);
+      if (!guardResult.isValid) {
+        if (guardResult.isTerminated) {
+          res.status(403).json({
+            success: false,
+            error: guardResult.error,
+            code: guardResult.code,
+            terminated: true,
+            terminationReason: guardResult.terminationReason,
+          });
+          return;
+        }
+        sendError(res, guardResult.error || "Exam session is not active", 400);
         return;
       }
 
-      // Server-side authoritative expiry check
-      const now = Date.now();
-      const expiresAtMs = session.expires_at ? new Date(session.expires_at).getTime() : now + (session.time_limit_seconds || 3600) * 1000;
-      if (now >= expiresAtMs) {
-        sendError(res, "Exam session has expired and is no longer accepting answers", 400);
-        return;
-      }
+      const expiresAtMs = session.expires_at ? new Date(session.expires_at).getTime() : Date.now() + (session.time_limit_seconds || 3600) * 1000;
 
       // Upsert into canonical relational table: public.test_answers
       const { data: existingAnswer } = await adminClient
@@ -1166,7 +1174,7 @@ export class StudentController {
 
       await adminClient.from("test_sessions").update(updatePayload).eq("id", sessionId);
 
-      const serverTimeRemaining = Math.max(0, Math.round((expiresAtMs - now) / 1000));
+      const serverTimeRemaining = guardResult.serverTimeRemaining ?? Math.max(0, Math.round((expiresAtMs - Date.now()) / 1000));
 
       sendSuccess(res, { server_time_remaining: serverTimeRemaining }, "Answer saved");
     } catch (err: any) {
@@ -1202,9 +1210,25 @@ export class StudentController {
         return;
       }
 
-      const now = Date.now();
-      const expiresAtMs = session.expires_at ? new Date(session.expires_at).getTime() : now + (session.time_limit_seconds || 3600) * 1000;
-      const serverTimeRemaining = Math.max(0, Math.round((expiresAtMs - now) / 1000));
+      // Server-authoritative in-flight guard: validates ownership, active status, session time limit, and trial expiry
+      const userRole = (req.user.role || "student").toLowerCase();
+      const guardResult = await MidExamGuard.validateInFlightSession(sessionId, req.user.id, userRole);
+      if (!guardResult.isValid) {
+        if (guardResult.isTerminated) {
+          sendSuccess(res, {
+            status: "terminated",
+            auto_submit: true,
+            reason: guardResult.terminationReason,
+            code: guardResult.code,
+            server_time_remaining: 0,
+          });
+          return;
+        }
+        sendError(res, guardResult.error || "Heartbeat rejected", 400);
+        return;
+      }
+
+      const serverTimeRemaining = guardResult.serverTimeRemaining ?? 0;
       const autoSubmit = serverTimeRemaining <= 0;
 
       const updatePayload: Record<string, any> = {
@@ -1247,7 +1271,7 @@ export class StudentController {
       const adminClient = getAdminClient();
       const { data: session } = await adminClient
         .from("test_sessions")
-        .select("id, mock_id, user_id, status, started_at, mock_session_type, question_ids, answers_snapshot")
+        .select("id, mock_id, user_id, status, started_at, mock_session_type, question_ids, answers_snapshot, termination_reason")
         .eq("id", sessionId)
         .maybeSingle();
 
@@ -1256,30 +1280,41 @@ export class StudentController {
         return;
       }
 
+      const isForceSubmitted = session.status === "force_submitted";
+
       if (!["active", "created"].includes(session.status)) {
         if (["submitted", "force_submitted"].includes(session.status)) {
-          // Idempotent recovery: session already submitted, return existing result
+          // Idempotent recovery: session already submitted, return existing result if available
           const { data: existingResult } = await adminClient
             .from("test_results")
             .select("id, total_questions, attempted_questions, correct_answers, incorrect_answers, unanswered_questions, total_marks, score, percentage, accuracy")
             .eq("session_id", sessionId)
             .maybeSingle();
 
-          sendSuccess(res, {
-            resultId: existingResult?.id || null,
-            sessionId,
-            score: existingResult?.score ?? 0,
-            percentage: existingResult?.percentage ?? 0,
-            accuracy: existingResult?.accuracy ?? 0,
-            correctAnswers: existingResult?.correct_answers ?? 0,
-            incorrectAnswers: existingResult?.incorrect_answers ?? 0,
-            unansweredQuestions: existingResult?.unanswered_questions ?? 0,
-            alreadySubmitted: true,
-          }, "Mock already submitted");
+          if (existingResult) {
+            sendSuccess(res, {
+              resultId: existingResult.id,
+              sessionId,
+              score: existingResult.score ?? 0,
+              percentage: existingResult.percentage ?? 0,
+              accuracy: existingResult.accuracy ?? 0,
+              correctAnswers: existingResult.correct_answers ?? 0,
+              incorrectAnswers: existingResult.incorrect_answers ?? 0,
+              unansweredQuestions: existingResult.unanswered_questions ?? 0,
+              alreadySubmitted: true,
+              forceSubmitted: isForceSubmitted,
+            }, isForceSubmitted ? "Exam force-submitted (trial expired)" : "Mock already submitted");
+            return;
+          }
+
+          if (!isForceSubmitted) {
+            sendError(res, "Exam session is not active", 400);
+            return;
+          }
+        } else {
+          sendError(res, "Exam session is not active", 400);
           return;
         }
-        sendError(res, "Exam session is not active", 400);
-        return;
       }
 
       const isOpenMock = session.mock_session_type === "open";
@@ -1412,9 +1447,10 @@ export class StudentController {
       const percentage = totalMarks > 0 ? (finalScore / totalMarks) * 100 : 0;
       const submittedAt = new Date().toISOString();
 
-      // Update test_sessions
+      // Update test_sessions (preserving force_submitted and termination_reason if trial_expired)
+      const finalStatus = isForceSubmitted ? "force_submitted" : "submitted";
       await adminClient.from("test_sessions").update({
-        status: "submitted",
+        status: finalStatus,
         submitted_at: submittedAt,
         time_spent_seconds: timeSpentSeconds || 0,
         score: finalScore,
@@ -1440,8 +1476,8 @@ export class StudentController {
         logger.error("[submitMock] Failed to insert result:", resultErr.message);
       }
 
-      // Refresh live leaderboard if live mock
-      if (!isOpenMock && session.mock_id) {
+      // Refresh live leaderboard ONLY if normal completed live mock (exclude trial-expired / force-submitted)
+      if (!isOpenMock && session.mock_id && !isForceSubmitted && session.termination_reason !== "trial_expired") {
         try {
           await adminClient.rpc("refresh_mock_leaderboard", { p_mock_id: session.mock_id });
         } catch {}
@@ -2083,15 +2119,20 @@ export class StudentController {
         return;
       }
       const adminClient = getAdminClient();
+      const userRole = (req.user.role || "student").toLowerCase();
 
-      let entitlement = null;
+      let entitlement: EntitlementResolutionResult | null = null;
       try {
-        entitlement = await SubscriptionService.getSubscriptionEntitlement(req.user.id);
+        entitlement = await EntitlementService.resolveEntitlement(req.user.id, userRole);
       } catch (e: any) {
         logger.error("[createOpenMockSession] Entitlement error:", e.message);
       }
-      if (!entitlement || !entitlement.hasPremiumAccess) {
-        sendError(res, "You must have an active subscription or free trial to attempt mock exams.", 402);
+      if (!entitlement || !entitlement.isAuthorized) {
+        res.status(403).json({
+          success: false,
+          error: entitlement?.rejectionMessage || "You must have an active subscription or free trial to attempt mock exams.",
+          code: entitlement?.rejectionReasonCode || "NO_ACTIVE_ENTITLEMENT",
+        });
         return;
       }
 
@@ -2253,30 +2294,71 @@ export class StudentController {
       const startedAt = new Date().toISOString();
       const expiresAt = new Date(Date.now() + timeLimitSeconds * 1000).toISOString();
 
-      await adminClient.from("test_sessions").update({
-        status: "active",
-        started_at: startedAt,
-        time_limit_seconds: timeLimitSeconds,
-        expires_at: expiresAt,
-        question_ids: qIds,
-        wizard_status: "completed",
-      }).eq("id", sessionId);
+      const userRole = (req.user.role || "student").toLowerCase();
 
-      const sanitizedQuestions = questions.map((q) => ({
-        id: q.id,
-        statement: q.statement,
-        statement_html: q.statement_html,
-        marks: q.marks,
-        negative_marks: q.negative_marks,
-        options: optionsByQ[q.id] || [],
-      }));
+      try {
+        const quotaResult = await QuotaManager.startAssessmentAttempt(
+          req.user.id,
+          userRole,
+          null,
+          "mock",
+          {
+            sessionId: session.id,
+            timeLimitSeconds,
+            questionIds: qIds,
+          }
+        );
 
-      sendSuccess(res, {
-        questions: sanitizedQuestions,
-        time_limit_seconds: timeLimitSeconds,
-        test_name: "Open Practice Assessment",
-        started_at: startedAt,
-      });
+        // Update wizard status and questions on test_sessions
+        await adminClient.from("test_sessions").update({
+          question_ids: qIds,
+          wizard_status: "completed",
+        }).eq("id", sessionId);
+
+        const sanitizedQuestions = questions.map((q) => ({
+          id: q.id,
+          statement: q.statement,
+          statement_html: q.statement_html,
+          marks: q.marks,
+          negative_marks: q.negative_marks,
+          options: optionsByQ[q.id] || [],
+        }));
+
+        sendSuccess(res, {
+          sessionId: session.id,
+          questions: sanitizedQuestions,
+          time_limit_seconds: timeLimitSeconds,
+          test_name: "Open Practice Assessment",
+          started_at: startedAt,
+          accessMode: quotaResult.accessMode,
+          remainingMockQuota: quotaResult.remainingMockQuota,
+          remainingQuizQuota: quotaResult.remainingQuizQuota,
+        });
+      } catch (quotaErr: any) {
+        logger.warn("[startOpenMock] Quota/Entitlement start rejected:", quotaErr.message || quotaErr);
+        const code = quotaErr.code;
+        if (
+          code === "HOURLY_ATTEMPT_LIMIT_EXCEEDED" ||
+          code === "DAILY_ATTEMPT_LIMIT_EXCEEDED" ||
+          code === "WEEKLY_ATTEMPT_LIMIT_EXCEEDED" ||
+          code === "MONTHLY_ATTEMPT_LIMIT_EXCEEDED"
+        ) {
+          res.status(429).json({
+            success: false,
+            error: quotaErr.message,
+            code,
+            retryAfter: quotaErr.retryAfter,
+          });
+          return;
+        }
+
+        res.status(403).json({
+          success: false,
+          error: quotaErr.message || "Failed to start open mock session",
+          code,
+        });
+        return;
+      }
     } catch (err: any) {
       logger.error("[startOpenMock] Error:", err.message || err);
       sendError(res, "Failed to start open mock", 500);

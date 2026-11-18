@@ -1,10 +1,42 @@
 "use client";
 
 import React from "react";
-import { Ticket, CreditCard, FileText, Cpu } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Ticket, CreditCard, FileText, Cpu, ArrowLeft } from "lucide-react";
 import GradientCard from "@/components/ui/gradient-card";
+import AdminSubscriptionDashboard from "@/components/admin/subscriptions/AdminSubscriptionDashboard";
 
 export default function AdminMoreClient() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const currentTab = searchParams.get("tab") || searchParams.get("view");
+
+  if (currentTab === "subscriptions") {
+    return (
+      <div className="space-y-6">
+        {/* Navigation Breadcrumb & Back Action */}
+        <div className="flex items-center justify-between pb-4 border-b border-border">
+          <button
+            type="button"
+            onClick={() => router.push("/admin/more")}
+            className="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-bold text-muted-foreground hover:text-foreground bg-secondary/80 hover:bg-secondary rounded-xl transition-all border border-border cursor-pointer shadow-xs"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>← Back to More Modules</span>
+          </button>
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-black uppercase tracking-wider bg-purple-500/10 text-purple-600 dark:text-purple-400 px-2.5 py-1 rounded-full border border-purple-500/20">
+              Subscription Management Workspace
+            </span>
+          </div>
+        </div>
+
+        {/* Embedded Subscription Management Workspace */}
+        <AdminSubscriptionDashboard onBack={() => router.push("/admin/more")} />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Cards Grid */}
@@ -24,7 +56,7 @@ export default function AdminMoreClient() {
         <GradientCard
           title="Subscription Management"
           description="Orchestrate pricing tiers, duration, permissions, and monitor active user subscription lifecycles."
-          href="/admin/subscriptions"
+          href="/admin/more?tab=subscriptions"
           badge="Admin Tool"
           badgeColor="purple"
           icon={CreditCard}
@@ -56,3 +88,4 @@ export default function AdminMoreClient() {
     </div>
   );
 }
+

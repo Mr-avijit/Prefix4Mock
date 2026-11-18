@@ -1,4 +1,4 @@
-import React from "react";
+import React, { Suspense } from "react";
 import PageContainer from "@/components/dashboard/layout/PageContainer";
 import AdminMoreClient from "@/components/admin/more/AdminMoreClient";
 
@@ -10,7 +10,9 @@ export const metadata = {
 export default function AdminMorePage() {
   return (
     <PageContainer>
-      <AdminMoreClient />
+      <Suspense fallback={<div className="p-8 text-center text-muted-foreground animate-pulse">Loading modules...</div>}>
+        <AdminMoreClient />
+      </Suspense>
     </PageContainer>
   );
 }
