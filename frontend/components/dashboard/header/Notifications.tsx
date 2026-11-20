@@ -52,15 +52,24 @@ export default function Notifications() {
     loadNotifications();
   }, [loadNotifications]);
 
-  // Click outside listener
+  // Click outside listener & keyboard Escape listener
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
         setIsOpen(false);
       }
     }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setIsOpen(false);
+      }
+    }
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
   }, []);
 
   const handleMarkAllRead = async () => {
@@ -150,6 +159,8 @@ export default function Notifications() {
           transition={{ duration: 0.35, ease: "easeInOut" }}
           className="relative w-9 h-9 flex items-center justify-center rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-900/60 dark:hover:bg-slate-900/90 border border-border/60 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 transition-colors cursor-pointer shadow-sm"
           aria-label="Toggle notifications dropdown"
+          aria-expanded={isOpen}
+          aria-haspopup="true"
         >
           <Bell className="w-4.5 h-4.5" />
           {unreadCount > 0 && (
@@ -167,6 +178,8 @@ export default function Notifications() {
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 8 }}
               transition={{ duration: 0.15, ease: "easeOut" }}
+              role="region"
+              aria-label="Notifications popover"
               className="fixed top-[72px] left-1/2 -translate-x-1/2 w-[calc(100vw-2rem)] max-w-sm sm:absolute sm:top-auto sm:left-auto sm:right-0 sm:translate-x-0 sm:w-84 mt-2.5 rounded-2xl bg-white/95 dark:bg-slate-900/95 border border-slate-200/80 dark:border-slate-800/85 shadow-2xl p-1.5 z-50 backdrop-blur-2xl"
             >
               {/* Header */}
@@ -187,6 +200,7 @@ export default function Notifications() {
                     disabled={isLoading}
                     className="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer"
                     title="Refresh notifications"
+                    aria-label="Refresh notifications"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
                   </button>
@@ -197,6 +211,7 @@ export default function Notifications() {
                       onClick={handleMarkAllRead}
                       className="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                       title="Mark all as read"
+                      aria-label="Mark all as read"
                     >
                       <Check className="w-3.5 h-3.5" />
                     </button>
@@ -210,6 +225,7 @@ export default function Notifications() {
                     }}
                     className="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                     title="Notification preferences"
+                    aria-label="Open notification preferences"
                   >
                     <Settings className="w-3.5 h-3.5" />
                   </button>
@@ -240,12 +256,21 @@ export default function Notifications() {
                     All caught up! No notifications.
                   </div>
                 ) : (
-                  <div className="divide-y divide-border/30">
+                  <div className="divide-y divide-border/30" role="list">
                     {notifications.map((notif) => (
                       <div
                         key={notif.id}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Notification: ${notif.title}`}
                         onClick={() => handleNotificationClick(notif)}
-                        className={`p-3 text-left transition-colors cursor-pointer flex gap-3 ${
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            handleNotificationClick(notif);
+                          }
+                        }}
+                        className={`p-3 text-left transition-colors cursor-pointer flex gap-3 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 ${
                           notif.is_read
                             ? "bg-transparent text-slate-500 dark:text-slate-400 hover:bg-slate-50/50 dark:hover:bg-slate-800/40"
                             : "bg-indigo-50/40 dark:bg-indigo-950/20 text-slate-900 dark:text-slate-100 hover:bg-indigo-50/70"

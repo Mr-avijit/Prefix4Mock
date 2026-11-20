@@ -30,42 +30,42 @@ announcementRouter.post("/:id/report", requireAuth, AnnouncementController.repor
 // =============================================================================
 // 2. Expert Announcement Studio Endpoints
 // =============================================================================
-announcementRouter.get("/expert/my", requireRole(["expert", "admin"]), AnnouncementController.getExpertAnnouncements);
-announcementRouter.post("/expert", requireRole(["expert", "admin"]), AnnouncementController.createExpertAnnouncement);
-announcementRouter.put("/expert/:id", requireRole(["expert", "admin"]), AnnouncementController.updateExpertAnnouncement);
-announcementRouter.delete("/expert/:id", requireRole(["expert", "admin"]), AnnouncementController.deleteExpertAnnouncement);
-announcementRouter.post("/expert/job", requireRole(["expert", "admin"]), AnnouncementController.createExpertJobUpdate);
-announcementRouter.put("/expert/job/:id", requireRole(["expert", "admin"]), AnnouncementController.updateExpertJobUpdate);
-announcementRouter.get("/expert/:id/analytics", requireRole(["expert", "admin"]), AnnouncementController.getAnnouncementAnalytics);
+announcementRouter.get("/expert/my", requireAuth, requireRole(["expert", "admin"]), AnnouncementController.getExpertAnnouncements);
+announcementRouter.post("/expert", requireAuth, requireRole(["expert", "admin"]), AnnouncementController.createExpertAnnouncement);
+announcementRouter.put("/expert/:id", requireAuth, requireRole(["expert", "admin"]), AnnouncementController.updateExpertAnnouncement);
+announcementRouter.delete("/expert/:id", requireAuth, requireRole(["expert", "admin"]), AnnouncementController.deleteExpertAnnouncement);
+announcementRouter.post("/expert/job", requireAuth, requireRole(["expert", "admin"]), AnnouncementController.createExpertJobUpdate);
+announcementRouter.put("/expert/job/:id", requireAuth, requireRole(["expert", "admin"]), AnnouncementController.updateExpertJobUpdate);
+announcementRouter.get("/expert/:id/analytics", requireAuth, requireRole(["expert", "admin"]), AnnouncementController.getAnnouncementAnalytics);
 
 // =============================================================================
 // 3. Admin-Only Control Center Endpoints
 // =============================================================================
-announcementRouter.get("/admin", requireRole(["admin"]), AnnouncementController.getAdminAnnouncements);
-announcementRouter.post("/target-count", requireRole(["admin"]), AnnouncementController.getDynamicTargetRecipientCount);
-announcementRouter.get("/taxonomy", requireRole(["admin"]), AnnouncementController.getTaxonomyForTargeting);
-announcementRouter.post("/", requireRole(["admin"]), AnnouncementController.createAnnouncement);
-announcementRouter.put("/:id", requireRole(["admin"]), AnnouncementController.updateAnnouncement);
-announcementRouter.post("/:id/duplicate", requireRole(["admin"]), AnnouncementController.duplicateAnnouncement);
-announcementRouter.post("/:id/pin", requireRole(["admin"]), AnnouncementController.togglePinAnnouncement);
-announcementRouter.patch("/:id/status", requireRole(["admin"]), AnnouncementController.updateAnnouncementStatus);
-announcementRouter.delete("/:id", requireRole(["admin"]), AnnouncementController.deleteAnnouncement);
-announcementRouter.get("/:id/analytics", requireRole(["admin"]), AnnouncementController.getAnnouncementAnalytics);
+announcementRouter.get("/admin", requireAuth, requireRole(["admin"]), AnnouncementController.getAdminAnnouncements);
+announcementRouter.post("/target-count", requireAuth, requireRole(["admin"]), AnnouncementController.getDynamicTargetRecipientCount);
+announcementRouter.get("/taxonomy", requireAuth, requireRole(["admin"]), AnnouncementController.getTaxonomyForTargeting);
+announcementRouter.post("/", requireAuth, requireRole(["admin"]), AnnouncementController.createAnnouncement);
+announcementRouter.put("/:id", requireAuth, requireRole(["admin"]), AnnouncementController.updateAnnouncement);
+announcementRouter.post("/:id/duplicate", requireAuth, requireRole(["admin"]), AnnouncementController.duplicateAnnouncement);
+announcementRouter.post("/:id/pin", requireAuth, requireRole(["admin"]), AnnouncementController.togglePinAnnouncement);
+announcementRouter.patch("/:id/status", requireAuth, requireRole(["admin"]), AnnouncementController.updateAnnouncementStatus);
+announcementRouter.delete("/:id", requireAuth, requireRole(["admin"]), AnnouncementController.deleteAnnouncement);
+announcementRouter.get("/:id/analytics", requireAuth, requireRole(["admin"]), AnnouncementController.getAnnouncementAnalytics);
 
 // Admin Moderation & Approval
-announcementRouter.get("/admin/analytics/overview", requireRole(["admin"]), AnnouncementController.getAdminOverviewAnalytics);
-announcementRouter.get("/admin/:id", requireRole(["admin"]), AnnouncementController.getAdminAnnouncementById);
-announcementRouter.patch("/admin/:id/review", requireRole(["admin"]), AnnouncementController.reviewExpertAnnouncement);
-announcementRouter.post("/admin/:id/verify-job", requireRole(["admin"]), AnnouncementController.verifyJobUpdate);
-announcementRouter.get("/admin/:id/verification-history", requireRole(["admin"]), AnnouncementController.getJobVerificationHistory);
-announcementRouter.get("/admin/reports", requireRole(["admin"]), AnnouncementController.getAdminReports);
-announcementRouter.patch("/admin/reports/:reportId", requireRole(["admin"]), AnnouncementController.resolveReport);
-announcementRouter.delete("/admin/comments/:commentId", requireRole(["admin"]), AnnouncementController.adminDeleteComment);
+announcementRouter.get("/admin/analytics/overview", requireAuth, requireRole(["admin"]), AnnouncementController.getAdminOverviewAnalytics);
+announcementRouter.get("/admin/:id", requireAuth, requireRole(["admin"]), AnnouncementController.getAdminAnnouncementById);
+announcementRouter.patch("/admin/:id/review", requireAuth, requireRole(["admin"]), AnnouncementController.reviewExpertAnnouncement);
+announcementRouter.post("/admin/:id/verify-job", requireAuth, requireRole(["admin"]), AnnouncementController.verifyJobUpdate);
+announcementRouter.get("/admin/:id/verification-history", requireAuth, requireRole(["admin"]), AnnouncementController.getJobVerificationHistory);
+announcementRouter.get("/admin/reports", requireAuth, requireRole(["admin"]), AnnouncementController.getAdminReports);
+announcementRouter.patch("/admin/reports/:reportId", requireAuth, requireRole(["admin"]), AnnouncementController.resolveReport);
+announcementRouter.delete("/admin/comments/:commentId", requireAuth, requireRole(["admin"]), AnnouncementController.adminDeleteComment);
 
 // =============================================================================
 // 4. Cloudflare R2 Upload & Secure Attachment Access Endpoints
 // =============================================================================
-announcementRouter.post("/request-upload", requireRole(["expert", "admin"]), AnnouncementController.requestUpload);
+announcementRouter.post("/request-upload", requireAuth, requireRole(["expert", "admin"]), AnnouncementController.requestUpload);
 announcementRouter.get("/attachments/:id/access", requireAuth, AnnouncementController.getAttachmentAccess);
 
 // =============================================================================

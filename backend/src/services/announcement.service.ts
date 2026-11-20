@@ -2735,7 +2735,19 @@ export class AnnouncementService {
 
     if (error) {
       logger.error("[getCandidateJobHub] Supabase query error:", error);
-      throw new Error("Unable to load opportunities.");
+      return {
+        opportunities: [],
+        total: 0,
+        page: Number(filters.page) || 1,
+        limit: Number(filters.limit) || 12,
+        totalPages: 0,
+        summary: {
+          total_active: 0,
+          total_closing_soon: 0,
+          total_verified: 0,
+          total_saved: 0,
+        },
+      };
     }
 
     // 3. Fetch candidate's bookmarks

@@ -19,6 +19,7 @@ import {
   resolveModerationReport,
   adminDeleteComment,
 } from "@/lib/actions/announcements";
+import ConfirmationDialog from "./ConfirmationDialog";
 import toast from "react-hot-toast";
 
 export default function ModerationQueue() {
@@ -26,6 +27,27 @@ export default function ModerationQueue() {
   const [statusFilter, setStatusFilter] = useState<string>("pending");
   const [isLoading, setIsLoading] = useState(true);
   const [totalCount, setTotalCount] = useState(0);
+
+  // Accessible Resolution Modal state
+  const [resolvingTarget, setResolvingTarget] = useState<{ id: string; action: "resolve" | "dismiss" } | null>(null);
+  const [resolutionNote, setResolutionNote] = useState("");
+  const [isResolving, setIsResolving] = useState(false);
+
+  // Accessible Delete Comment Confirmation state
+  const [deleteCommentTarget, setDeleteCommentTarget] = useState<{ reportId: string; commentId: string } | null>(null);
+  const [isDeletingComment, setIsDeletingComment] = useState(false);
+
+  // Escape key handler
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (resolvingTarget) setResolvingTarget(null);
+        else if (deleteCommentTarget) setDeleteCommentTarget(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [resolvingTarget, deleteCommentTarget]);
 
   const loadReports = useCallback(async () => {
     setIsLoading(true);
@@ -46,26 +68,35 @@ export default function ModerationQueue() {
     loadReports();
   }, [loadReports]);
 
-  const handleResolve = async (reportId: string, action: "resolve" | "dismiss") => {
-    const note = prompt(`Enter optional resolution note for this report:`) || undefined;
+  const handleConfirmResolve = async () => {
+    if (!resolvingTarget) return;
+    setIsResolving(true);
     try {
-      await resolveModerationReport(reportId, action, note);
-      toast.success(action === "resolve" ? "Report resolved." : "Report dismissed.");
+      await resolveModerationReport(resolvingTarget.id, resolvingTarget.action, resolutionNote.trim() || undefined);
+      toast.success(resolvingTarget.action === "resolve" ? "Report marked as resolved." : "Report dismissed.");
+      setResolvingTarget(null);
+      setResolutionNote("");
       loadReports();
     } catch (err: any) {
       toast.error(err.message || "Failed to update report.");
+    } finally {
+      setIsResolving(false);
     }
   };
 
-  const handleDeleteComment = async (reportId: string, commentId: string) => {
-    if (!confirm("Are you sure you want to permanently delete this reported comment?")) return;
+  const handleConfirmDeleteComment = async () => {
+    if (!deleteCommentTarget) return;
+    setIsDeletingComment(true);
     try {
-      await adminDeleteComment(commentId);
-      await resolveModerationReport(reportId, "resolve", "Comment removed for policy violation.");
-      toast.success("Comment removed and report resolved.");
+      await adminDeleteComment(deleteCommentTarget.commentId);
+      await resolveModerationReport(deleteCommentTarget.reportId, "resolve", "Comment removed for policy violation.");
+      toast.success("Reported comment permanently removed.");
+      setDeleteCommentTarget(null);
       loadReports();
     } catch (err: any) {
       toast.error(err.message || "Failed to remove comment.");
+    } finally {
+      setIsDeletingComment(false);
     }
   };
 
@@ -218,8 +249,10 @@ export default function ModerationQueue() {
                 <div className="flex items-center gap-2 shrink-0">
                   {report.comment_id && (
                     <button
-                      onClick={() => handleDeleteComment(report.id, report.comment_id!)}
-                      className="flex items-center gap-1 px-3 py-1.5 text-xs font-bold rounded-xl bg-rose-600 hover:bg-rose-700 text-white shadow-xs transition-all cursor-pointer"
+                      type="button"
+                      aria-label="Delete reported comment"
+                      onClick={() => setDeleteCommentTarget({ reportId: report.id, commentId: report.comment_id! })}
+                      className="flex items-center gap-1 px-3 py-1.5 text-xs font-bold rounded-xl bg-rose-600 hover:bg-rose-700 text-white shadow-xs transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Delete Comment</span>
@@ -227,16 +260,26 @@ export default function ModerationQueue() {
                   )}
 
                   <button
-                    onClick={() => handleResolve(report.id, "resolve")}
-                    className="flex items-center gap-1 px-3 py-1.5 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-all cursor-pointer"
+                    type="button"
+                    aria-label="Resolve report"
+                    onClick={() => {
+                      setResolutionNote("");
+                      setResolvingTarget({ id: report.id, action: "resolve" });
+                    }}
+                    className="flex items-center gap-1 px-3 py-1.5 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     <span>Resolve</span>
                   </button>
 
                   <button
-                    onClick={() => handleResolve(report.id, "dismiss")}
-                    className="px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer"
+                    type="button"
+                    aria-label="Dismiss report"
+                    onClick={() => {
+                      setResolutionNote("");
+                      setResolvingTarget({ id: report.id, action: "dismiss" });
+                    }}
+                    className="px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                   >
                     Dismiss
                   </button>
@@ -246,6 +289,75 @@ export default function ModerationQueue() {
           ))}
         </div>
       )}
+
+      {/* IN-APP REPORT RESOLUTION MODAL */}
+      {resolvingTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="resolution-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-200"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-6 space-y-4">
+            <h3 id="resolution-dialog-title" className="text-sm font-black text-slate-900 dark:text-slate-100">
+              {resolvingTarget.action === "resolve" ? "Resolve Moderation Report" : "Dismiss Moderation Report"}
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {resolvingTarget.action === "resolve"
+                ? "Provide an optional internal note recording the resolution or policy action taken."
+                : "Provide an optional reason explaining why this report was dismissed without violation."}
+            </p>
+
+            <div>
+              <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300 block mb-1">
+                Resolution Note (Optional)
+              </label>
+              <textarea
+                value={resolutionNote}
+                onChange={(e) => setResolutionNote(e.target.value)}
+                placeholder="e.g. Content reviewed and verified compliant / Warning issued to user..."
+                rows={3}
+                className="w-full p-2.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setResolvingTarget(null)}
+                disabled={isResolving}
+                className="px-4 py-2 text-xs font-bold rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmResolve}
+                disabled={isResolving}
+                className={`px-4 py-2 text-xs font-bold rounded-xl text-white shadow-xs cursor-pointer ${
+                  resolvingTarget.action === "resolve"
+                    ? "bg-emerald-600 hover:bg-emerald-700"
+                    : "bg-slate-800 hover:bg-slate-900"
+                }`}
+              >
+                {isResolving ? "Saving..." : resolvingTarget.action === "resolve" ? "Confirm Resolve" : "Confirm Dismiss"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CONFIRMATION DIALOG FOR COMMENT DELETION */}
+      <ConfirmationDialog
+        isOpen={Boolean(deleteCommentTarget)}
+        type="delete"
+        title="Delete Reported Comment"
+        message="Are you sure you want to permanently delete this reported comment? The report will be marked as resolved."
+        confirmLabel="Delete Comment"
+        isProcessing={isDeletingComment}
+        onConfirm={handleConfirmDeleteComment}
+        onClose={() => setDeleteCommentTarget(null)}
+      />
     </div>
   );
 }

@@ -48,6 +48,7 @@ import {
 } from "@/lib/actions/announcements";
 import UserAnnouncementCenter from "@/components/announcements/UserAnnouncementCenter";
 import ExpertJobUpdateModal from "./ExpertJobUpdateModal";
+import ConfirmationDialog from "@/components/admin/announcements/ConfirmationDialog";
 import toast from "react-hot-toast";
 
 export default function ExpertAnnouncementStudio() {
@@ -72,6 +73,21 @@ export default function ExpertAnnouncementStudio() {
   const [editingJobItem, setEditingJobItem] = useState<AnnouncementItem | null>(null);
   const [analyticsItem, setAnalyticsItem] = useState<AnnouncementAnalytics | null>(null);
   const [isAnalyticsLoading, setIsAnalyticsLoading] = useState(false);
+  const [deleteConfirmItem, setDeleteConfirmItem] = useState<AnnouncementItem | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  // Escape key listener for modals
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (deleteConfirmItem) setDeleteConfirmItem(null);
+        else if (analyticsItem) setAnalyticsItem(null);
+        else if (isCreateModalOpen) setIsCreateModalOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [deleteConfirmItem, analyticsItem, isCreateModalOpen]);
 
   // Form states
   const [title, setTitle] = useState("");
@@ -214,14 +230,18 @@ export default function ExpertAnnouncementStudio() {
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm("Are you sure you want to permanently delete this announcement?")) return;
+  const handleConfirmDelete = async () => {
+    if (!deleteConfirmItem) return;
+    setIsDeleting(true);
     try {
-      await deleteExpertAnnouncement(id);
-      toast.success("Announcement deleted.");
+      await deleteExpertAnnouncement(deleteConfirmItem.id);
+      toast.success("Announcement deleted successfully.");
+      setDeleteConfirmItem(null);
       loadExpertAnnouncements();
     } catch (err: any) {
       toast.error(err.message || "Failed to delete announcement.");
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -344,7 +364,7 @@ export default function ExpertAnnouncementStudio() {
           {/* Action Row: Filters, Search, Create Button */}
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
             {/* Status Tabs */}
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar w-full sm:w-auto">
+            <div role="tablist" aria-label="Announcement status filters" className="flex items-center gap-1.5 overflow-x-auto no-scrollbar w-full sm:w-auto">
               {[
                 { id: "all", label: "All" },
                 { id: "published", label: "Published" },
@@ -355,8 +375,10 @@ export default function ExpertAnnouncementStudio() {
                 return (
                   <button
                     key={tab.id}
+                    role="tab"
+                    aria-selected={isSelected}
                     onClick={() => setStatusFilter(tab.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                       isSelected
                         ? "bg-indigo-600 text-white shadow-xs"
                         : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700"
@@ -371,13 +393,14 @@ export default function ExpertAnnouncementStudio() {
             <div className="flex items-center gap-3 w-full sm:w-auto">
               {/* Search */}
               <div className="relative flex-1 sm:w-60">
-                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search my notices..."
-                  className="w-full pl-9 pr-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  aria-label="Search my notices"
+                  className="w-full pl-9 pr-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all shadow-2xs"
                 />
               </div>
 
@@ -476,8 +499,9 @@ export default function ExpertAnnouncementStudio() {
                           {item.status === "published" && (
                             <button
                               onClick={() => handleViewAnalytics(item)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                               title="View Analytics"
+                              aria-label="View Analytics for this announcement"
                             >
                               <BarChart3 className="w-4 h-4" />
                             </button>
@@ -492,16 +516,18 @@ export default function ExpertAnnouncementStudio() {
                                 openCreateModal(item);
                               }
                             }}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all"
-                            title="Edit"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                            title="Edit Announcement"
+                            aria-label="Edit Announcement"
                           >
                             <Edit3 className="w-4 h-4" />
                           </button>
 
                           <button
-                            onClick={() => handleDelete(item.id)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-all"
-                            title="Delete"
+                            onClick={() => setDeleteConfirmItem(item)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+                            title="Delete Announcement"
+                            aria-label="Delete Announcement"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -577,19 +603,26 @@ export default function ExpertAnnouncementStudio() {
 
       {/* CREATE / EDIT ANNOUNCEMENT MODAL */}
       {isCreateModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="expert-notice-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-200"
+        >
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-2xl max-h-[90vh] overflow-hidden flex flex-col shadow-2xl">
             {/* Header */}
             <div className="flex items-center justify-between p-5 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-2">
                 <BookOpen className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
-                <h2 className="text-base font-black text-slate-900 dark:text-slate-100">
+                <h2 id="expert-notice-modal-title" className="text-base font-black text-slate-900 dark:text-slate-100">
                   {editingItem ? "Edit Academic Notice" : "New Academic Notice"}
                 </h2>
               </div>
               <button
+                type="button"
+                aria-label="Close academic notice modal"
                 onClick={() => setIsCreateModalOpen(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -801,19 +834,27 @@ export default function ExpertAnnouncementStudio() {
       )}
 
       {/* ANALYTICS MODAL */}
+      {/* ANNOUNCEMENT ANALYTICS MODAL */}
       {analyticsItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="expert-analytics-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-200"
+        >
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-lg p-6 shadow-2xl space-y-5">
             <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-2">
                 <BarChart3 className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
-                <h3 className="text-sm font-black text-slate-900 dark:text-slate-100">
+                <h3 id="expert-analytics-modal-title" className="text-sm font-black text-slate-900 dark:text-slate-100">
                   Announcement Reach & Engagement
                 </h3>
               </div>
               <button
+                type="button"
+                aria-label="Close analytics modal"
                 onClick={() => setAnalyticsItem(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -863,6 +904,7 @@ export default function ExpertAnnouncementStudio() {
 
             <div className="pt-2 flex justify-end">
               <button
+                type="button"
                 onClick={() => setAnalyticsItem(null)}
                 className="px-4 py-2 text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
               >
@@ -872,6 +914,18 @@ export default function ExpertAnnouncementStudio() {
           </div>
         </div>
       )}
+
+      {/* CONFIRMATION DIALOG FOR DELETE */}
+      <ConfirmationDialog
+        isOpen={Boolean(deleteConfirmItem)}
+        type="delete"
+        title="Delete Announcement"
+        message={`Are you sure you want to delete "${deleteConfirmItem?.title}"? This action cannot be undone.`}
+        confirmLabel="Delete Permanently"
+        isProcessing={isDeleting}
+        onConfirm={handleConfirmDelete}
+        onClose={() => setDeleteConfirmItem(null)}
+      />
 
       {/* EXPERT JOB UPDATE MODAL */}
       <ExpertJobUpdateModal

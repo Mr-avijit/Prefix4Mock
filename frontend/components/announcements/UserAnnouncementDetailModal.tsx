@@ -123,6 +123,22 @@ export default function UserAnnouncementDetailModal({
     }
   }, [item]);
 
+  // Keyboard Escape listener
+  useEffect(() => {
+    if (!item) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (showReportModal) {
+          setShowReportModal(false);
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [item, onClose, showReportModal]);
+
   const loadComments = useCallback(async () => {
     if (!item) return;
     setIsLoadingComments(true);
@@ -279,7 +295,12 @@ export default function UserAnnouncementDetailModal({
   const isUpdate = item.type === "update" || metadata.template === "update";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-200">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="announcement-detail-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-200"
+    >
       <div className="w-full max-w-2xl max-h-[92vh] rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col">
         {/* Modal Top Bar */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 shrink-0 bg-slate-50/50 dark:bg-slate-900/50">
@@ -287,7 +308,7 @@ export default function UserAnnouncementDetailModal({
             {/* Priority Indicator */}
             {item.priority === "urgent" ? (
               <span className="px-2.5 py-1 text-[10px] font-black rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/30 flex items-center gap-1">
-                <AlertTriangle className="w-3 h-3 animate-bounce" />
+                <AlertTriangle className="w-3 h-3 motion-safe:animate-bounce" />
                 <span>URGENT ALERT</span>
               </span>
             ) : item.priority === "important" ? (
@@ -315,7 +336,8 @@ export default function UserAnnouncementDetailModal({
             <button
               onClick={handleBookmark}
               title={isBookmarked ? "Remove Bookmark" : "Save Announcement"}
-              className={`p-1.5 rounded-lg border transition-all cursor-pointer ${
+              aria-label={isBookmarked ? "Remove Bookmark" : "Save Announcement"}
+              className={`p-1.5 rounded-lg border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                 isBookmarked
                   ? "bg-amber-500/10 text-amber-500 border-amber-500/30"
                   : "text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 border-transparent hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -331,14 +353,16 @@ export default function UserAnnouncementDetailModal({
                 setShowReportModal(true);
               }}
               title="Report content"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-500/10 transition-all cursor-pointer"
+              aria-label="Report announcement content"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-500/10 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
             >
               <Flag className="w-4 h-4" />
             </button>
 
             <button
               onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              aria-label="Close announcement modal"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
             >
               <X className="w-5 h-5" />
             </button>
@@ -346,8 +370,11 @@ export default function UserAnnouncementDetailModal({
         </div>
 
         {/* Scrollable Content Body */}
-        <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-4">
-          <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100 leading-snug">
+        <div className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-4">
+          <h1
+            id="announcement-detail-modal-title"
+            className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100 leading-snug"
+          >
             {item.title}
           </h1>
 
@@ -590,7 +617,8 @@ export default function UserAnnouncementDetailModal({
                     type="button"
                     onClick={() => handleDownloadAttachment(att)}
                     disabled={downloadingId === att.id}
-                    className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 hover:border-indigo-500/40 flex items-center justify-between text-xs transition-all group cursor-pointer text-left w-full disabled:opacity-50"
+                    aria-label={`Download attachment ${att.file_name}`}
+                    className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 hover:border-indigo-500/40 flex items-center justify-between text-xs transition-all group cursor-pointer text-left w-full disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                   >
                     <div className="flex items-center gap-2 overflow-hidden">
                       <Download className="w-3.5 h-3.5 text-indigo-500 group-hover:scale-110 transition-transform shrink-0" />
@@ -610,11 +638,13 @@ export default function UserAnnouncementDetailModal({
           {/* REACTIONS & INTERACTION BAR */}
           <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
             {/* Reaction Pill Buttons */}
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5" role="group" aria-label="Reactions">
               <button
                 type="button"
+                aria-pressed={userReaction === "like"}
+                aria-label={`React with Like${reactionCounts.like > 0 ? ` (${reactionCounts.like})` : ""}`}
                 onClick={() => handleReaction("like")}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border transition-all cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                   userReaction === "like"
                     ? "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/40 shadow-xs"
                     : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-transparent hover:border-slate-300"
@@ -627,8 +657,10 @@ export default function UserAnnouncementDetailModal({
 
               <button
                 type="button"
+                aria-pressed={userReaction === "helpful"}
+                aria-label={`React with Helpful${reactionCounts.helpful > 0 ? ` (${reactionCounts.helpful})` : ""}`}
                 onClick={() => handleReaction("helpful")}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border transition-all cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
                   userReaction === "helpful"
                     ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/40 shadow-xs"
                     : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-transparent hover:border-slate-300"
@@ -641,8 +673,10 @@ export default function UserAnnouncementDetailModal({
 
               <button
                 type="button"
+                aria-pressed={userReaction === "celebrate"}
+                aria-label={`React with Celebrate${reactionCounts.celebrate > 0 ? ` (${reactionCounts.celebrate})` : ""}`}
                 onClick={() => handleReaction("celebrate")}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border transition-all cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 ${
                   userReaction === "celebrate"
                     ? "bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/40 shadow-xs"
                     : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-transparent hover:border-slate-300"
@@ -655,8 +689,10 @@ export default function UserAnnouncementDetailModal({
 
               <button
                 type="button"
+                aria-pressed={userReaction === "important"}
+                aria-label={`React with Important${reactionCounts.important > 0 ? ` (${reactionCounts.important})` : ""}`}
                 onClick={() => handleReaction("important")}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border transition-all cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 ${
                   userReaction === "important"
                     ? "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/40 shadow-xs"
                     : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-transparent hover:border-slate-300"
@@ -858,9 +894,14 @@ export default function UserAnnouncementDetailModal({
 
       {/* REPORT MODAL */}
       {showReportModal && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-950/80 animate-in fade-in">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="report-modal-title"
+          className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-950/80 animate-in fade-in"
+        >
           <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3 shadow-2xl">
-            <h4 className="text-sm font-black text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+            <h4 id="report-modal-title" className="text-sm font-black text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
               <Flag className="w-4 h-4 text-rose-500" />
               Report Inappropriate Content
             </h4>

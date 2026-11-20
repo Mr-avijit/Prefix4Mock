@@ -176,28 +176,35 @@ export default function UserAnnouncementCenter({ role }: UserAnnouncementCenterP
           )}
 
           <div className="relative w-full md:w-72">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search announcements..."
-              className="w-full pl-9 pr-4 py-2 text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              aria-label="Search announcements"
+              className="w-full pl-9 pr-4 py-2 text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all shadow-2xs"
             />
           </div>
         </div>
       </div>
 
       {/* Main Tabs */}
-      <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-1 overflow-x-auto no-scrollbar">
+      <div
+        role="tablist"
+        aria-label="Announcement Feed Views"
+        className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-1 overflow-x-auto no-scrollbar"
+      >
         {tabs.map((t) => {
           const isActive = activeTab === t.id;
           const Icon = t.icon;
           return (
             <button
               key={t.id}
+              role="tab"
+              aria-selected={isActive}
               onClick={() => setActiveTab(t.id)}
-              className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer whitespace-nowrap ${isActive
+              className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${isActive
                   ? "bg-indigo-600/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 shadow-xs"
                   : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/40"
                 }`}
@@ -210,15 +217,21 @@ export default function UserAnnouncementCenter({ role }: UserAnnouncementCenterP
       </div>
 
       {/* Category Filter Pills */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
+      <div
+        role="group"
+        aria-label="Filter by category"
+        className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1 px-0.5"
+      >
         {CATEGORY_FILTERS.map((cat) => {
           const isSelected = selectedCategory === cat.id;
           const Icon = cat.icon;
           return (
             <button
               key={cat.id}
+              type="button"
+              aria-pressed={isSelected}
               onClick={() => setSelectedCategory(cat.id)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold border transition-all cursor-pointer whitespace-nowrap ${isSelected
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold border transition-all cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${isSelected
                   ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 border-transparent shadow-xs"
                   : "bg-white dark:bg-slate-900/60 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50"
                 }`}
@@ -255,8 +268,17 @@ export default function UserAnnouncementCenter({ role }: UserAnnouncementCenterP
           {announcements.map((item) => (
             <div
               key={item.id}
+              role="button"
+              tabIndex={0}
+              aria-label={`Announcement: ${item.title}`}
               onClick={() => handleCardClick(item)}
-              className={`relative p-5 rounded-2xl border transition-all cursor-pointer group hover:shadow-lg flex flex-col justify-between ${!item.is_read
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  handleCardClick(item);
+                }
+              }}
+              className={`relative p-4 sm:p-5 rounded-2xl border transition-all cursor-pointer group hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 flex flex-col justify-between ${!item.is_read
                   ? "bg-indigo-500/5 dark:bg-indigo-500/10 border-indigo-500/30 shadow-xs"
                   : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800/80 hover:border-slate-300 dark:hover:border-slate-700"
                 }`}
@@ -277,7 +299,7 @@ export default function UserAnnouncementCenter({ role }: UserAnnouncementCenterP
                     {/* Priority badge */}
                     {item.priority === "urgent" ? (
                       <span className="px-2 py-0.5 text-[10px] font-extrabold rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/30 flex items-center gap-1">
-                        <AlertTriangle className="w-3 h-3 animate-bounce" />
+                        <AlertTriangle className="w-3 h-3 motion-safe:animate-bounce" />
                         <span>URGENT</span>
                       </span>
                     ) : item.priority === "important" ? (
@@ -306,8 +328,9 @@ export default function UserAnnouncementCenter({ role }: UserAnnouncementCenterP
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
+                      aria-label={item.is_bookmarked ? "Remove Bookmark" : "Save Bookmark"}
                       onClick={(e) => handleBookmarkToggle(e, item)}
-                      className={`p-1.5 rounded-lg border transition-all cursor-pointer ${item.is_bookmarked
+                      className={`p-1.5 rounded-lg border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${item.is_bookmarked
                           ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30"
                           : "text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800"
                         }`}
@@ -318,15 +341,20 @@ export default function UserAnnouncementCenter({ role }: UserAnnouncementCenterP
 
                     {!item.is_read ? (
                       <span
-                        className="w-2.5 h-2.5 rounded-full bg-indigo-600 shadow-xs shadow-indigo-600/50 animate-pulse"
-                        title="Unread"
-                      />
+                        className="w-2.5 h-2.5 rounded-full bg-indigo-600 shadow-xs shadow-indigo-600/50 motion-safe:animate-pulse inline-block"
+                        title="Unread Announcement"
+                        aria-label="Unread"
+                      >
+                        <span className="sr-only">Unread</span>
+                      </span>
                     ) : (
                       <span
                         className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-0.5"
                         title="Read"
+                        aria-label="Read"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span className="sr-only">Read</span>
                       </span>
                     )}
                   </div>
@@ -348,7 +376,11 @@ export default function UserAnnouncementCenter({ role }: UserAnnouncementCenterP
                 <div className="flex items-center gap-3">
                   <span className="flex items-center gap-1">
                     <Clock className="w-3 h-3" />
-                    <span>{item.published_at ? new Date(item.published_at).toLocaleDateString() : ""}</span>
+                    {item.published_at ? (
+                      <time dateTime={item.published_at}>
+                        {new Date(item.published_at).toLocaleDateString()}
+                      </time>
+                    ) : null}
                   </span>
 
                   {item.creator_name && (

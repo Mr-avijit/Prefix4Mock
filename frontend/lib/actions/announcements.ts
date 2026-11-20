@@ -29,25 +29,67 @@ import {
 async function fetchBackend(subpath: string, options: RequestInit = {}) {
   const backendOrigin = getCanonicalBackendOrigin();
   const cookieStore = await cookies();
-  const token =
+  let token =
     cookieStore.get("app_access_token")?.value ||
     cookieStore.get("app_session")?.value ||
     "";
   const reqHeaders = await headers();
-  const incomingCookie = reqHeaders.get("cookie") || "";
+  const incomingCookie = reqHeaders.get("cookie");
+  const fallbackCookie = cookieStore
+    .getAll()
+    .map((c) => `${c.name}=${c.value}`)
+    .join("; ");
+  const cookieHeader = incomingCookie || fallbackCookie;
 
-  const mergedHeaders: Record<string, string> = {
+  const buildHeaders = (authToken: string): Record<string, string> => ({
     "Content-Type": "application/json",
-    ...(incomingCookie ? { Cookie: incomingCookie } : {}),
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+    ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
     ...(options.headers as Record<string, string>),
-  };
+  });
 
-  const res = await fetch(`${backendOrigin}${subpath}`, {
+  let res = await fetch(`${backendOrigin}${subpath}`, {
     ...options,
-    headers: mergedHeaders,
+    headers: buildHeaders(token),
     cache: "no-store",
   });
+
+  // If 401 Unauthorized, attempt atomic token refresh if refresh token is available
+  if (res.status === 401) {
+    const refreshToken = cookieStore.get("app_refresh_token")?.value;
+    if (refreshToken) {
+      try {
+        const refreshRes = await fetch(`${backendOrigin}/api/auth/refresh`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Cookie: cookieHeader,
+          },
+          body: JSON.stringify({ refreshToken }),
+          cache: "no-store",
+        });
+
+        if (refreshRes.ok) {
+          const refreshJson = await refreshRes.json().catch(() => ({}));
+          const newAccessToken =
+            refreshJson?.data?.accessToken ||
+            refreshJson?.data?.token ||
+            refreshJson?.session?.accessToken;
+
+          if (newAccessToken) {
+            token = newAccessToken;
+            res = await fetch(`${backendOrigin}${subpath}`, {
+              ...options,
+              headers: buildHeaders(token),
+              cache: "no-store",
+            });
+          }
+        }
+      } catch (_) {
+        // Refresh attempt failed, continue to standard error throw
+      }
+    }
+  }
 
   const json = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -364,21 +406,38 @@ export async function updateExpertJobUpdate(id: string, input: CreateJobUpdateIn
 export async function getCandidateOpportunities(
   filters: CandidateJobFilters = {}
 ): Promise<CandidateJobHubResponse> {
-  const params = new URLSearchParams();
-  if (filters.search) params.set("search", filters.search);
-  if (filters.opportunity_type && filters.opportunity_type !== "all") params.set("opportunity_type", filters.opportunity_type);
-  if (filters.job_sector && filters.job_sector !== "all") params.set("job_sector", filters.job_sector);
-  if (filters.job_type && filters.job_type !== "all") params.set("job_type", filters.job_type);
-  if (filters.location) params.set("location", filters.location);
-  if (filters.is_verified !== undefined && filters.is_verified !== "all") params.set("is_verified", String(filters.is_verified));
-  if (filters.status && filters.status !== "all") params.set("status", filters.status);
-  if (filters.saved_only) params.set("saved_only", "true");
-  if (filters.sort_by) params.set("sort_by", filters.sort_by);
-  if (filters.page) params.set("page", String(filters.page));
-  if (filters.limit) params.set("limit", String(filters.limit));
+  try {
+    const params = new URLSearchParams();
+    if (filters.search) params.set("search", filters.search);
+    if (filters.opportunity_type && filters.opportunity_type !== "all") params.set("opportunity_type", filters.opportunity_type);
+    if (filters.job_sector && filters.job_sector !== "all") params.set("job_sector", filters.job_sector);
+    if (filters.job_type && filters.job_type !== "all") params.set("job_type", filters.job_type);
+    if (filters.location) params.set("location", filters.location);
+    if (filters.is_verified !== undefined && filters.is_verified !== "all") params.set("is_verified", String(filters.is_verified));
+    if (filters.status && filters.status !== "all") params.set("status", filters.status);
+    if (filters.saved_only) params.set("saved_only", "true");
+    if (filters.sort_by) params.set("sort_by", filters.sort_by);
+    if (filters.page) params.set("page", String(filters.page));
+    if (filters.limit) params.set("limit", String(filters.limit));
 
-  const qs = params.toString();
-  return fetchBackend(`/api/announcements/candidate-jobs${qs ? `?${qs}` : ""}`);
+    const qs = params.toString();
+    return await fetchBackend(`/api/announcements/candidate-jobs${qs ? `?${qs}` : ""}`);
+  } catch (err: any) {
+    console.error("[getCandidateOpportunities] Action error:", err.message || err);
+    return {
+      opportunities: [],
+      total: 0,
+      page: filters.page || 1,
+      limit: filters.limit || 12,
+      totalPages: 0,
+      summary: {
+        total_active: 0,
+        total_closing_soon: 0,
+        total_verified: 0,
+        total_saved: 0,
+      },
+    };
+  }
 }
 
 export async function getCandidateOpportunity(id: string): Promise<CandidateOpportunityItem> {

@@ -120,6 +120,18 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
     loadOpportunities();
   }, [loadOpportunities]);
 
+  // Keyboard Escape listener for Detail Modal
+  useEffect(() => {
+    if (!selectedOpportunity) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSelectedOpportunity(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [selectedOpportunity]);
+
   // Bookmark Toggle
   const handleToggleBookmark = async (e: React.MouseEvent, item: CandidateOpportunityItem) => {
     e.stopPropagation();
@@ -230,6 +242,40 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
     sortBy,
   ]);
 
+  // Helper for opportunity type badges with semantic colors and icons
+  const renderOpportunityTypeBadge = (type: string) => {
+    switch (type) {
+      case "internship":
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-purple-500/10 text-purple-700 dark:text-purple-300 border border-purple-500/20">
+            <GraduationCap className="w-3 h-3 text-purple-500" />
+            <span>Internship</span>
+          </span>
+        );
+      case "apprenticeship":
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20">
+            <Award className="w-3 h-3 text-amber-500" />
+            <span>Apprenticeship</span>
+          </span>
+        );
+      case "career_guidance":
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20">
+            <Sparkles className="w-3 h-3 text-cyan-500" />
+            <span>Career Guidance</span>
+          </span>
+        );
+      default:
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20">
+            <Briefcase className="w-3 h-3 text-indigo-500" />
+            <span>Job</span>
+          </span>
+        );
+    }
+  };
+
   // Helper for deadline countdown badge
   const renderDeadlineBadge = (item: CandidateOpportunityItem) => {
     if (item.computed_status === "expired") {
@@ -243,7 +289,7 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
 
     if (item.computed_status === "closing_soon") {
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 animate-pulse">
+        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 motion-safe:animate-pulse">
           <Clock className="w-3.5 h-3.5" />
           <span>Closing in {item.days_remaining} {item.days_remaining === 1 ? "day" : "days"}</span>
         </span>
@@ -270,7 +316,7 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
   return (
     <div className="w-full space-y-6 pb-12">
       {/* Header Banner */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-900 via-indigo-800 to-slate-900 p-6 sm:p-8 text-white shadow-xl">
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-900 via-indigo-800 to-slate-900 p-5 sm:p-7 text-white shadow-xl">
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-2 max-w-2xl">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 text-xs font-semibold tracking-wide uppercase">
@@ -280,51 +326,52 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
               Opportunities & Job Hub
             </h1>
-            <p className="text-sm sm:text-base text-indigo-100/90 leading-relaxed">
+            <p className="text-xs sm:text-sm text-indigo-100/90 leading-relaxed">
               Explore verified government & private recruitment notifications, internships, and apprenticeships.
               Filter by sector, eligibility, and deadline with direct official application links.
             </p>
           </div>
 
           {/* Quick Metrics Bar */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 shrink-0">
-            <div className="px-4 py-3 rounded-xl bg-white/10 backdrop-blur-md border border-white/15 text-center">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 shrink-0">
+            <div className="px-3.5 py-2.5 rounded-xl bg-white/10 backdrop-blur-md border border-white/15 text-center">
               <p className="text-xl sm:text-2xl font-black text-white">
                 {hubData?.summary.total_active ?? "--"}
               </p>
-              <p className="text-[11px] font-medium text-indigo-200 uppercase tracking-wider">Active</p>
+              <p className="text-[10px] font-semibold text-indigo-200 uppercase tracking-wider">Active</p>
             </div>
-            <div className="px-4 py-3 rounded-xl bg-white/10 backdrop-blur-md border border-white/15 text-center">
+            <div className="px-3.5 py-2.5 rounded-xl bg-white/10 backdrop-blur-md border border-white/15 text-center">
               <p className="text-xl sm:text-2xl font-black text-amber-400">
                 {hubData?.summary.total_closing_soon ?? "--"}
               </p>
-              <p className="text-[11px] font-medium text-indigo-200 uppercase tracking-wider">Closing Soon</p>
+              <p className="text-[10px] font-semibold text-indigo-200 uppercase tracking-wider">Closing Soon</p>
             </div>
-            <div className="px-4 py-3 rounded-xl bg-white/10 backdrop-blur-md border border-white/15 text-center">
+            <div className="px-3.5 py-2.5 rounded-xl bg-white/10 backdrop-blur-md border border-white/15 text-center">
               <p className="text-xl sm:text-2xl font-black text-emerald-400">
                 {hubData?.summary.total_verified ?? "--"}
               </p>
-              <p className="text-[11px] font-medium text-indigo-200 uppercase tracking-wider">Verified</p>
+              <p className="text-[10px] font-semibold text-indigo-200 uppercase tracking-wider">Verified</p>
             </div>
-            <div className="px-4 py-3 rounded-xl bg-white/10 backdrop-blur-md border border-white/15 text-center">
+            <div className="px-3.5 py-2.5 rounded-xl bg-white/10 backdrop-blur-md border border-white/15 text-center">
               <p className="text-xl sm:text-2xl font-black text-indigo-200">
                 {hubData?.summary.total_saved ?? "--"}
               </p>
-              <p className="text-[11px] font-medium text-indigo-200 uppercase tracking-wider">Saved</p>
+              <p className="text-[10px] font-semibold text-indigo-200 uppercase tracking-wider">Saved</p>
             </div>
           </div>
         </div>
       </div>
 
       {/* Search, Filter & Control Toolbar */}
-      <div className="space-y-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-sm">
+      <div className="space-y-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-xs">
         {/* Search Input & Sort Selector */}
         <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
           <div className="relative flex-1">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
             <input
               type="text"
               placeholder="Search by job title, organization, qualification, or keywords..."
+              aria-label="Search opportunities by title, organization, or keywords"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-10 pr-9 py-2.5 text-sm rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all"
@@ -333,6 +380,7 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
               <button
                 type="button"
                 onClick={() => setSearchQuery("")}
+                aria-label="Clear search"
                 className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
               >
                 <X className="w-3.5 h-3.5" />
@@ -342,10 +390,11 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
 
           {/* Location input filter */}
           <div className="relative w-full md:w-56">
-            <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+            <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
             <input
               type="text"
               placeholder="Filter location (e.g. Delhi, All India)..."
+              aria-label="Filter opportunities by location"
               value={locationFilter}
               onChange={(e) => {
                 setLocationFilter(e.target.value);
@@ -357,6 +406,7 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
               <button
                 type="button"
                 onClick={() => setLocationFilter("")}
+                aria-label="Clear location filter"
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600"
               >
                 <X className="w-3 h-3" />
@@ -369,6 +419,7 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
             <div className="relative w-full md:w-48">
               <select
                 value={sortBy}
+                aria-label="Sort opportunities"
                 onChange={(e) => {
                   setSortBy(e.target.value as any);
                   setCurrentPage(1);
@@ -385,7 +436,11 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
         </div>
 
         {/* Opportunity Type Pills */}
-        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+        <div
+          role="group"
+          aria-label="Opportunity filters"
+          className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800"
+        >
           <span className="text-xs font-bold text-slate-500 dark:text-slate-400 mr-1">Type:</span>
           {(
             [
@@ -398,11 +453,12 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
             <button
               key={t.id}
               type="button"
+              aria-pressed={selectedType === t.id}
               onClick={() => {
                 setSelectedType(t.id);
                 setCurrentPage(1);
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                 selectedType === t.id
                   ? "bg-indigo-600 text-white shadow-xs"
                   : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700"
@@ -424,11 +480,12 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
             <button
               key={s.id}
               type="button"
+              aria-pressed={selectedSector === s.id}
               onClick={() => {
                 setSelectedSector(s.id);
                 setCurrentPage(1);
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                 selectedSector === s.id
                   ? "bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-xs"
                   : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700"
@@ -443,11 +500,12 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
             {/* Verified Only Toggle */}
             <button
               type="button"
+              aria-pressed={isVerifiedOnly}
               onClick={() => {
                 setIsVerifiedOnly(!isVerifiedOnly);
                 setCurrentPage(1);
               }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
                 isVerifiedOnly
                   ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
                   : "bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:bg-slate-100"
@@ -460,11 +518,12 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
             {/* Saved Only Toggle */}
             <button
               type="button"
+              aria-pressed={savedOnly}
               onClick={() => {
                 setSavedOnly(!savedOnly);
                 setCurrentPage(1);
               }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
                 savedOnly
                   ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30"
                   : "bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:bg-slate-100"
@@ -520,8 +579,17 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
             {hubData.opportunities.map((item) => (
               <div
                 key={item.id}
+                role="button"
+                tabIndex={0}
+                aria-label={`Opportunity: ${item.job_title} at ${item.organization_name}`}
                 onClick={() => setSelectedOpportunity(item)}
-                className="group relative flex flex-col justify-between p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 hover:border-indigo-500/50 dark:hover:border-indigo-500/40 hover:shadow-lg transition-all duration-200 cursor-pointer"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setSelectedOpportunity(item);
+                  }
+                }}
+                className="group relative flex flex-col justify-between p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 hover:border-indigo-500/50 dark:hover:border-indigo-500/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-all duration-200 cursor-pointer"
               >
                 {/* Top Badge Row */}
                 <div className="space-y-3">
@@ -538,10 +606,8 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
                         {item.job_sector}
                       </span>
 
-                      {/* Opportunity Type */}
-                      <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                        {item.opportunity_type.replace("_", " ")}
-                      </span>
+                      {/* Semantically Differentiated Opportunity Type Badge */}
+                      {renderOpportunityTypeBadge(item.opportunity_type)}
 
                       {/* Verified Badge */}
                       {item.is_verified && (
@@ -560,7 +626,8 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
                       type="button"
                       onClick={(e) => handleToggleBookmark(e, item)}
                       title={item.is_bookmarked ? "Remove Bookmark" : "Save Opportunity"}
-                      className={`p-1.5 rounded-lg border transition-all cursor-pointer ${
+                      aria-label={item.is_bookmarked ? "Remove Bookmark" : "Save Opportunity"}
+                      className={`p-1.5 rounded-lg border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                         item.is_bookmarked
                           ? "bg-amber-500/15 text-amber-500 border-amber-500/30"
                           : "text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 border-transparent hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -675,21 +742,24 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  aria-label="Previous page"
                   disabled={currentPage <= 1}
                   onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                   <span>Previous</span>
                 </button>
 
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1" role="navigation" aria-label="Pagination">
                   {Array.from({ length: hubData.totalPages }, (_, i) => i + 1).map((pageNum) => (
                     <button
                       key={pageNum}
                       type="button"
+                      aria-label={`Page ${pageNum}`}
+                      aria-current={currentPage === pageNum ? "page" : undefined}
                       onClick={() => setCurrentPage(pageNum)}
-                      className={`w-7 h-7 rounded-lg text-xs font-bold transition-all ${
+                      className={`w-7 h-7 rounded-lg text-xs font-bold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                         currentPage === pageNum
                           ? "bg-indigo-600 text-white shadow-xs"
                           : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200"
@@ -702,9 +772,10 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
 
                 <button
                   type="button"
+                  aria-label="Next page"
                   disabled={currentPage >= hubData.totalPages}
                   onClick={() => setCurrentPage((p) => Math.min(hubData.totalPages, p + 1))}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                 >
                   <span>Next</span>
                   <ChevronRight className="w-3.5 h-3.5" />
@@ -743,11 +814,16 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
 
       {/* Opportunity Detail Drawer / Modal */}
       {selectedOpportunity && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-200">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="opportunity-detail-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-200"
+        >
           <div className="w-full max-w-3xl max-h-[92vh] rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col">
             {/* Modal Header */}
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 shrink-0">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span
                   className={`px-2.5 py-1 rounded-md text-xs font-bold uppercase tracking-wider ${
                     selectedOpportunity.job_sector === "government"
@@ -758,9 +834,7 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
                   {selectedOpportunity.job_sector}
                 </span>
 
-                <span className="px-2.5 py-1 rounded-md text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                  {selectedOpportunity.opportunity_type.replace("_", " ")}
-                </span>
+                {renderOpportunityTypeBadge(selectedOpportunity.opportunity_type)}
 
                 {selectedOpportunity.is_verified && (
                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
@@ -774,19 +848,21 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
                 <button
                   type="button"
                   onClick={(e) => handleToggleBookmark(e, selectedOpportunity)}
-                  className={`p-2 rounded-xl border transition-all cursor-pointer ${
+                  className={`p-2 rounded-xl border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                     selectedOpportunity.is_bookmarked
                       ? "bg-amber-500/15 text-amber-500 border-amber-500/30"
                       : "text-slate-400 hover:text-slate-700 border-transparent hover:bg-slate-100 dark:hover:bg-slate-800"
                   }`}
                   title={selectedOpportunity.is_bookmarked ? "Remove Bookmark" : "Save Opportunity"}
+                  aria-label={selectedOpportunity.is_bookmarked ? "Remove Bookmark" : "Save Opportunity"}
                 >
                   <Bookmark className={`w-4 h-4 ${selectedOpportunity.is_bookmarked ? "fill-current" : ""}`} />
                 </button>
                 <button
                   type="button"
                   onClick={() => setSelectedOpportunity(null)}
-                  className="p-2 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                  aria-label="Close opportunity modal"
+                  className="p-2 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -794,10 +870,13 @@ export default function CandidateJobHubClient({ role }: CandidateJobHubClientPro
             </div>
 
             {/* Modal Body */}
-            <div className="p-6 overflow-y-auto space-y-6 flex-1 text-slate-800 dark:text-slate-200">
+            <div className="p-4 sm:p-6 overflow-y-auto space-y-6 flex-1 text-slate-800 dark:text-slate-200">
               {/* Main Title & Organization Header */}
               <div className="space-y-2 border-b border-slate-100 dark:border-slate-800 pb-4">
-                <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-slate-100 leading-snug">
+                <h2
+                  id="opportunity-detail-title"
+                  className="text-xl sm:text-2xl font-black text-slate-900 dark:text-slate-100 leading-snug"
+                >
                   {selectedOpportunity.job_title}
                 </h2>
                 <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-slate-500 dark:text-slate-400">

@@ -10,6 +10,7 @@ walletRouter.use(requireAuth);
 
 // Learner, Expert, and Admin Wallet Endpoints
 walletRouter.get("/my", WalletController.getMyWallet);
+walletRouter.get("/my-wallet", WalletController.getMyWallet);
 walletRouter.get("/statement", WalletController.getMyStatement);
 walletRouter.get("/quota", WalletController.getMyQuotaProgress);
 

@@ -80,6 +80,24 @@ export default function AdminAnnouncementReviewModal({
     setActiveTab("details");
   }, [announcement]);
 
+  // Keyboard navigation & Escape dismiss
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (showVerificationDialog) {
+          setShowVerificationDialog(false);
+        } else if (actionType !== null) {
+          setActionType(null);
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, showVerificationDialog, actionType, onClose]);
+
   const loadHistory = async (id: string) => {
     setIsLoadingHistory(true);
     try {
@@ -169,7 +187,12 @@ export default function AdminAnnouncementReviewModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="admin-review-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs"
+    >
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-4xl max-h-[92vh] overflow-hidden flex flex-col shadow-2xl animate-in fade-in zoom-in-95 duration-200">
         
         {/* HEADER */}
@@ -193,7 +216,7 @@ export default function AdminAnnouncementReviewModal({
                   Priority: {announcement.priority}
                 </span>
               </div>
-              <h2 className="text-base font-black text-slate-900 dark:text-slate-100 mt-1 line-clamp-1">
+              <h2 id="admin-review-modal-title" className="text-base font-black text-slate-900 dark:text-slate-100 mt-1 line-clamp-1">
                 {announcement.title}
               </h2>
             </div>
@@ -201,14 +224,20 @@ export default function AdminAnnouncementReviewModal({
 
           <div className="flex items-center gap-2">
             {isJob && (
-              <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs font-bold mr-2">
+              <div role="tablist" aria-label="Review views" className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs font-bold mr-2">
                 <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === "details"}
                   onClick={() => setActiveTab("details")}
                   className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${activeTab === "details" ? "bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs" : "text-slate-600 dark:text-slate-400"}`}
                 >
                   Submission
                 </button>
                 <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === "verification_history"}
                   onClick={() => setActiveTab("verification_history")}
                   className={`px-3 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1 ${activeTab === "verification_history" ? "bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs" : "text-slate-600 dark:text-slate-400"}`}
                 >
@@ -218,7 +247,9 @@ export default function AdminAnnouncementReviewModal({
               </div>
             )}
             <button
+              type="button"
               onClick={onClose}
+              aria-label="Close review modal"
               className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
               <X className="w-5 h-5" />
@@ -321,25 +352,29 @@ export default function AdminAnnouncementReviewModal({
               {/* JOB OPPORTUNITY STRUCTURED DETAILS */}
               {isJob && jd && (
                 <div className="space-y-5">
-                  {/* SOURCE VERIFICATION CONTROL CARD */}
-                  <div className="p-4 rounded-2xl bg-emerald-500/5 dark:bg-emerald-500/10 border border-emerald-500/20 space-y-3">
+                  {/* SOURCE VERIFICATION CONTROL CARD (SEPARATE FROM CONTENT APPROVAL) */}
+                  <div className="p-4 rounded-2xl bg-emerald-500/5 dark:bg-emerald-500/10 border-2 border-emerald-500/30 space-y-3 shadow-xs">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <ShieldCheck className={`w-4 h-4 ${isVerified ? "text-emerald-600 dark:text-emerald-400" : "text-slate-400"}`} />
                           <h4 className="text-xs font-black uppercase tracking-wider text-slate-900 dark:text-slate-100">
-                            Job Source Verification Status
+                            Official Source Verification
                           </h4>
                           <span className={`px-2 py-0.5 text-[10px] font-extrabold rounded-md ${isVerified ? "bg-emerald-600 text-white" : "bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300"}`}>
-                            {isVerified ? "VERIFIED" : "UNVERIFIED"}
+                            {isVerified ? "INSTITUTIONALLY VERIFIED" : "UNVERIFIED SOURCE"}
+                          </span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20">
+                            Separate from Content Approval
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                          Institutional verification displays a verified trust badge on candidate feeds. Approval does not automatically verify.
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">
+                          Institutional verification displays a blue/green trust badge on Candidate Job Hub cards. Approving the submission publishes the post, but does not verify the source unless explicitly confirmed here.
                         </p>
                       </div>
 
                       <button
+                        type="button"
                         onClick={() => setShowVerificationDialog(!showVerificationDialog)}
                         className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 ${isVerified ? "bg-rose-50 hover:bg-rose-100 text-rose-600 dark:bg-rose-950/40 dark:text-rose-400 border border-rose-200 dark:border-rose-800" : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"}`}
                       >
@@ -617,31 +652,38 @@ export default function AdminAnnouncementReviewModal({
 
           {/* Action Trigger Row */}
           {actionType === null ? (
-            <div className="flex items-center gap-2 flex-wrap justify-end">
-              <button
-                type="button"
-                onClick={() => setActionType("reject")}
-                className="px-3.5 py-2 text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-400 border border-rose-200 dark:border-rose-800 rounded-xl transition-all cursor-pointer"
-              >
-                Reject Submission
-              </button>
-              <button
-                type="button"
-                onClick={() => setActionType("request_changes")}
-                className="px-3.5 py-2 text-xs font-bold text-amber-600 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-400 border border-amber-200 dark:border-amber-800 rounded-xl transition-all cursor-pointer flex items-center gap-1.5"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Request Corrections</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleReviewSubmit("approve")}
-                disabled={isSubmittingReview}
-                className="px-5 py-2 text-xs font-black text-white bg-emerald-600 hover:bg-emerald-700 shadow-md shadow-emerald-600/20 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
-              >
-                <Check className="w-4 h-4" />
-                <span>Approve & Publish</span>
-              </button>
+            <div className="flex flex-col items-end gap-1.5">
+              <div className="flex items-center gap-2 flex-wrap justify-end">
+                <button
+                  type="button"
+                  onClick={() => setActionType("reject")}
+                  className="px-3.5 py-2 text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-400 border border-rose-200 dark:border-rose-800 rounded-xl transition-all cursor-pointer"
+                >
+                  Reject Submission
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActionType("request_changes")}
+                  className="px-3.5 py-2 text-xs font-bold text-amber-600 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-400 border border-amber-200 dark:border-amber-800 rounded-xl transition-all cursor-pointer flex items-center gap-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Request Corrections</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleReviewSubmit("approve")}
+                  disabled={isSubmittingReview}
+                  className="px-5 py-2 text-xs font-black text-white bg-emerald-600 hover:bg-emerald-700 shadow-md shadow-emerald-600/20 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>Approve & Publish</span>
+                </button>
+              </div>
+              {isJob && (
+                <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                  Content approval publishes notice. {isVerified ? "✓ Verified trust badge active" : "⚠️ Currently unverified (verification above is optional)"}
+                </span>
+              )}
             </div>
           ) : (
             /* FEEDBACK INPUT ROW */

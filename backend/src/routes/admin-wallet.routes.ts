@@ -15,6 +15,7 @@ adminWalletRouter.put("/policy", AdminWalletController.updateFinancialPolicy);
 
 // Admin Wallet Management & Ledger Operations
 adminWalletRouter.get("/list", AdminWalletController.listWallets);
+adminWalletRouter.get("/users", AdminWalletController.listWallets);
 adminWalletRouter.post("/adjust", AdminWalletController.adjustWallet);
 adminWalletRouter.post("/freeze", AdminWalletController.toggleFreeze);
 adminWalletRouter.post("/release-rewards", AdminWalletController.releaseMaturedRewards);

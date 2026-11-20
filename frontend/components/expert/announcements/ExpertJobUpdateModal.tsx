@@ -290,10 +290,26 @@ export default function ExpertJobUpdateModal({
     }
   };
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/65 backdrop-blur-xs animate-in fade-in duration-200">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="expert-job-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/65 backdrop-blur-xs animate-in fade-in duration-200"
+    >
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-3xl max-h-[92vh] overflow-hidden flex flex-col shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 shrink-0 bg-slate-50/50 dark:bg-slate-900/50">
@@ -302,7 +318,7 @@ export default function ExpertJobUpdateModal({
               <Briefcase className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-black text-slate-900 dark:text-slate-100">
+              <h2 id="expert-job-modal-title" className="text-base font-black text-slate-900 dark:text-slate-100">
                 {initialItem ? "Edit Job / Opportunity" : "Post Job / Career Opportunity"}
               </h2>
               <p className="text-[11px] text-slate-400">
@@ -340,8 +356,10 @@ export default function ExpertJobUpdateModal({
             </div>
 
             <button
+              type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              aria-label="Close job update modal"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
             >
               <X className="w-5 h-5" />
             </button>
@@ -465,12 +483,15 @@ export default function ExpertJobUpdateModal({
           ) : (
             /* FORM MODE */
             <div className="space-y-6">
-              {/* SECTION A: OPPORTUNITY INFO */}
+              {/* SECTION 1: OPPORTUNITY INFO */}
               <div className="space-y-3">
                 <div className="flex items-center gap-2 pb-1 border-b border-slate-100 dark:border-slate-800">
+                  <span className="w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] font-black flex items-center justify-center shrink-0">
+                    1
+                  </span>
                   <Building2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                   <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-slate-200">
-                    Section A — Opportunity Information
+                    Section 1 — Opportunity Identity & Classification
                   </h3>
                 </div>
 
@@ -621,12 +642,15 @@ export default function ExpertJobUpdateModal({
                 </div>
               </div>
 
-              {/* SECTION B: ELIGIBILITY & COMPENSATION */}
+              {/* SECTION 2: ELIGIBILITY & COMPENSATION */}
               <div className="space-y-3">
                 <div className="flex items-center gap-2 pb-1 border-b border-slate-100 dark:border-slate-800">
+                  <span className="w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] font-black flex items-center justify-center shrink-0">
+                    2
+                  </span>
                   <GraduationCap className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                   <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-slate-200">
-                    Section B — Eligibility & Compensation
+                    Section 2 — Eligibility & Compensation
                   </h3>
                 </div>
 
@@ -679,12 +703,15 @@ export default function ExpertJobUpdateModal({
                 </div>
               </div>
 
-              {/* SECTION C: APPLICATION & DEADLINES */}
+              {/* SECTION 3: APPLICATION & DEADLINES */}
               <div className="space-y-3">
                 <div className="flex items-center gap-2 pb-1 border-b border-slate-100 dark:border-slate-800">
+                  <span className="w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] font-black flex items-center justify-center shrink-0">
+                    3
+                  </span>
                   <Calendar className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                   <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-slate-200">
-                    Section C — Application Mode & Important Dates
+                    Section 3 — Application Mode & Important Dates
                   </h3>
                 </div>
 
@@ -840,12 +867,15 @@ export default function ExpertJobUpdateModal({
                 </div>
               </div>
 
-              {/* SECTION D: DESCRIPTION & TARGETING */}
+              {/* SECTION 4: DESCRIPTION & TARGETING */}
               <div className="space-y-3">
                 <div className="flex items-center gap-2 pb-1 border-b border-slate-100 dark:border-slate-800">
+                  <span className="w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] font-black flex items-center justify-center shrink-0">
+                    4
+                  </span>
                   <FileText className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                   <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-slate-200">
-                    Section D — Detailed Job Description & Instructions
+                    Section 4 — Detailed Job Description & Instructions
                   </h3>
                 </div>
 

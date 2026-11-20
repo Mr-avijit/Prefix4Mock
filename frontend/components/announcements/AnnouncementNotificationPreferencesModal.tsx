@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   X,
   Bell,
@@ -54,6 +54,11 @@ export default function AnnouncementNotificationPreferencesModal({
     },
   });
 
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
+
   useEffect(() => {
     if (!isOpen) return;
     setIsLoading(true);
@@ -67,6 +72,17 @@ export default function AnnouncementNotificationPreferencesModal({
       .finally(() => {
         setIsLoading(false);
       });
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen]);
 
   const handleSave = async () => {
@@ -112,7 +128,12 @@ export default function AnnouncementNotificationPreferencesModal({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-200">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="preferences-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-200"
+    >
       <div className="w-full max-w-xl max-h-[90vh] rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 shrink-0">
@@ -121,7 +142,7 @@ export default function AnnouncementNotificationPreferencesModal({
               <Bell className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+              <h3 id="preferences-modal-title" className="text-base font-bold text-slate-900 dark:text-slate-100">
                 Announcement Notifications
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -133,6 +154,7 @@ export default function AnnouncementNotificationPreferencesModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close preferences modal"
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -159,6 +181,7 @@ export default function AnnouncementNotificationPreferencesModal({
                 </div>
                 <input
                   type="checkbox"
+                  aria-label="Enable announcement notifications"
                   checked={prefs.announcement_alerts}
                   onChange={(e) => setPrefs({ ...prefs, announcement_alerts: e.target.checked })}
                   className="w-5 h-5 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
@@ -285,8 +308,18 @@ export default function AnnouncementNotificationPreferencesModal({
                     return (
                       <div
                         key={cat.id}
+                        role="button"
+                        tabIndex={0}
+                        aria-pressed={isEnabled}
+                        aria-label={`Toggle notifications for ${cat.label}`}
                         onClick={() => toggleCategory(cat.id)}
-                        className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 flex items-center justify-between gap-3 cursor-pointer transition-colors"
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            toggleCategory(cat.id);
+                          }
+                        }}
+                        className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 flex items-center justify-between gap-3 cursor-pointer transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
                       >
                         <div className="flex items-center gap-3">
                           <div className="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
@@ -301,8 +334,9 @@ export default function AnnouncementNotificationPreferencesModal({
                         <input
                           type="checkbox"
                           checked={isEnabled}
+                          aria-label={cat.label}
                           onChange={() => {}}
-                          className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                          className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer pointer-events-none"
                         />
                       </div>
                     );
