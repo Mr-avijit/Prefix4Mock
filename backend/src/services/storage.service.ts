@@ -53,7 +53,149 @@ const ALLOWED_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif"]);
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
 
+export const LIBRARY_ALLOWED_MIME_TYPES = new Set([
+  // Documents
+  "application/pdf",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-powerpoint",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "text/csv",
+  "application/csv",
+  // Images
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  // Archives
+  "application/zip",
+  "application/x-zip-compressed",
+]);
+
+export const LIBRARY_ALLOWED_EXTENSIONS = new Set([
+  ".pdf",
+  ".doc",
+  ".docx",
+  ".xls",
+  ".xlsx",
+  ".ppt",
+  ".pptx",
+  ".csv",
+  ".jpg",
+  ".jpeg",
+  ".png",
+  ".webp",
+  ".zip",
+]);
+
+export const LIBRARY_MAX_FILE_SIZES: Record<string, number> = {
+  pdf: 50 * 1024 * 1024,      // 50 MB
+  doc: 30 * 1024 * 1024,      // 30 MB
+  docx: 30 * 1024 * 1024,     // 30 MB
+  xls: 30 * 1024 * 1024,      // 30 MB
+  xlsx: 30 * 1024 * 1024,     // 30 MB
+  ppt: 50 * 1024 * 1024,      // 50 MB
+  pptx: 50 * 1024 * 1024,     // 50 MB
+  csv: 20 * 1024 * 1024,      // 20 MB
+  jpg: 15 * 1024 * 1024,      // 15 MB
+  jpeg: 15 * 1024 * 1024,     // 15 MB
+  png: 15 * 1024 * 1024,      // 15 MB
+  webp: 15 * 1024 * 1024,     // 15 MB
+  zip: 100 * 1024 * 1024,     // 100 MB
+  default: 50 * 1024 * 1024,  // 50 MB
+};
+
 export class StorageService {
+  /**
+   * Validate announcement attachment file MIME type, extension, and size
+   */
+  static validateAnnouncementFile(
+    mimeType: string,
+    filename: string,
+    fileSizeBytes?: number
+  ): { valid: boolean; error?: string; ext: string; cleanExt: string } {
+    const ext = path.extname(filename).toLowerCase();
+    const cleanExt = ext.replace(/^\./, "").toLowerCase();
+
+    if (!LIBRARY_ALLOWED_EXTENSIONS.has(ext)) {
+      return {
+        valid: false,
+        error: `Unsupported attachment extension (${ext}). Allowed formats: pdf, doc, docx, xls, xlsx, ppt, pptx, csv, zip, jpg, png, webp`,
+        ext,
+        cleanExt,
+      };
+    }
+
+    if (!LIBRARY_ALLOWED_MIME_TYPES.has(mimeType.toLowerCase())) {
+      return {
+        valid: false,
+        error: `Unsupported MIME type (${mimeType}). Please upload a valid document or image.`,
+        ext,
+        cleanExt,
+      };
+    }
+
+    const maxSize = cleanExt === "pdf" ? 50 * 1024 * 1024 : (LIBRARY_MAX_FILE_SIZES[cleanExt] || 30 * 1024 * 1024);
+    if (fileSizeBytes && fileSizeBytes > maxSize) {
+      const maxSizeMB = Math.round(maxSize / (1024 * 1024));
+      return {
+        valid: false,
+        error: `Attachment size exceeds the maximum limit of ${maxSizeMB} MB for .${cleanExt} files.`,
+        ext,
+        cleanExt,
+      };
+    }
+
+    return { valid: true, ext, cleanExt };
+  }
+
+  /**
+   * Generate structured storage key for announcement attachment files:
+   * announcements/{category}/{yyyy}/{mm}/u_{userId}_{uuid}.{ext}
+   */
+  static generateAnnouncementStorageKey(category: string, ext: string, userId?: string): string {
+    const now = new Date();
+    const year = now.getUTCFullYear();
+    const month = String(now.getUTCMonth() + 1).padStart(2, "0");
+    const uuid = crypto.randomUUID();
+    const cleanExt = ext.startsWith(".") ? ext : `.${ext}`;
+    const userPrefix = userId ? `u_${userId.replace(/[^a-zA-Z0-9_-]/g, "")}_` : "";
+    const cleanCategory = (category || "attachments").toLowerCase().replace(/[^a-zA-Z0-9_-]/g, "");
+    return `announcements/${cleanCategory}/${year}/${month}/${userPrefix}${uuid}${cleanExt.toLowerCase()}`;
+  }
+
+  /**
+   * Generate presigned URL for preview (inline) or download (attachment) of announcement files
+   */
+  static async generateAnnouncementAccessUrl(params: {
+    key: string;
+    filename: string;
+    asAttachment?: boolean;
+    expiresInSeconds?: number;
+  }): Promise<{ accessUrl: string; expiresIn: number }> {
+    if (!this.isConfigured()) {
+      throw new Error("Cloudflare R2 is not configured on this server.");
+    }
+
+    const expiresIn = params.expiresInSeconds || 1800; // 30 minutes default
+    const dispositionType = params.asAttachment ? "attachment" : "inline";
+    const safeFilename = encodeURIComponent(params.filename || "announcement-attachment");
+
+    const command = new GetObjectCommand({
+      Bucket: R2_BUCKET,
+      Key: params.key,
+      ResponseContentDisposition: `${dispositionType}; filename="${safeFilename}"`,
+    });
+
+    const accessUrl = await getSignedUrl(r2Client, command, { expiresIn });
+
+    return {
+      accessUrl,
+      expiresIn,
+    };
+  }
+
   /**
    * Check whether R2 storage is properly configured
    */
@@ -159,6 +301,95 @@ export class StorageService {
     return {
       downloadUrl,
       key: params.key,
+      expiresIn,
+    };
+  }
+
+  /**
+   * Validate educational library file MIME type, extension, and size
+   */
+  static validateLibraryFile(
+    mimeType: string,
+    filename: string,
+    fileSizeBytes?: number
+  ): { valid: boolean; error?: string; ext: string; cleanExt: string } {
+    const ext = path.extname(filename).toLowerCase();
+    const cleanExt = ext.replace(/^\./, "").toLowerCase();
+
+    if (!LIBRARY_ALLOWED_EXTENSIONS.has(ext)) {
+      return {
+        valid: false,
+        error: `Unsupported file extension (${ext}). Allowed: pdf, doc, docx, xls, xlsx, ppt, pptx, csv, zip, jpg, png, webp`,
+        ext,
+        cleanExt,
+      };
+    }
+
+    if (!LIBRARY_ALLOWED_MIME_TYPES.has(mimeType.toLowerCase())) {
+      return {
+        valid: false,
+        error: `Unsupported MIME type (${mimeType}). Please upload a valid document, image, or archive.`,
+        ext,
+        cleanExt,
+      };
+    }
+
+    const maxSize = LIBRARY_MAX_FILE_SIZES[cleanExt] || LIBRARY_MAX_FILE_SIZES.default;
+    if (fileSizeBytes && fileSizeBytes > maxSize) {
+      const maxSizeMB = Math.round(maxSize / (1024 * 1024));
+      return {
+        valid: false,
+        error: `File size exceeds the limit of ${maxSizeMB} MB for .${cleanExt} files.`,
+        ext,
+        cleanExt,
+      };
+    }
+
+    return { valid: true, ext, cleanExt };
+  }
+
+  /**
+   * Generate structured storage key for library educational files:
+   * library/{category}/{yyyy}/{mm}/u_{userId}_{uuid}.{ext}
+   */
+  static generateLibraryStorageKey(category: string, ext: string, userId?: string): string {
+    const now = new Date();
+    const year = now.getUTCFullYear();
+    const month = String(now.getUTCMonth() + 1).padStart(2, "0");
+    const uuid = crypto.randomUUID();
+    const cleanExt = ext.startsWith(".") ? ext : `.${ext}`;
+    const userPrefix = userId ? `u_${userId.replace(/[^a-zA-Z0-9_-]/g, "")}_` : "";
+    const cleanCategory = (category || "documents").toLowerCase().replace(/[^a-zA-Z0-9_-]/g, "");
+    return `library/${cleanCategory}/${year}/${month}/${userPrefix}${uuid}${cleanExt.toLowerCase()}`;
+  }
+
+  /**
+   * Generate presigned URL for preview (inline) or download (attachment)
+   */
+  static async generateLibraryAccessUrl(params: {
+    key: string;
+    filename: string;
+    asAttachment?: boolean;
+    expiresInSeconds?: number;
+  }): Promise<{ accessUrl: string; expiresIn: number }> {
+    if (!this.isConfigured()) {
+      throw new Error("Cloudflare R2 is not configured on this server.");
+    }
+
+    const expiresIn = params.expiresInSeconds || 900; // 15 minutes default for security
+    const dispositionType = params.asAttachment ? "attachment" : "inline";
+    const safeFilename = encodeURIComponent(params.filename || "resource");
+
+    const command = new GetObjectCommand({
+      Bucket: R2_BUCKET,
+      Key: params.key,
+      ResponseContentDisposition: `${dispositionType}; filename="${safeFilename}"`,
+    });
+
+    const accessUrl = await getSignedUrl(r2Client, command, { expiresIn });
+
+    return {
+      accessUrl,
       expiresIn,
     };
   }

@@ -18,7 +18,9 @@ import {
   MoreHorizontal,
   Library,
   HelpCircle,
-  Layers
+  Layers,
+  Compass,
+  Briefcase
 } from "lucide-react";
 
 export type UserRole = "student" | "aspirant" | "expert" | "admin";
@@ -79,6 +81,14 @@ export const dashboardNavigation: DashboardNavItem[] = [
     section: "main"
   },
   {
+    label: "Opportunities",
+    href: "/student/opportunities",
+    icon: Briefcase,
+    roles: ["student"],
+    section: "main",
+    badge: "New"
+  },
+  {
     label: "Library",
     href: "/student/library",
     icon: Library,
@@ -118,9 +128,9 @@ export const dashboardNavigation: DashboardNavItem[] = [
     badge: "Live"
   },
   {
-    label: "Exam Prep",
-    href: "/aspirant/preparation",
-    icon: GraduationCap,
+    label: "Study Roadmaps",
+    href: "/aspirant/roadmaps",
+    icon: Compass,
     roles: ["aspirant"],
     section: "main"
   },
@@ -151,6 +161,14 @@ export const dashboardNavigation: DashboardNavItem[] = [
     icon: Megaphone,
     roles: ["aspirant"],
     section: "main"
+  },
+  {
+    label: "Opportunities",
+    href: "/aspirant/opportunities",
+    icon: Briefcase,
+    roles: ["aspirant"],
+    section: "main",
+    badge: "New"
   },
   {
     label: "Subscriptions",

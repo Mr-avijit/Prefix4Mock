@@ -82,6 +82,8 @@ adminRouter.post("/subscription/subscribers/reactivate", AdminController.reactiv
 adminRouter.get("/subscription/billing", AdminController.getBilling);
 adminRouter.post("/subscription/billing", AdminController.refundBillingInvoice);
 adminRouter.post("/subscription/billing/refund", AdminController.refundBillingInvoice);
+adminRouter.post("/subscription/refunds/process", AdminController.processRefund);
+adminRouter.get("/subscription/refunds", AdminController.getRefunds);
 adminRouter.get("/subscription/payments", AdminController.getPayments);
 
 // Taxonomy & Uploads & Drivers

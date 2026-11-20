@@ -1,3 +1,4 @@
+// SERVER-ONLY UTILITY: DO NOT IMPORT IN CLIENT COMPONENTS ("use client")
 import { getCanonicalBackendOrigin } from "@/lib/api-config";
 import { cookies } from "next/headers";
 

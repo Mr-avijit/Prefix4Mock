@@ -28,7 +28,9 @@ import {
   VisibilityType,
   PlanVisibility,
   PlanStatus,
+  PlanLibraryAccess,
 } from "@/types/admin-subscription";
+import LibraryAccessConfigSection from "../shared/LibraryAccessConfigSection";
 
 interface SubscriptionPlanWizardProps {
   initialAudience?: VisibilityType;
@@ -46,42 +48,11 @@ interface FeatureItem {
   included: boolean;
 }
 
-const DEFAULT_STUDENT_FEATURES: FeatureItem[] = [
-  { id: "1", name: "Unlimited Mock Tests", included: true },
-  { id: "2", name: "Chapter Tests & Practice Questions", included: true },
-  { id: "3", name: "Subject-wise Mock Tests", included: true },
-  { id: "4", name: "Previous Year Questions (PYQs)", included: true },
-  { id: "5", name: "AI Performance Analytics", included: true },
-  { id: "6", name: "Performance Dashboard & Progress", included: true },
-  { id: "7", name: "Stream-wise Preparation", included: false },
-  { id: "8", name: "Rank Prediction & Benchmark", included: false },
-  { id: "9", name: "Mobile App Access", included: true },
-  { id: "10", name: "Desktop Web Access", included: true },
-  { id: "11", name: "Priority Support", included: false },
-  { id: "12", name: "Completion Certificates", included: false },
-];
+const DEFAULT_STUDENT_FEATURES: FeatureItem[] = [];
 
-const DEFAULT_ASPIRANT_FEATURES: FeatureItem[] = [
-  { id: "1", name: "Unlimited Mock Tests", included: true },
-  { id: "2", name: "Previous Year Questions (PYQs)", included: true },
-  { id: "3", name: "AI Performance Analytics", included: true },
-  { id: "4", name: "Live Leaderboards & Percentile", included: true },
-  { id: "5", name: "Weekly New Mock Releases", included: true },
-  { id: "6", name: "Comprehensive Solution Explanations", included: true },
-  { id: "7", name: "Performance Dashboard & History", included: true },
-  { id: "8", name: "Mobile App Access", included: true },
-  { id: "9", name: "Desktop Web Access", included: true },
-  { id: "10", name: "All-in-One Multi-Exam Pass", included: true },
-];
+const DEFAULT_ASPIRANT_FEATURES: FeatureItem[] = [];
 
-const DEFAULT_EXPERT_FEATURES: FeatureItem[] = [
-  { id: "1", name: "Full Mock Creation & Scheduling", included: true },
-  { id: "2", name: "Question Bank Authoring with LaTeX/Math", included: true },
-  { id: "3", name: "Live Control Room & Invigilation", included: true },
-  { id: "4", name: "Detailed Analytics Export (CSV/PDF)", included: true },
-  { id: "5", name: "Student Performance Breakdown", included: true },
-  { id: "6", name: "Automated Evaluation & Scoring", included: true },
-];
+const DEFAULT_EXPERT_FEATURES: FeatureItem[] = [];
 
 const COLOR_PRESETS = [
   { name: "Indigo", hex: "#6366f1" },
@@ -131,7 +102,7 @@ export default function SubscriptionPlanWizard({
 
   // Step 2: Durations & Pricing
   const [durationPreset, setDurationPreset] = useState<string>(() => {
-    if (!planToEdit) return "12m";
+    if (!planToEdit) return "custom";
     if (planToEdit.durationDays === 30) return "1m";
     if (planToEdit.durationDays === 90) return "3m";
     if (planToEdit.durationDays === 180) return "6m";
@@ -139,20 +110,18 @@ export default function SubscriptionPlanWizard({
     return "custom";
   });
   const [customDays, setCustomDays] = useState<number>(
-    planToEdit?.durationDays || 365
+    planToEdit?.durationDays || 30
   );
-  const [price, setPrice] = useState<number>(planToEdit?.price ?? 499);
+  const [price, setPrice] = useState<number>(planToEdit?.price ?? 0);
   const [originalPrice, setOriginalPrice] = useState<number>(() => {
-    return (planToEdit?.permissions as any)?.original_price || 2499;
+    return (planToEdit?.permissions as any)?.original_price || 0;
   });
   const [isRecommended, setIsRecommended] = useState(
-    planToEdit?.isRecommended ?? true
+    planToEdit?.isRecommended ?? false
   );
   const [isPopular, setIsPopular] = useState(planToEdit?.isPopular ?? false);
   const [badgeText, setBadgeText] = useState<string>(() => {
-    return (
-      (planToEdit?.permissions as any)?.badge || "⭐ Recommended • Save 80%"
-    );
+    return (planToEdit?.permissions as any)?.badge || "";
   });
 
   // Step 3: Features & Capabilities
@@ -165,11 +134,32 @@ export default function SubscriptionPlanWizard({
         included: true,
       }));
     }
-    if (initialAudience === "aspirant") return DEFAULT_ASPIRANT_FEATURES;
-    if (initialAudience === "expert") return DEFAULT_EXPERT_FEATURES;
-    return DEFAULT_STUDENT_FEATURES;
+    return [];
   });
   const [newFeatureText, setNewFeatureText] = useState("");
+
+  // Smart Library Access State
+  const [libraryAccess, setLibraryAccess] = useState<PlanLibraryAccess>(() => {
+    const rawLib = (planToEdit?.permissions as any)?.library_access || planToEdit?.libraryAccess;
+    if (rawLib) {
+      return {
+        access_type: rawLib.access_type || "all_premium",
+        exam_ids: Array.isArray(rawLib.exam_ids) ? rawLib.exam_ids : [],
+        exam_category_ids: Array.isArray(rawLib.exam_category_ids) ? rawLib.exam_category_ids : [],
+        subject_ids: Array.isArray(rawLib.subject_ids) ? rawLib.subject_ids : [],
+        topic_ids: Array.isArray(rawLib.topic_ids) ? rawLib.topic_ids : [],
+        resource_ids: Array.isArray(rawLib.resource_ids) ? rawLib.resource_ids : [],
+      };
+    }
+    return {
+      access_type: "all_premium",
+      exam_ids: [],
+      exam_category_ids: [],
+      subject_ids: [],
+      topic_ids: [],
+      resource_ids: [],
+    };
+  });
 
   // Step 4: Storefront & Badges
   const [accentColor, setAccentColor] = useState(
@@ -198,34 +188,31 @@ export default function SubscriptionPlanWizard({
     const perm = planToEdit?.permissions as any;
     return perm?.max_mocks_per_month !== undefined
       ? perm.max_mocks_per_month
-      : -1;
+      : 0;
   });
   const [isUnlimitedMocks, setIsUnlimitedMocks] = useState<boolean>(() => {
     const perm = planToEdit?.permissions as any;
-    return perm?.max_mocks_per_month === -1 || !planToEdit;
+    return perm?.max_mocks_per_month === -1;
   });
   const [maxQuestionsPerMock, setMaxQuestionsPerMock] = useState<number>(() => {
     const perm = planToEdit?.permissions as any;
-    return perm?.max_questions_per_mock || 100;
+    return perm?.max_questions_per_mock || 0;
   });
   const [canAuthorSolutions, setCanAuthorSolutions] = useState<boolean>(() => {
     const perm = planToEdit?.permissions as any;
-    return perm?.can_author_solutions ?? true;
+    return perm?.can_author_solutions ?? false;
   });
   const [canAccessControlRoom, setCanAccessControlRoom] = useState<boolean>(() => {
     const perm = planToEdit?.permissions as any;
-    return perm?.can_access_control_room ?? true;
+    return perm?.can_access_control_room ?? false;
   });
   const [canExportAnalytics, setCanExportAnalytics] = useState<boolean>(() => {
     const perm = planToEdit?.permissions as any;
-    return perm?.can_export_analytics ?? true;
+    return perm?.can_export_analytics ?? false;
   });
   const [allowedMockTypes, setAllowedMockTypes] = useState<string[]>(() => {
     const perm = planToEdit?.permissions as any;
-    return Array.isArray(perm?.allowed_mock_types) &&
-      perm.allowed_mock_types.length > 0
-      ? perm.allowed_mock_types
-      : ["full", "mini", "subject", "sectional", "previous_year"];
+    return Array.isArray(perm?.allowed_mock_types) ? perm.allowed_mock_types : [];
   });
 
   if (!isOpen) return null;
@@ -373,6 +360,7 @@ export default function SubscriptionPlanWizard({
         original_price: originalPrice,
         badge: badgeText,
         rate: `₹${Math.round(price / (effectiveDays / 30))}/month`,
+        library_access: libraryAccess,
       };
 
       // Strict adherence to ExpertPlanPermissionsSchema
@@ -401,6 +389,7 @@ export default function SubscriptionPlanWizard({
           tier_rank: tierRank,
           status,
           permissions: permissionsPayload,
+          library_access: libraryAccess,
         };
         await onSave(updateInput);
       } else {
@@ -419,6 +408,7 @@ export default function SubscriptionPlanWizard({
           tier_rank: tierRank,
           status,
           permissions: permissionsPayload,
+          library_access: libraryAccess,
         };
         await onSave(createInput);
       }
@@ -989,6 +979,14 @@ export default function SubscriptionPlanWizard({
                   </div>
                 ))}
               </div>
+
+              {/* Smart Educational Library Entitlement Section */}
+              <LibraryAccessConfigSection
+                value={libraryAccess}
+                onChange={setLibraryAccess}
+                targetRole={audience}
+                disabled={isSubmitting}
+              />
             </div>
           )}
 
@@ -1375,6 +1373,16 @@ export default function SubscriptionPlanWizard({
                       <div>
                         <span className="text-muted-foreground block text-[11px]">Lifecycle Status</span>
                         <span className="font-bold text-emerald-600 dark:text-emerald-400 capitalize">{status}</span>
+                      </div>
+                      <div className="col-span-2 pt-2 border-t border-border/60">
+                        <span className="text-muted-foreground block text-[11px]">Smart Library Entitlement</span>
+                        <span className="font-bold text-indigo-600 dark:text-indigo-400">
+                          {libraryAccess.access_type === "all_premium"
+                            ? "All Eligible Premium Content Included"
+                            : libraryAccess.access_type === "selected"
+                            ? `Selected Content (${(libraryAccess.exam_ids?.length || 0) + (libraryAccess.exam_category_ids?.length || 0) + (libraryAccess.subject_ids?.length || 0) + (libraryAccess.resource_ids?.length || 0)} Items Selected)`
+                            : "Free Content Only (No Premium Library Access)"}
+                        </span>
                       </div>
                     </div>
 

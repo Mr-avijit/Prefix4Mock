@@ -77,7 +77,7 @@ export class QuotaManager {
         const activeSub = await tx.user_subscriptions.findFirst({
           where: {
             user_id: userId,
-            status: { in: ["active", "grace_period"] },
+            status: { in: ["active", "grace_period", "cancel_at_period_end"] },
             starts_at: { lte: now },
             ends_at: { gt: now },
           },

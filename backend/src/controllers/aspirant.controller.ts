@@ -9,53 +9,44 @@ import { logger } from "../utils/logger";
 export class AspirantController {
   /**
    * Helper to calculate active streak days from test_sessions via pg.Pool
-   * Authentic calculation based on user timezone and qualifying completed test_sessions.
    */
-  private static async getStreakDays(userId: string, tz: string = "Asia/Kolkata"): Promise<number> {
+  private static async getStreakDays(userId: string): Promise<number> {
     try {
       const res = await query<{ sub_date: string }>(
-        `SELECT DISTINCT to_char(submitted_at AT TIME ZONE $2, 'YYYY-MM-DD') as sub_date
+        `SELECT DISTINCT to_char(submitted_at, 'YYYY-MM-DD') as sub_date
          FROM public.test_sessions
          WHERE user_id = $1
            AND status IN ('submitted', 'force_submitted')
            AND submitted_at IS NOT NULL
          ORDER BY sub_date DESC`,
-        [userId, tz]
+        [userId]
       );
 
       if (res.rows.length === 0) return 0;
 
       const dateSet = new Set(res.rows.map((r) => r.sub_date));
-
-      // Use Intl.DateTimeFormat for accurate date boundary in target timezone
-      const formatter = new Intl.DateTimeFormat("en-CA", {
-        timeZone: tz,
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-      });
       const now = new Date();
-      const todayStr = formatter.format(now);
+      const todayStr = now.toISOString().split("T")[0];
 
-      const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-      const yesterdayStr = formatter.format(yesterday);
+      const yesterday = new Date(now);
+      yesterday.setDate(yesterday.getDate() - 1);
+      const yesterdayStr = yesterday.toISOString().split("T")[0];
 
-      let cursorStr: string;
+      let cursor: Date;
       if (dateSet.has(todayStr)) {
-        cursorStr = todayStr;
+        cursor = new Date(now);
       } else if (dateSet.has(yesterdayStr)) {
-        cursorStr = yesterdayStr;
+        cursor = new Date(yesterday);
       } else {
         return 0;
       }
 
       let streak = 0;
-      let checkDate = new Date(cursorStr + "T12:00:00Z");
       while (true) {
-        const curFormatted = formatter.format(checkDate);
-        if (dateSet.has(curFormatted)) {
+        const cursorStr = cursor.toISOString().split("T")[0];
+        if (dateSet.has(cursorStr)) {
           streak++;
-          checkDate = new Date(checkDate.getTime() - 24 * 60 * 60 * 1000);
+          cursor.setDate(cursor.getDate() - 1);
         } else {
           break;
         }
@@ -86,7 +77,7 @@ export class AspirantController {
           `SELECT us.id, us.status, us.ends_at, COALESCE(p.name, 'Premium Access') as plan_name
            FROM public.user_subscriptions us
            LEFT JOIN public.subscription_plans p ON us.plan_id = p.id
-           WHERE us.user_id = $1 AND us.status = 'active' AND us.ends_at > NOW()
+           WHERE us.user_id = $1 AND us.status IN ('active', 'grace_period', 'cancel_at_period_end') AND us.ends_at > NOW()
            ORDER BY us.ends_at DESC
            LIMIT 1`,
           [userId]
@@ -170,8 +161,8 @@ export class AspirantController {
             s.percentage != null
               ? Number(s.percentage)
               : effectiveTotalMarks > 0
-              ? (Number(s.score || 0) / effectiveTotalMarks) * 100
-              : 0;
+                ? (Number(s.score || 0) / effectiveTotalMarks) * 100
+                : 0;
           sumPct += pct;
           sumAcc += Number(s.result_accuracy || s.accuracy || 0);
         });
@@ -227,7 +218,7 @@ export class AspirantController {
       const scoreProgression = progressionRes.rows.map((att, idx) => {
         const effMarks = Number(att.tr_total_marks || att.mock_total_marks || 0);
         const pct = att.percentage != null ? Number(att.percentage) : effMarks > 0 ? (Number(att.score || 0) / effMarks) * 100 : 0;
-        
+
         const fullTitle = att.title?.trim() || (att.mock_session_type === "open" ? "Customized Practice" : "Mock Assessment");
         titleSeenTracker[fullTitle] = (titleSeenTracker[fullTitle] || 0) + 1;
         const currentAttemptNum = att.attempt_number || titleSeenTracker[fullTitle];
@@ -283,8 +274,6 @@ export class AspirantController {
 
       const dayStates = Array.from({ length: 7 }, (_, i) => {
         const dayNum = i + 1;
-        const dayDate = new Date(accountCreatedAt.getTime() + i * msPerDay);
-        const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short" }).format(dayDate);
         let status: "completed" | "current" | "upcoming" = "upcoming";
         if (isJourneyCompleted || dayNum < currentDay) {
           status = "completed";
@@ -293,14 +282,10 @@ export class AspirantController {
         }
         return {
           day: dayNum,
-          label: `DAY 0${dayNum}`,
-          weekday,
+          label: `Day ${dayNum}`,
           status,
         };
       });
-
-      const completedDays = isJourneyCompleted ? 7 : Math.max(0, currentDay - 1);
-      const percentage = Math.round((completedDays / 7) * 100);
 
       const journey = {
         accountCreatedAt: accountCreatedAt.toISOString(),
@@ -309,13 +294,10 @@ export class AspirantController {
         elapsedDays,
         isCompleted: isJourneyCompleted,
         daysRemaining: journeyDaysRemaining,
-        completedDays,
-        percentage,
         dayStates,
       };
 
-      const userTz = (req.headers["x-timezone"] as string) || "Asia/Kolkata";
-      const streakDays = await AspirantController.getStreakDays(userId, userTz);
+      const streakDays = await AspirantController.getStreakDays(userId);
 
       const stats = {
         targetExam: targetExamName,
@@ -519,11 +501,11 @@ export class AspirantController {
         const tr = Array.isArray(s.test_results) ? s.test_results[0] : s.test_results;
         const mock = Array.isArray(s.mocks) ? s.mocks[0] : s.mocks;
         const subject = Array.isArray(mock?.subjects) ? mock?.subjects[0] : mock?.subjects;
-        const scorePct = tr?.percentage !== undefined && tr?.percentage !== null 
-          ? Number(tr.percentage) 
+        const scorePct = tr?.percentage !== undefined && tr?.percentage !== null
+          ? Number(tr.percentage)
           : (s.score !== undefined && s.score !== null ? Number(s.score) : 0);
-        const accuracyPct = s.accuracy !== undefined && s.accuracy !== null 
-          ? Number(s.accuracy) 
+        const accuracyPct = s.accuracy !== undefined && s.accuracy !== null
+          ? Number(s.accuracy)
           : scorePct;
         const durationMins = Math.round((Number(s.time_spent_seconds) || 0) / 60);
         const rawType = (mock?.session_type || s.mock_session_type || "mock").toLowerCase();

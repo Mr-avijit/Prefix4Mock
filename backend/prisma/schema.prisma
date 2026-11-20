@@ -927,6 +927,7 @@ model classes {
   questions        questions[]
   student_profiles student_profiles[]
   mocks            mocks[]
+  library_resources library_resources[]
 
   @@schema("public")
 }
@@ -1227,6 +1228,7 @@ model exam_categories {
   exams      exams                @relation(fields: [exam_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   questions  questions[]
   mocks      mocks[]
+  library_resource_exams library_resource_exams[]
 
   @@unique([exam_id, code], map: "unique_exam_category")
   @@index([exam_id], map: "idx_exam_categories_exam")
@@ -1248,6 +1250,7 @@ model exams {
   exam_categories       exam_categories[]
   question_exams        question_exams[]
   mocks                 mocks[]
+  library_resource_exams library_resource_exams[]
 
   @@schema("public")
 }
@@ -2240,6 +2243,7 @@ model schools {
   pin_code           String?              @db.VarChar(20)
   enrollment_batches enrollment_batches[]
   student_profiles   student_profiles[]
+  library_resources  library_resources[]
 
   @@index([category], map: "idx_schools_category")
   @@index([district], map: "idx_schools_district")
@@ -2323,6 +2327,7 @@ model subjects {
   question_subjects question_subjects[]
   topics            topics[]
   mocks             mocks[]
+  library_resources library_resources[]
 
   @@schema("public")
 }
@@ -2643,6 +2648,7 @@ model topics {
   topics          topics?              @relation("topicsTotopics", fields: [parent_id], references: [id], onUpdate: NoAction)
   other_topics    topics[]             @relation("topicsTotopics")
   subjects        subjects             @relation(fields: [subject_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  library_resources library_resources[]
 
   @@index([parent_id], map: "idx_topics_parent")
   @@index([subject_id], map: "idx_topics_subject")
@@ -2868,6 +2874,14 @@ model public_users {
   billing_addresses                                                           billing_addresses[]
   billing_invoices                                                            billing_invoices[]
   bookmarks                                                                   bookmarks[]
+  library_resources                                                           library_resources[]
+  library_assignments_user                                                    library_assignments[]           @relation("library_assignments_user_idTousers")
+  library_assignments_assigned                                                library_assignments[]           @relation("library_assignments_assigned_byTousers")
+  library_bookmarks                                                           library_bookmarks[]
+  library_access_logs                                                         library_access_logs[]
+  user_wallets                                                                user_wallets?
+  wallet_transactions                                                         wallet_transactions[]
+  wallet_audit_logs                                                           wallet_audit_logs[]
   control_room_admin_actions_control_room_admin_actions_admin_idTousers       control_room_admin_actions[]    @relation("control_room_admin_actions_admin_idTousers")
   control_room_admin_actions_control_room_admin_actions_target_user_idTousers control_room_admin_actions[]    @relation("control_room_admin_actions_target_user_idTousers")
   control_room_broadcasts                                                     control_room_broadcasts[]
@@ -3458,3 +3472,232 @@ model assessment_rate_limit_locks {
   @@id([user_id, role])
   @@schema("public")
 }
+
+enum library_resource_type_enum {
+  notes
+  suggestion
+  study_material
+  revision_notes
+  question_paper
+  previous_year_question
+  practice_worksheet
+  answer_sheet
+  solution
+  assignment
+  homework
+  exam_prep_guide
+  formula_sheet
+  short_notes
+  mind_map
+  infographic
+  other
+
+  @@schema("public")
+}
+
+enum library_audience_type_enum {
+  all
+  student
+  aspirant
+  specific_users
+
+  @@schema("public")
+}
+
+enum library_download_policy_enum {
+  download_allowed
+  preview_only
+  subscription_required
+  download_disabled
+
+  @@schema("public")
+}
+
+enum library_access_type_enum {
+  free
+  subscription_protected
+  assigned_only
+
+  @@schema("public")
+}
+
+enum library_status_enum {
+  draft
+  published
+  scheduled
+  archived
+
+  @@schema("public")
+}
+
+model library_resources {
+  id                     String                       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  title                  String                       @db.VarChar(255)
+  description            String?
+  resource_type          library_resource_type_enum   @default(study_material)
+  audience_type          library_audience_type_enum   @default(all)
+  file_key               String                       @db.VarChar(500)
+  file_name              String                       @db.VarChar(255)
+  file_size_bytes        BigInt                       @default(0)
+  mime_type              String                       @db.VarChar(100)
+  file_extension         String                       @db.VarChar(20)
+  download_policy        library_download_policy_enum @default(download_allowed)
+  access_type            library_access_type_enum     @default(free)
+  school_id              String?                      @db.Uuid
+  class_id               String?                      @db.Uuid
+  subject_id             String?                      @db.Uuid
+  topic_id               String?                      @db.Uuid
+  target_academic_year   String?                      @db.VarChar(50)
+  status                 library_status_enum          @default(published)
+  published_at           DateTime?                    @default(now()) @db.Timestamptz(6)
+  scheduled_at           DateTime?                    @db.Timestamptz(6)
+  expires_at             DateTime?                    @db.Timestamptz(6)
+  version                Int                          @default(1)
+  view_count             Int                          @default(0)
+  download_count         Int                          @default(0)
+  created_by             String?                      @db.Uuid
+  owner_role             String                       @default("admin") @db.VarChar(50)
+  tags                   Json?                        @default("[]")
+  created_at             DateTime                     @default(now()) @db.Timestamptz(6)
+  updated_at             DateTime                     @default(now()) @db.Timestamptz(6)
+  schools                schools?                     @relation(fields: [school_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  classes                classes?                     @relation(fields: [class_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  subjects               subjects?                    @relation(fields: [subject_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  topics                 topics?                      @relation(fields: [topic_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  users                  public_users?                @relation(fields: [created_by], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  library_resource_exams library_resource_exams[]
+  library_assignments    library_assignments[]
+  library_bookmarks      library_bookmarks[]
+  library_access_logs    library_access_logs[]
+
+  @@index([status, audience_type], map: "idx_lib_res_status_audience")
+  @@index([school_id, class_id], map: "idx_lib_res_school_class")
+  @@index([subject_id], map: "idx_lib_res_subject")
+  @@index([created_by], map: "idx_lib_res_created_by")
+  @@index([access_type], map: "idx_lib_res_access_type")
+  @@index([published_at(sort: Desc)], map: "idx_lib_res_published_at")
+  @@schema("public")
+}
+
+model library_resource_exams {
+  id                String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  resource_id       String            @db.Uuid
+  exam_id           String            @db.Uuid
+  exam_category_id  String?           @db.Uuid
+  target_year       Int?
+  created_at        DateTime          @default(now()) @db.Timestamptz(6)
+  library_resources library_resources @relation(fields: [resource_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  exams             exams             @relation(fields: [exam_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  exam_categories   exam_categories?  @relation(fields: [exam_category_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@unique([resource_id, exam_id], map: "unique_resource_exam")
+  @@index([exam_id], map: "idx_lib_exams_exam_id")
+  @@schema("public")
+}
+
+model library_assignments {
+  id                                           String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  resource_id                                  String            @db.Uuid
+  user_id                                      String            @db.Uuid
+  assigned_by                                  String?           @db.Uuid
+  assigned_at                                  DateTime          @default(now()) @db.Timestamptz(6)
+  notes                                        String?
+  library_resources                            library_resources @relation(fields: [resource_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users_library_assignments_user_idTousers     public_users      @relation("library_assignments_user_idTousers", fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users_library_assignments_assigned_byTousers public_users?     @relation("library_assignments_assigned_byTousers", fields: [assigned_by], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@unique([resource_id, user_id], map: "unique_resource_user_assignment")
+  @@index([user_id], map: "idx_lib_assignments_user")
+  @@schema("public")
+}
+
+model library_bookmarks {
+  id                String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  resource_id       String            @db.Uuid
+  user_id           String            @db.Uuid
+  created_at        DateTime          @default(now()) @db.Timestamptz(6)
+  library_resources library_resources @relation(fields: [resource_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users             public_users      @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([resource_id, user_id], map: "unique_resource_user_bookmark")
+  @@index([user_id], map: "idx_lib_bookmarks_user")
+  @@schema("public")
+}
+
+model library_access_logs {
+  id                String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  resource_id       String            @db.Uuid
+  user_id           String?           @db.Uuid
+  action            String            @db.VarChar(50)
+  ip_address        String?           @db.VarChar(45)
+  user_agent        String?
+  created_at        DateTime          @default(now()) @db.Timestamptz(6)
+  library_resources library_resources @relation(fields: [resource_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users             public_users?     @relation(fields: [user_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([resource_id], map: "idx_lib_access_logs_resource")
+  @@index([user_id], map: "idx_lib_access_logs_user")
+  @@schema("public")
+}
+
+model user_wallets {
+  id                      String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id                 String                @unique(map: "uq_user_wallets_user") @db.Uuid
+  role                    String                @db.VarChar(32)
+  currency                String                @default("INR") @db.VarChar(10)
+  available_balance_paise BigInt                @default(0)
+  pending_balance_paise   BigInt                @default(0)
+  locked_balance_paise    BigInt                @default(0)
+  is_frozen               Boolean               @default(false)
+  freeze_reason           String?
+  created_at              DateTime              @default(now()) @db.Timestamptz(6)
+  updated_at              DateTime              @default(now()) @db.Timestamptz(6)
+  users                   public_users          @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  wallet_transactions     wallet_transactions[]
+  wallet_audit_logs       wallet_audit_logs[]
+
+  @@index([user_id], map: "idx_user_wallets_user")
+  @@index([role], map: "idx_user_wallets_role")
+  @@schema("public")
+}
+
+model wallet_transactions {
+  id                  String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  wallet_id           String       @db.Uuid
+  user_id             String       @db.Uuid
+  transaction_type    String       @db.VarChar(64)
+  direction           String       @db.VarChar(16)
+  amount_paise        BigInt
+  balance_after_paise BigInt
+  status              String       @default("completed") @db.VarChar(32)
+  reference_type      String?      @db.VarChar(64)
+  reference_id        String?      @db.VarChar(128)
+  idempotency_key     String       @unique(map: "uq_wallet_transactions_idempotency") @db.VarChar(256)
+  description         String
+  metadata            Json?        @default("{}")
+  created_at          DateTime     @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime     @default(now()) @db.Timestamptz(6)
+  user_wallets        user_wallets @relation(fields: [wallet_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users               public_users @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([wallet_id, created_at(sort: Desc)], map: "idx_wallet_tx_wallet_created")
+  @@index([user_id, created_at(sort: Desc)], map: "idx_wallet_tx_user_created")
+  @@index([reference_type, reference_id], map: "idx_wallet_tx_reference")
+  @@schema("public")
+}
+
+model wallet_audit_logs {
+  id           String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  wallet_id    String        @db.Uuid
+  actor_id     String?       @db.Uuid
+  action       String        @db.VarChar(64)
+  details      Json          @default("{}")
+  ip_address   String?       @db.VarChar(45)
+  created_at   DateTime      @default(now()) @db.Timestamptz(6)
+  user_wallets user_wallets  @relation(fields: [wallet_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  actor        public_users? @relation(fields: [actor_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([wallet_id, created_at(sort: Desc)], map: "idx_wallet_audit_wallet_created")
+  @@schema("public")
+}
+

@@ -1208,81 +1208,92 @@ export class AdminController {
 
   static async refundBillingInvoice(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
-      const { invoiceId, reason } = req.body;
+      const { invoiceId, reason, amount } = req.body;
       if (!invoiceId) {
         sendError(res, "invoiceId is required", 400);
         return;
       }
 
-      const invoice = await prisma.billing_invoices.findUnique({
-        where: { invoice_id: invoiceId },
-        include: { payments: true },
+      const result = await SubscriptionService.processRefund(req.user!.id, {
+        invoiceId,
+        amount: amount ? Number(amount) : undefined,
+        reason: reason || "Admin refund request",
       });
 
-      if (!invoice) {
-        sendError(res, "Invoice not found", 404);
-        return;
-      }
-
-      if (invoice.status === "refunded") {
-        sendError(res, "Invoice has already been refunded", 400);
-        return;
-      }
-
-      const pRecord = invoice.payments;
-      const idempotencyKey = `ref_${invoiceId}_${Date.now()}`;
-      const now = new Date();
-
-      if (pRecord) {
-        await prisma.payment_refunds.create({
-          data: {
-            payment_id: pRecord.id,
-            razorpay_payment_id: pRecord.gateway_payment_id || "manual_bypass",
-            razorpay_refund_id: `ref_${Date.now()}`,
-            amount: invoice.final_amount,
-            status: "processed",
-            idempotency_key: idempotencyKey,
-            reason: reason || "Admin refund request",
-            created_by: req.user!.id,
-          },
-        });
-
-        await prisma.payments.update({
-          where: { id: pRecord.id },
-          data: { status: "refunded" as any, updated_at: now },
-        });
-      }
-
-      await prisma.billing_invoices.update({
-        where: { id: invoice.id },
-        data: { status: "refunded" as any, updated_at: now },
-      });
-
-      if (invoice.subscription_id) {
-        await prisma.user_subscriptions.update({
-          where: { id: invoice.subscription_id },
-          data: {
-            status: "cancelled" as any,
-            cancelled_at: now,
-            updated_at: now,
-          },
-        });
-      }
-
-      await prisma.subscription_audit_logs.create({
-        data: {
-          user_id: invoice.user_id,
-          admin_user_id: req.user!.id,
-          subscription_id: invoice.subscription_id,
-          action: "admin_refund",
-          details: `Invoice ${invoiceId} refunded by Admin (${req.user!.id}). Reason: ${reason || "None"}`,
-        },
-      });
-
-      sendSuccess(res, { refunded: true }, "Refund processed successfully");
+      sendSuccess(res, result, result.message);
     } catch (err: any) {
       logger.error("[AdminController.refundBillingInvoice] Error:", err.message || err);
-      sendError(res, err.message || "Failed to process refund", 500);
+      sendError(res, err.message || "Failed to process refund", 400);
+    }
+  }
+
+  static async processRefund(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { paymentId, invoiceId, refundRequestId, amount, reason } = req.body;
+      if (!paymentId && !invoiceId && !refundRequestId) {
+        sendError(res, "paymentId, invoiceId, or refundRequestId is required", 400);
+        return;
+      }
+
+      const result = await SubscriptionService.processRefund(req.user!.id, {
+        paymentId,
+        invoiceId,
+        refundRequestId,
+        amount: amount ? Number(amount) : undefined,
+        reason: reason || "Admin refund request",
+      });
+
+      sendSuccess(res, result, result.message);
+    } catch (err: any) {
+      logger.error("[AdminController.processRefund] Error:", err.message || err);
+      sendError(res, err.message || "Failed to process refund", 400);
+    }
+  }
+
+  static async getRefunds(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const page = parseInt((req.query.page as string) || "1", 10);
+      const limit = parseInt((req.query.limit as string) || "20", 10);
+      const status = (req.query.status as string) || "all";
+      const from = (page - 1) * limit;
+
+      const where: any = {};
+      if (status !== "all") {
+        where.status = status;
+      }
+
+      const [refunds, total] = await Promise.all([
+        prisma.payment_refunds.findMany({
+          where,
+          include: {
+            payments: {
+              include: {
+                users: {
+                  select: { id: true, email: true },
+                },
+              },
+            },
+            users: {
+              select: { id: true, email: true },
+            },
+          },
+          orderBy: { created_at: "desc" },
+          skip: from,
+          take: limit,
+        }),
+        prisma.payment_refunds.count({ where }),
+      ]);
+
+      sendSuccess(res, {
+        refunds,
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      });
+    } catch (err: any) {
+      logger.error("[AdminController.getRefunds] Error:", err.message || err);
+      sendError(res, err.message || "Failed to load refunds", 500);
     }
   }
 

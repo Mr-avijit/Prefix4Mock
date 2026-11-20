@@ -30,6 +30,7 @@ import {
   ExternalLink,
   ShieldAlert,
   Info,
+  X,
 } from "lucide-react";
 import toast, { Toaster } from "react-hot-toast";
 import {
@@ -66,6 +67,21 @@ export default function UserSubscriptionPortal({
   const [comparisonMatrix, setComparisonMatrix] = useState<PlanComparisonRow[]>([]);
   const [isLoadingCatalog, setIsLoadingCatalog] = useState<boolean>(false);
 
+  // Checkout & Payment State
+  const [isCheckoutLoading, setIsCheckoutLoading] = useState<boolean>(false);
+  const [checkoutPlanId, setCheckoutPlanId] = useState<string | null>(null);
+  const [selectedDurations, setSelectedDurations] = useState<Record<string, string>>({});
+
+  // Dynamically load Razorpay checkout script
+  useEffect(() => {
+    if (typeof window !== "undefined" && !(window as any).Razorpay) {
+      const script = document.createElement("script");
+      script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.async = true;
+      document.body.appendChild(script);
+    }
+  }, []);
+
   // Usage History State
   const [usageItems, setUsageItems] = useState<UsageHistoryItem[]>([]);
   const [totalUsage, setTotalUsage] = useState<number>(0);
@@ -73,6 +89,16 @@ export default function UserSubscriptionPortal({
   const [usageLimit] = useState<number>(10);
   const [usageTypeFilter, setUsageTypeFilter] = useState<string>("all");
   const [isLoadingUsage, setIsLoadingUsage] = useState<boolean>(false);
+
+  // Cancellation Modal State
+  const [showCancelModal, setShowCancelModal] = useState<boolean>(false);
+  const [isCancelling, setIsCancelling] = useState<boolean>(false);
+
+  // Refund Modal State
+  const [showRefundModal, setShowRefundModal] = useState<boolean>(false);
+  const [refundTargetInvoice, setRefundTargetInvoice] = useState<any | null>(null);
+  const [refundReason, setRefundReason] = useState<string>("");
+  const [isSubmittingRefund, setIsSubmittingRefund] = useState<boolean>(false);
 
   // Fetch Full Details
   const fetchSubscriptionData = useCallback(async () => {
@@ -89,6 +115,68 @@ export default function UserSubscriptionPortal({
     }
   }, []);
 
+  // Cancellation Handler
+  const handleCancelAutoRenew = async () => {
+    const subId = details?.currentSubscription?.id;
+    if (!subId) {
+      toast.error("Active subscription ID not found.");
+      return;
+    }
+
+    setIsCancelling(true);
+    try {
+      const res = await SubscriptionService.cancelAutoRenew(subId);
+      if (res.success) {
+        toast.success(res.message || "Auto-renewal successfully cancelled.");
+        setShowCancelModal(false);
+        await fetchSubscriptionData();
+      } else {
+        toast.error(res.message || "Failed to cancel auto-renewal.");
+      }
+    } catch (err: any) {
+      toast.error(err.message || "Failed to cancel auto-renewal.");
+    } finally {
+      setIsCancelling(false);
+    }
+  };
+
+  // Open Refund Modal
+  const handleOpenRefundModal = (invoice: any) => {
+    setRefundTargetInvoice(invoice);
+    setRefundReason("");
+    setShowRefundModal(true);
+  };
+
+  // Submit Refund Request
+  const handleSubmitRefund = async () => {
+    if (!refundTargetInvoice) return;
+    const paymentId = refundTargetInvoice.payment_id;
+    if (!paymentId) {
+      toast.error("Payment ID is missing on this invoice.");
+      return;
+    }
+    if (!refundReason || refundReason.trim().length < 5) {
+      toast.error("Please provide a reason with at least 5 characters.");
+      return;
+    }
+
+    setIsSubmittingRefund(true);
+    try {
+      const res = await SubscriptionService.requestRefund(paymentId, refundReason);
+      if (res.success) {
+        toast.success(res.message || "Refund request submitted successfully.");
+        setShowRefundModal(false);
+        await fetchSubscriptionData();
+      } else {
+        toast.error(res.message || "Failed to submit refund request.");
+      }
+    } catch (err: any) {
+      toast.error(err.message || "Failed to submit refund request.");
+    } finally {
+      setIsSubmittingRefund(false);
+    }
+  };
+
   // Fetch Dynamic Plan Catalog
   const fetchCatalog = useCallback(async (userRole: string) => {
     setIsLoadingCatalog(true);
@@ -96,12 +184,138 @@ export default function UserSubscriptionPortal({
       const res = await SubscriptionService.getPlanCatalog(userRole);
       setCatalogPlans(res.plans || []);
       setComparisonMatrix(res.comparisonMatrix || []);
+
+      const defaults: Record<string, string> = {};
+      for (const p of res.plans || []) {
+        if (Array.isArray(p.durations) && p.durations.length > 0) {
+          const pref =
+            p.durations.find((d: any) => d.is_best_value || d.is_popular) ||
+            p.durations[p.durations.length - 1];
+          defaults[p.id] = pref.duration_type;
+        }
+      }
+      setSelectedDurations(defaults);
     } catch (err: any) {
       console.error("[UserSubscriptionPortal] Catalog load error:", err);
     } finally {
       setIsLoadingCatalog(false);
     }
   }, []);
+
+  // Server-Authoritative Razorpay Checkout Handler
+  const handleInitiateCheckout = async (plan: CatalogPlanItem) => {
+    if (onPlanSelected) {
+      onPlanSelected(plan);
+      return;
+    }
+
+    const duration =
+      selectedDurations[plan.id] ||
+      (Array.isArray(plan.durations) && plan.durations.length > 0
+        ? plan.durations[0].duration_type
+        : "1m");
+
+    setIsCheckoutLoading(true);
+    setCheckoutPlanId(plan.id);
+
+    try {
+      const res = await SubscriptionService.createCheckoutOrder({
+        planId: plan.id,
+        durationType: duration,
+      });
+
+      if (!res.success) {
+        toast.error(res.message || "Failed to create payment order.");
+        setIsCheckoutLoading(false);
+        setCheckoutPlanId(null);
+        return;
+      }
+
+      // 1. Zero amount promotion / bypass flow
+      if (res.zeroAmount) {
+        toast.success(res.message || "Subscription activated successfully!");
+        await fetchSubscriptionData();
+        setActiveTab("overview");
+        setIsCheckoutLoading(false);
+        setCheckoutPlanId(null);
+        return;
+      }
+
+      // 2. Razorpay Hosted/Modal Checkout
+      const Razorpay = (window as any).Razorpay;
+      if (!Razorpay) {
+        toast.error("Payment gateway script is loading. Please try again in a moment.");
+        setIsCheckoutLoading(false);
+        setCheckoutPlanId(null);
+        return;
+      }
+
+      const payload = res.checkoutPayload;
+      if (!payload || !payload.key_id) {
+        toast.error("Invalid payment configuration received from server.");
+        setIsCheckoutLoading(false);
+        setCheckoutPlanId(null);
+        return;
+      }
+
+      const options = {
+        key: payload.key_id,
+        amount: payload.amount,
+        currency: "INR",
+        name: "Prefix4Mock",
+        description: payload.plan_name || plan.name,
+        order_id: payload.order_id || undefined,
+        subscription_id: payload.subscription_id || undefined,
+        theme: { color: plan.accentColor || "#6366f1" },
+        handler: async (response: any) => {
+          toast.loading("Verifying payment...", { id: "verify-tx" });
+          try {
+            const verifyRes = await SubscriptionService.verifyPayment({
+              orderId: response.razorpay_order_id || payload.order_id,
+              razorpaySubscriptionId: response.razorpay_subscription_id || payload.subscription_id,
+              paymentId: response.razorpay_payment_id,
+              signature: response.razorpay_signature,
+            });
+
+            toast.dismiss("verify-tx");
+            if (verifyRes.success) {
+              toast.success("🎉 Payment verified! Subscription successfully activated.");
+              await fetchSubscriptionData();
+              setActiveTab("overview");
+            } else {
+              toast.error(verifyRes.message || "Payment verification failed.");
+            }
+          } catch (verifyErr: any) {
+            toast.dismiss("verify-tx");
+            toast.error(verifyErr.message || "Payment verification failed. Please contact support.");
+          } finally {
+            setIsCheckoutLoading(false);
+            setCheckoutPlanId(null);
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            toast("Payment was cancelled.");
+            setIsCheckoutLoading(false);
+            setCheckoutPlanId(null);
+          },
+        },
+      };
+
+      const rzpInstance = new Razorpay(options);
+      rzpInstance.on("payment.failed", (failResp: any) => {
+        toast.error("Payment failed: " + (failResp.error?.description || "Transaction declined."));
+        setIsCheckoutLoading(false);
+        setCheckoutPlanId(null);
+      });
+
+      rzpInstance.open();
+    } catch (err: any) {
+      toast.error(err.message || "Checkout could not be started.");
+      setIsCheckoutLoading(false);
+      setCheckoutPlanId(null);
+    }
+  };
 
   // Fetch Usage History
   const fetchUsageHistory = useCallback(async (page: number, type: string) => {
@@ -351,6 +565,106 @@ export default function UserSubscriptionPortal({
       {/* ── TAB 1: OVERVIEW & QUOTAS ─────────────────────────────────── */}
       {activeTab === "overview" && (
         <div className="space-y-6">
+          {/* ACTIVE PAID SUBSCRIPTION DETAILS & AUTO-RENEWAL MANAGEMENT */}
+          {details?.isPaidActive && details?.userSub && (
+            <div className="p-6 rounded-2xl bg-card border border-border shadow-xs space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center font-black">
+                    <Zap className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-base font-bold text-foreground">
+                        {details.userSub.planName}
+                      </h3>
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-secondary text-foreground uppercase">
+                        Tier {details.userSub.tier_rank || 1}
+                      </span>
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Purchased on {details.userSub.purchasedOn} • Plan cost: {details.userSub.currentCost} ({details.userSub.currentDuration})
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {details.userSub.autoRenew ? (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                      Auto-Renewal Active
+                    </span>
+                  ) : details.currentSubscription?.status === "cancel_at_period_end" ? (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                      Scheduled to End
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-secondary text-muted-foreground border border-border">
+                      Fixed Term Access
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                <div className="p-3.5 rounded-xl bg-secondary/30 border border-border">
+                  <span className="text-[10px] font-bold text-muted-foreground uppercase">
+                    Access Validity
+                  </span>
+                  <p className="text-sm font-bold text-foreground mt-1">
+                    {details.userSub.remainingDays > 0
+                      ? `${details.userSub.remainingDays} Days Remaining`
+                      : "Expiring Today"}
+                  </p>
+                  <span className="text-[10px] text-muted-foreground">
+                    Valid until {details.userSub.expiresOn}
+                  </span>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-secondary/30 border border-border">
+                  <span className="text-[10px] font-bold text-muted-foreground uppercase">
+                    Next Billing Cycle
+                  </span>
+                  <p className="text-sm font-bold text-foreground mt-1">
+                    {details.userSub.autoRenew ? details.userSub.renewalDate : "No upcoming charge"}
+                  </p>
+                  <span className="text-[10px] text-muted-foreground">
+                    {details.userSub.autoRenew ? "Automated debit via Razorpay" : "Recurring billing disabled"}
+                  </span>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-secondary/30 border border-border flex flex-col justify-between">
+                  <span className="text-[10px] font-bold text-muted-foreground uppercase">
+                    Lifecycle Action
+                  </span>
+                  <div className="mt-1">
+                    {details.userSub.autoRenew ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowCancelModal(true)}
+                        className="px-3 py-1.5 rounded-lg text-xs font-bold text-rose-600 hover:text-white hover:bg-rose-600 bg-rose-500/10 transition-all border border-rose-500/20 cursor-pointer w-full text-center"
+                      >
+                        Cancel Auto-Renewal
+                      </button>
+                    ) : details.currentSubscription?.status === "cancel_at_period_end" ? (
+                      <span className="text-[11px] text-muted-foreground italic">
+                        Access paid-through until {details.userSub.expiresOn}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab("plans")}
+                        className="px-3 py-1.5 rounded-lg text-xs font-bold text-primary hover:bg-primary/10 transition-all border border-primary/20 cursor-pointer w-full text-center"
+                      >
+                        Extend Duration
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* STUDENT & ASPIRANT TRIAL QUOTAS */}
           {userRole !== "expert" && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -649,6 +963,24 @@ export default function UserSubscriptionPortal({
               {catalogPlans.map((plan) => {
                 const isPopular = plan.isPopular;
                 const isRecommended = plan.isRecommended;
+
+                const hasDurations = Array.isArray(plan.durations) && plan.durations.length > 0;
+                const currentDurationKey =
+                  selectedDurations[plan.id] || (hasDurations ? plan.durations[0].duration_type : null);
+                const selectedDurationObj = hasDurations
+                  ? plan.durations.find((d: any) => d.duration_type === currentDurationKey) || plan.durations[0]
+                  : null;
+
+                const displayPrice = selectedDurationObj
+                  ? Number(selectedDurationObj.discount_price)
+                  : Number(plan.price);
+                const originalPrice = selectedDurationObj
+                  ? Number(selectedDurationObj.original_price)
+                  : null;
+                const durationLabel = selectedDurationObj
+                  ? selectedDurationObj.duration_type.toUpperCase()
+                  : `${plan.durationDays} days`;
+
                 return (
                   <div
                     key={plan.id}
@@ -679,13 +1011,52 @@ export default function UserSubscriptionPortal({
                         </p>
                       </div>
 
-                      <div className="py-3 border-y border-border/60">
-                        <div className="flex items-baseline gap-1">
-                          <span className="text-3xl font-black text-foreground font-mono">
-                            ₹{plan.price}
+                      {/* Duration Selector if multiple durations exist */}
+                      {hasDurations && plan.durations.length > 1 && (
+                        <div className="space-y-1.5">
+                          <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block">
+                            Billing Cycle:
                           </span>
+                          <div className="grid grid-cols-4 gap-1 p-1 bg-secondary rounded-xl border border-border">
+                            {plan.durations.map((dur: any) => {
+                              const isSelected =
+                                (selectedDurationObj?.duration_type || currentDurationKey) === dur.duration_type;
+                              return (
+                                <button
+                                  key={dur.duration_type}
+                                  type="button"
+                                  onClick={() =>
+                                    setSelectedDurations((prev) => ({
+                                      ...prev,
+                                      [plan.id]: dur.duration_type,
+                                    }))
+                                  }
+                                  className={`py-1 text-[10px] font-bold rounded-lg transition-all text-center cursor-pointer ${
+                                    isSelected
+                                      ? "bg-primary text-white shadow-xs"
+                                      : "text-muted-foreground hover:text-foreground"
+                                  }`}
+                                >
+                                  {dur.duration_type.toUpperCase()}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="py-3 border-y border-border/60">
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="text-3xl font-black text-foreground font-mono">
+                            ₹{displayPrice}
+                          </span>
+                          {originalPrice && originalPrice > displayPrice && (
+                            <span className="text-sm text-muted-foreground line-through font-mono">
+                              ₹{originalPrice}
+                            </span>
+                          )}
                           <span className="text-xs text-muted-foreground font-mono">
-                            / {plan.durationDays} days
+                            / {durationLabel}
                           </span>
                         </div>
                       </div>
@@ -696,15 +1067,24 @@ export default function UserSubscriptionPortal({
                           Included Entitlements:
                         </span>
                         <ul className="space-y-2 text-xs">
-                          {Object.entries(plan.permissions || {}).map(([key, val], idx) => {
-                            if (!val) return null;
-                            return (
+                          {Array.isArray(plan.permissions) ? (
+                            plan.permissions.map((perm, idx) => (
                               <li key={idx} className="flex items-center gap-2 text-foreground">
                                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                                <span className="capitalize">{key.replace(/_/g, " ")}</span>
+                                <span className="capitalize">{String(perm).replace(/_/g, " ")}</span>
                               </li>
-                            );
-                          })}
+                            ))
+                          ) : (
+                            Object.entries(plan.permissions || {}).map(([key, val], idx) => {
+                              if (!val) return null;
+                              return (
+                                <li key={idx} className="flex items-center gap-2 text-foreground">
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                                  <span className="capitalize">{key.replace(/_/g, " ")}</span>
+                                </li>
+                              );
+                            })
+                          )}
                         </ul>
                       </div>
                     </div>
@@ -712,21 +1092,25 @@ export default function UserSubscriptionPortal({
                     <div className="pt-6 mt-4 border-t border-border/50">
                       <button
                         type="button"
-                        onClick={() => {
-                          if (onPlanSelected) {
-                            onPlanSelected(plan);
-                          } else {
-                            toast.success(`Selected plan: ${plan.name}. Proceed to checkout.`);
-                          }
-                        }}
-                        className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer ${
+                        disabled={isCheckoutLoading && checkoutPlanId === plan.id}
+                        onClick={() => handleInitiateCheckout(plan)}
+                        className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                           isRecommended
                             ? "bg-primary hover:bg-primary/90 text-white"
                             : "bg-secondary hover:bg-secondary/80 text-foreground border border-border"
                         }`}
                       >
-                        <span>Choose {plan.name}</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
+                        {isCheckoutLoading && checkoutPlanId === plan.id ? (
+                          <>
+                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                            <span>Processing Checkout...</span>
+                          </>
+                        ) : (
+                          <>
+                            <span>Choose {plan.name}</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </>
+                        )}
                       </button>
                     </div>
                   </div>
@@ -909,48 +1293,244 @@ export default function UserSubscriptionPortal({
           </div>
 
           <div className="border border-border rounded-xl bg-card overflow-hidden">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-secondary/60 text-muted-foreground font-semibold border-b border-border">
-                <tr>
-                  <th className="py-3 px-4">Invoice #</th>
-                  <th className="py-3 px-4">Billing Date</th>
-                  <th className="py-3 px-4">Amount</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Download</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/50">
-                {details?.invoices?.map((inv: any) => (
-                  <tr key={inv.id} className="hover:bg-muted/30">
-                    <td className="py-3 px-4 font-mono font-bold text-foreground">
-                      {inv.invoice_number || inv.id.slice(0, 8)}
-                    </td>
-                    <td className="py-3 px-4 text-muted-foreground">
-                      {new Date(inv.created_at).toLocaleDateString()}
-                    </td>
-                    <td className="py-3 px-4 font-mono font-bold text-foreground">
-                      ₹{inv.total_amount || 0}
-                    </td>
-                    <td className="py-3 px-4">
-                      <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-500/10 text-emerald-500 px-2 py-0.5 rounded-full">
-                        {inv.status || "Paid"}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      <a
-                        href={`/api/subscription/invoices/${encodeURIComponent(inv.id)}/pdf`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline"
-                      >
-                        <span>PDF</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                    </td>
+            {!details?.invoices || details.invoices.length === 0 ? (
+              <div className="py-12 text-center text-xs text-muted-foreground">
+                No billing invoices found. Invoices are generated automatically for paid subscription transactions.
+              </div>
+            ) : (
+              <table className="w-full text-xs text-left">
+                <thead className="bg-secondary/60 text-muted-foreground font-semibold border-b border-border">
+                  <tr>
+                    <th className="py-3 px-4">Invoice #</th>
+                    <th className="py-3 px-4">Billing Date</th>
+                    <th className="py-3 px-4">Amount</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-border/50">
+                  {details.invoices.map((inv: any) => {
+                    const statusStr = (inv.status || "paid").toLowerCase();
+                    const isPaid = statusStr === "paid";
+                    const isRefunded = statusStr === "refunded";
+                    const isPartiallyRefunded = statusStr === "partially_refunded";
+                    const isRefundRequested = statusStr === "requested";
+
+                    return (
+                      <tr key={inv.id} className="hover:bg-muted/30">
+                        <td className="py-3 px-4 font-mono font-bold text-foreground">
+                          {inv.invoice_number || inv.id.slice(0, 8)}
+                        </td>
+                        <td className="py-3 px-4 text-muted-foreground">
+                          {new Date(inv.created_at || inv.invoice_date).toLocaleDateString()}
+                        </td>
+                        <td className="py-3 px-4 font-mono font-bold text-foreground">
+                          ₹{inv.total_amount || inv.final_amount || 0}
+                        </td>
+                        <td className="py-3 px-4">
+                          {isRefunded ? (
+                            <span className="text-[10px] font-bold uppercase tracking-wider bg-rose-500/10 text-rose-500 border border-rose-500/20 px-2 py-0.5 rounded-full">
+                              Refunded
+                            </span>
+                          ) : isPartiallyRefunded ? (
+                            <span className="text-[10px] font-bold uppercase tracking-wider bg-blue-500/10 text-blue-500 border border-blue-500/20 px-2 py-0.5 rounded-full">
+                              Partially Refunded
+                            </span>
+                          ) : isRefundRequested ? (
+                            <span className="text-[10px] font-bold uppercase tracking-wider bg-amber-500/10 text-amber-500 border border-amber-500/20 px-2 py-0.5 rounded-full">
+                              Refund Requested
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 px-2 py-0.5 rounded-full">
+                              Paid
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <div className="flex items-center justify-end gap-3">
+                            {isPaid && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenRefundModal(inv)}
+                                className="text-[11px] font-semibold text-rose-600 hover:text-rose-700 hover:underline cursor-pointer"
+                              >
+                                Request Refund
+                              </button>
+                            )}
+                            <a
+                              href={`/api/subscription/invoices/${encodeURIComponent(inv.id)}/pdf`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline"
+                            >
+                              <span>PDF</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ── CANCELLATION CONFIRMATION MODAL ── */}
+      {showCancelModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="w-full max-w-lg bg-card rounded-2xl border border-border shadow-2xl p-6 space-y-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-500 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-foreground">
+                    Cancel Auto-Renewal?
+                  </h3>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Plan: <span className="font-semibold text-foreground">{details?.userSub?.planName}</span>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCancelModal(false)}
+                className="p-1 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 rounded-xl bg-secondary/50 border border-border space-y-2.5 text-xs">
+              <p className="font-semibold text-foreground">
+                Here is what happens when you cancel auto-renewal:
+              </p>
+              <ul className="space-y-2 text-muted-foreground">
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>Paid-Through Access:</strong> You retain complete uninterrupted access to all mocks, tests, and study materials through{" "}
+                    <strong className="text-foreground">{details?.userSub?.expiresOn || "the end of your current cycle"}</strong>.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>No Recurring Charge:</strong> Razorpay mandate auto-debit will be cancelled immediately at the gateway. You will not be billed again.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <Info className="w-4 h-4 text-primary shrink-0 mt-0.5" />
+                  <span>
+                    <strong>No Data Loss:</strong> Your test attempts, analytics scores, and profile history are safely saved.
+                  </span>
+                </li>
+              </ul>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowCancelModal(false)}
+                disabled={isCancelling}
+                className="px-4 py-2.5 rounded-xl text-xs font-bold text-muted-foreground hover:text-foreground bg-secondary hover:bg-secondary/80 transition-all cursor-pointer"
+              >
+                Keep Auto-Renew
+              </button>
+              <button
+                type="button"
+                onClick={handleCancelAutoRenew}
+                disabled={isCancelling}
+                className="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 transition-all cursor-pointer shadow-xs flex items-center gap-1.5 disabled:opacity-50"
+              >
+                {isCancelling ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Confirming with Gateway...</span>
+                  </>
+                ) : (
+                  <span>Confirm Cancellation</span>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── REFUND REQUEST MODAL ── */}
+      {showRefundModal && refundTargetInvoice && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="w-full max-w-lg bg-card rounded-2xl border border-border shadow-2xl p-6 space-y-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-indigo-500/10 text-indigo-500 flex items-center justify-center shrink-0">
+                  <Shield className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-foreground">
+                    Request Invoice Refund
+                  </h3>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Invoice: <span className="font-mono font-bold text-foreground">{refundTargetInvoice.invoice_number || refundTargetInvoice.id.slice(0, 8)}</span> • Amount: ₹{refundTargetInvoice.total_amount || refundTargetInvoice.final_amount || 0}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRefundModal(false)}
+                className="p-1 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 text-xs text-indigo-900 dark:text-indigo-200">
+              <strong className="block mb-1">Prefix4Mock 7-Day Guarantee:</strong>
+              Refund requests submitted within 7 days of payment are reviewed according to our service terms. Once approved by billing, refunds are dispatched directly to your original payment source via Razorpay.
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-bold text-foreground block">
+                Reason for Refund Request <span className="text-rose-500">*</span>
+              </label>
+              <textarea
+                rows={3}
+                value={refundReason}
+                onChange={(e) => setRefundReason(e.target.value)}
+                placeholder="Please tell us why you are requesting a refund (minimum 5 characters)..."
+                className="w-full p-3 rounded-xl bg-background border border-border text-xs focus:ring-2 focus:ring-primary focus:outline-hidden"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowRefundModal(false)}
+                disabled={isSubmittingRefund}
+                className="px-4 py-2.5 rounded-xl text-xs font-bold text-muted-foreground hover:text-foreground bg-secondary hover:bg-secondary/80 transition-all cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSubmitRefund}
+                disabled={isSubmittingRefund || refundReason.trim().length < 5}
+                className="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 transition-all cursor-pointer shadow-xs flex items-center gap-1.5 disabled:opacity-50"
+              >
+                {isSubmittingRefund ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Submitting Request...</span>
+                  </>
+                ) : (
+                  <span>Submit Refund Request</span>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}

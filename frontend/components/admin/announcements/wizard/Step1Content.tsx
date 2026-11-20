@@ -17,13 +17,29 @@ import {
   CheckCircle2,
   AlertCircle,
   Paperclip,
+  Sparkles,
+  Layers,
+  Wrench,
+  BookOpen,
+  GraduationCap,
+  Award,
+  Users,
+  ShieldAlert,
+  Loader2,
 } from "lucide-react";
+import { AnnouncementStorageService } from "@/lib/services/announcement-storage.service";
 
 interface Step1ContentProps {
   title: string;
   setTitle: (v: string) => void;
   content: string;
   setContent: (v: string) => void;
+  category: string;
+  setCategory: (v: string) => void;
+  commentsEnabled: boolean;
+  setCommentsEnabled: (v: boolean) => void;
+  reactionsEnabled: boolean;
+  setReactionsEnabled: (v: boolean) => void;
   attachments: { file_name: string; file_path: string; file_type: string; file_size: number }[];
   setAttachments: React.Dispatch<
     React.SetStateAction<{ file_name: string; file_path: string; file_type: string; file_size: number }[]>
@@ -36,6 +52,12 @@ export default function Step1Content({
   setTitle,
   content,
   setContent,
+  category,
+  setCategory,
+  commentsEnabled,
+  setCommentsEnabled,
+  reactionsEnabled,
+  setReactionsEnabled,
   attachments,
   setAttachments,
   errors,
@@ -60,37 +82,41 @@ export default function Step1Content({
     }
   };
 
-  // Handle file selection
-  const handleFiles = (files: FileList | File[]) => {
+  const [isUploading, setIsUploading] = useState(false);
+
+  // Handle file selection and direct upload to Cloudflare R2
+  const handleFiles = async (files: FileList | File[]) => {
     setUploadError(null);
     const validExtensions = ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "zip", "png", "jpg", "jpeg", "webp"];
-    const maxSizeBytes = 10 * 1024 * 1024; // 10MB limit
+    const maxSizeBytes = 30 * 1024 * 1024; // 30MB limit
 
-    const newAtts = [...attachments];
+    const fileList = Array.from(files);
+    if (fileList.length === 0) return;
 
-    Array.from(files).forEach((file) => {
-      const ext = file.name.split(".").pop()?.toLowerCase() || "";
-      if (!validExtensions.includes(ext)) {
-        setUploadError(`Unsupported file format: .${ext}. Allowed: PDF, DOCX, XLSX, PPTX, ZIP, Images.`);
-        return;
+    setIsUploading(true);
+    try {
+      const newAtts = [...attachments];
+      for (const file of fileList) {
+        const ext = file.name.split(".").pop()?.toLowerCase() || "";
+        if (!validExtensions.includes(ext)) {
+          setUploadError(`Unsupported file format: .${ext}. Allowed: PDF, DOCX, XLSX, PPTX, ZIP, Images.`);
+          continue;
+        }
+
+        if (file.size > maxSizeBytes) {
+          setUploadError(`File ${file.name} exceeds 30MB size limit.`);
+          continue;
+        }
+
+        const uploaded = await AnnouncementStorageService.uploadFileToR2(file, "attachments");
+        newAtts.push(uploaded);
       }
-
-      if (file.size > maxSizeBytes) {
-        setUploadError(`File ${file.name} exceeds 10MB size limit.`);
-        return;
-      }
-
-      // Convert file to object preview URL or simulation path
-      const fileUrl = URL.createObjectURL(file);
-      newAtts.push({
-        file_name: file.name,
-        file_path: fileUrl,
-        file_type: file.type || ext,
-        file_size: file.size,
-      });
-    });
-
-    setAttachments(newAtts);
+      setAttachments(newAtts);
+    } catch (err: any) {
+      setUploadError(err.message || "Failed to upload file to Cloudflare R2.");
+    } finally {
+      setIsUploading(false);
+    }
   };
 
   const removeAttachment = (index: number) => {
@@ -99,6 +125,30 @@ export default function Step1Content({
 
   return (
     <div className="space-y-5 animate-in fade-in duration-200">
+      {/* Category Selection */}
+      <div>
+        <label className="text-xs font-bold text-slate-800 dark:text-slate-200 block mb-1.5">
+          Announcement Category <span className="text-rose-500">*</span>
+        </label>
+        <select
+          value={category}
+          onChange={(e) => setCategory(e.target.value)}
+          className="w-full px-3.5 py-2.5 text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+        >
+          <option value="general">General Notice</option>
+          <option value="system">Official System Notice</option>
+          <option value="feature">New Feature Announcement</option>
+          <option value="update">Platform Update & Changelog</option>
+          <option value="maintenance">Scheduled Maintenance Notice</option>
+          <option value="important">Important Notice</option>
+          <option value="academic">Academic & Curriculum Notice</option>
+          <option value="exam">Exam Schedule & Strategy</option>
+          <option value="expert">Expert Notice</option>
+          <option value="community">Community & Discussion</option>
+          <option value="urgent">Urgent Platform Alert</option>
+        </select>
+      </div>
+
       {/* Title Field */}
       <div>
         <label className="text-xs font-bold text-slate-800 dark:text-slate-200 block mb-1.5">
@@ -108,7 +158,7 @@ export default function Step1Content({
           type="text"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder="e.g. Schedule for WBCS Prelims Mock Test 2026"
+          placeholder="e.g. Scheduled System Upgrade & Maintenance: March 2026"
           className={`w-full px-3.5 py-2.5 text-xs font-semibold bg-white dark:bg-slate-900 border ${
             errors.title ? "border-rose-500" : "border-slate-200 dark:border-slate-800"
           } rounded-xl text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all`}
@@ -204,6 +254,33 @@ export default function Step1Content({
         {errors.content && <p className="text-[11px] font-semibold text-rose-500 mt-1">{errors.content}</p>}
       </div>
 
+      {/* Community Engagement & Discussion Controls */}
+      <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 space-y-3">
+        <label className="text-xs font-bold text-slate-800 dark:text-slate-200 block">
+          Interactions & Engagement Settings
+        </label>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label className="flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-700 dark:text-slate-300">
+            <input
+              type="checkbox"
+              checked={reactionsEnabled}
+              onChange={(e) => setReactionsEnabled(e.target.checked)}
+              className="rounded text-indigo-600 focus:ring-indigo-500 h-4 w-4"
+            />
+            <span>Enable Reactions (Like, Helpful, Celebrate)</span>
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-700 dark:text-slate-300">
+            <input
+              type="checkbox"
+              checked={commentsEnabled}
+              onChange={(e) => setCommentsEnabled(e.target.checked)}
+              className="rounded text-indigo-600 focus:ring-indigo-500 h-4 w-4"
+            />
+            <span>Enable Comments & Discussions</span>
+          </label>
+        </div>
+      </div>
+
       {/* Attachments Section */}
       <div>
         <label className="text-xs font-bold text-slate-800 dark:text-slate-200 block mb-1.5">
@@ -237,13 +314,24 @@ export default function Step1Content({
             accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.png,.jpg,.jpeg,.webp"
             className="hidden"
           />
-          <UploadCloud className="w-8 h-8 text-indigo-500 mx-auto mb-2" />
-          <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
-            Click to browse or drag & drop files
-          </p>
-          <p className="text-[10px] text-slate-400 mt-0.5">
-            Supported: PDF, DOC, DOCX, XLS, XLSX, PPT, ZIP, Images (Max 10MB per file)
-          </p>
+          {isUploading ? (
+            <div className="py-2">
+              <Loader2 className="w-8 h-8 text-indigo-500 animate-spin mx-auto mb-2" />
+              <p className="text-xs font-bold text-indigo-600 dark:text-indigo-400">
+                Uploading directly to Cloudflare R2...
+              </p>
+            </div>
+          ) : (
+            <>
+              <UploadCloud className="w-8 h-8 text-indigo-500 mx-auto mb-2" />
+              <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                Click to browse or drag & drop files
+              </p>
+              <p className="text-[10px] text-slate-400 mt-0.5">
+                Supported: PDF, DOC, DOCX, XLS, XLSX, PPT, ZIP, Images (Uploaded to Cloudflare R2)
+              </p>
+            </>
+          )}
         </div>
 
         {uploadError && (

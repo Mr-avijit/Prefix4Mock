@@ -3,8 +3,7 @@ import { config } from "../config/env";
 
 const allowedOrigins = [
   config.FRONTEND_URL,
-  "http://localhost:3000",
-  "http://127.0.0.1:3000",
+  ...(config.NODE_ENV !== "production" ? ["http://localhost:3000", "http://127.0.0.1:3000"] : []),
 ].filter(Boolean);
 
 export const corsMiddleware = cors({

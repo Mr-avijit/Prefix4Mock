@@ -13,6 +13,7 @@ import {
   SubscriptionPlan,
   CreateSubscriptionPlanInput,
   UpdateSubscriptionPlanInput,
+  LibraryEntitlementOptions,
   AuditLogsResponse,
   MigrationMetrics,
   ListMigrationUsersResponse,
@@ -118,6 +119,10 @@ export class AdminSubscriptionApiService {
       status: "archived",
       reason,
     });
+  }
+
+  static async getLibraryOptions(): Promise<LibraryEntitlementOptions> {
+    return apiClient.get<LibraryEntitlementOptions>("/api/admin/subscriptions/library-options");
   }
 
   // ===========================================================================

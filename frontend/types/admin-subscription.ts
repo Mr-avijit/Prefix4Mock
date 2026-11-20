@@ -77,6 +77,32 @@ export interface ExpertPlanPermissions {
   allowed_mock_types: string[];
 }
 
+export type PlanLibraryAccessType = "none" | "selected" | "all_premium";
+
+export interface PlanLibraryAccess {
+  access_type: PlanLibraryAccessType;
+  exam_ids?: string[];
+  exam_category_ids?: string[];
+  subject_ids?: string[];
+  topic_ids?: string[];
+  resource_ids?: string[];
+}
+
+export interface LibraryEntitlementOptions {
+  exams: Array<{ id: string; name: string; code: string; exam_type: string }>;
+  exam_categories: Array<{ id: string; name: string; code: string }>;
+  subjects: Array<{ id: string; name: string; code: string }>;
+  topics: Array<{ id: string; name: string; subject_id: string }>;
+  resources: Array<{
+    id: string;
+    title: string;
+    resource_type: string;
+    file_extension: string;
+    audience_type: string;
+    subject_id?: string | null;
+  }>;
+}
+
 export interface SubscriptionPlan {
   id: string;
   name: string;
@@ -93,6 +119,8 @@ export interface SubscriptionPlan {
   isRecommended: boolean;
   tierRank: number;
   permissions: Record<string, any>;
+  libraryAccess?: PlanLibraryAccess;
+  libraryAccessSummary?: string;
   isArchived: boolean;
   activeSubscribersCount?: number;
   totalSubscribersCount?: number;
@@ -114,6 +142,7 @@ export interface CreateSubscriptionPlanInput {
   is_recommended?: boolean;
   tier_rank?: number;
   permissions?: Record<string, any>;
+  library_access?: PlanLibraryAccess;
   status?: PlanStatus;
 }
 
@@ -130,6 +159,7 @@ export interface UpdateSubscriptionPlanInput {
   is_recommended?: boolean;
   tier_rank?: number;
   permissions?: Record<string, any>;
+  library_access?: PlanLibraryAccess;
   status?: PlanStatus;
 }
 

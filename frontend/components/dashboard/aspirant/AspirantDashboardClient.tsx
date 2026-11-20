@@ -21,6 +21,7 @@ import TestHubClient from "@/components/dashboard/student/mock/TestHubClient";
 import { AspirantDashboardSkeleton } from "@/components/dashboard/shared/DashboardSkeletons";
 import ExecuteSessionModal from "@/components/dashboard/student/mock/ExecuteSessionModal";
 import SevenDayJourneyCard from "@/components/dashboard/shared/SevenDayJourneyCard";
+import DashboardRoadmapWidget from "@/components/aspirant/dashboard/DashboardRoadmapWidget";
 
 // Module-level cache to prevent duplicate fetches & unnecessary skeleton unmounts
 let cachedAspirantSummary: any = null;
@@ -246,6 +247,9 @@ export default function AspirantDashboardClient() {
           </div>
         </div>
       </div>
+
+      {/* ── Roadmaps Guided Preparation Widget ─────────────────────────────── */}
+      <DashboardRoadmapWidget />
 
       {/* ── Analytics Grid (Row 2: Chart & Side Cards) ───────────────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

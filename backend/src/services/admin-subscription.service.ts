@@ -7,6 +7,7 @@ import {
   UpsertFrequencyPolicyInput,
   CreateSubscriptionPlanInput,
   UpdateSubscriptionPlanInput,
+  PlanLibraryAccessSchema,
 } from "../validators/admin-subscription.schema";
 import { ExpertPlanPermissionsSchema } from "./entitlement.service";
 
@@ -599,13 +600,23 @@ export class AdminSubscriptionService {
     }
 
     // Expert permission validation
-    let permissionsPayload = input.permissions || {};
+    let permissionsPayload: any = input.permissions ? { ...input.permissions } : {};
     if (input.visibility_type === "expert") {
       const parsed = ExpertPlanPermissionsSchema.safeParse(permissionsPayload);
       if (!parsed.success) {
         throw new Error(`Expert plan permissions invalid: ${JSON.stringify(parsed.error.format())}`);
       }
       permissionsPayload = parsed.data;
+    }
+
+    // Smart Library Access validation and normalization
+    const libraryAccessInput = (input as any).library_access || permissionsPayload.library_access;
+    if (libraryAccessInput) {
+      const parsedLib = PlanLibraryAccessSchema.safeParse(libraryAccessInput);
+      if (!parsedLib.success) {
+        throw new Error(`Invalid library access configuration: ${JSON.stringify(parsedLib.error.format())}`);
+      }
+      permissionsPayload.library_access = parsedLib.data;
     }
 
     return await prisma.$transaction(async (tx) => {
@@ -674,13 +685,29 @@ export class AdminSubscriptionService {
     const targetVisibility = updates.visibility_type || plan.visibility_type;
 
     // Expert permission validation if expert
-    let permissionsPayload = updates.permissions !== undefined ? updates.permissions : plan.permissions;
+    let permissionsPayload: any =
+      updates.permissions !== undefined
+        ? { ...(updates.permissions as any) }
+        : plan.permissions
+        ? { ...(plan.permissions as any) }
+        : {};
+
     if (targetVisibility === "expert" && updates.permissions !== undefined) {
       const parsed = ExpertPlanPermissionsSchema.safeParse(permissionsPayload);
       if (!parsed.success) {
         throw new Error(`Expert plan permissions invalid: ${JSON.stringify(parsed.error.format())}`);
       }
       permissionsPayload = parsed.data;
+    }
+
+    // Smart Library Access validation and normalization
+    const libraryAccessInput = (updates as any).library_access ?? updates.permissions?.library_access;
+    if (libraryAccessInput !== undefined) {
+      const parsedLib = PlanLibraryAccessSchema.safeParse(libraryAccessInput);
+      if (!parsedLib.success) {
+        throw new Error(`Invalid library access configuration: ${JSON.stringify(parsedLib.error.format())}`);
+      }
+      permissionsPayload.library_access = parsedLib.data;
     }
 
     const data: Prisma.subscription_plansUpdateInput = {
@@ -698,7 +725,9 @@ export class AdminSubscriptionService {
     if (updates.is_popular !== undefined) data.is_popular = updates.is_popular;
     if (updates.is_recommended !== undefined) data.is_recommended = updates.is_recommended;
     if (updates.tier_rank !== undefined) data.tier_rank = updates.tier_rank;
-    if (updates.permissions !== undefined) data.permissions = permissionsPayload as any;
+    if (updates.permissions !== undefined || (updates as any).library_access !== undefined) {
+      data.permissions = permissionsPayload as any;
+    }
     if (updates.status !== undefined) data.status = updates.status as any;
 
     return await prisma.$transaction(async (tx) => {
@@ -839,6 +868,56 @@ export class AdminSubscriptionService {
         reason: l.reason,
         createdAt: l.created_at.toISOString(),
       })),
+    };
+  }
+
+  // ===========================================================================
+  // MODULE I: LIBRARY ENTITLEMENT OPTIONS DISCOVERY
+  // ===========================================================================
+
+  static async getLibraryOptions() {
+    const prisma = getPrismaClient();
+    const [exams, examCategories, subjects, topics, resources] = await Promise.all([
+      prisma.exams.findMany({
+        where: { status: "active" },
+        select: { id: true, name: true, code: true, exam_type: true },
+        orderBy: { name: "asc" },
+      }),
+      prisma.exam_categories.findMany({
+        select: { id: true, name: true, code: true },
+        orderBy: { name: "asc" },
+      }),
+      prisma.subjects.findMany({
+        where: { status: "active" },
+        select: { id: true, name: true, code: true },
+        orderBy: { name: "asc" },
+      }),
+      prisma.topics.findMany({
+        select: { id: true, name: true, subject_id: true },
+        orderBy: { name: "asc" },
+        take: 200,
+      }),
+      prisma.library_resources.findMany({
+        where: { status: "published", access_type: "subscription_protected" },
+        select: {
+          id: true,
+          title: true,
+          resource_type: true,
+          file_extension: true,
+          audience_type: true,
+          subject_id: true,
+        },
+        orderBy: { title: "asc" },
+        take: 200,
+      }),
+    ]);
+
+    return {
+      exams,
+      exam_categories: examCategories,
+      subjects,
+      topics,
+      resources,
     };
   }
 }

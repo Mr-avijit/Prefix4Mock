@@ -632,7 +632,7 @@ export class AdminTrialMigrationService {
             const paidSub = await tx.user_subscriptions.findFirst({
               where: {
                 user_id: candidate.id,
-                status: { in: ["active" as any, "grace_period" as any, "renewal_pending" as any] },
+                status: { in: ["active" as any, "grace_period" as any, "renewal_pending" as any, "cancel_at_period_end" as any] },
               },
             });
 
@@ -998,7 +998,7 @@ export class AdminTrialMigrationService {
     const activeSub = await prisma.user_subscriptions.findFirst({
       where: {
         user_id: userId,
-        status: { in: ["active" as any, "grace_period" as any, "renewal_pending" as any] },
+        status: { in: ["active" as any, "grace_period" as any, "renewal_pending" as any, "cancel_at_period_end" as any] },
       },
       include: { subscription_plans: true },
     });

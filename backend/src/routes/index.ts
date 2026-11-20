@@ -17,6 +17,12 @@ import { supportRouter } from "./support.routes";
 import { questionRouter } from "./question.routes";
 import { rankingsRouter } from "./rankings.routes";
 import { mediaRouter } from "./media.routes";
+import { libraryRouter } from "./library.routes";
+import { adminLibraryRouter } from "./admin-library.routes";
+import walletRouter from "./wallet.routes";
+import adminWalletRouter from "./admin-wallet.routes";
+import { roadmapRouter } from "./roadmap.routes";
+import { adminRoadmapRouter } from "./admin-roadmap.routes";
 
 export const apiRouter = Router();
 
@@ -26,8 +32,14 @@ apiRouter.use("/student", studentRouter);
 apiRouter.use("/aspirant", aspirantRouter);
 apiRouter.use("/expert", expertRouter);
 apiRouter.use("/admin/subscriptions", adminSubscriptionRouter);
+apiRouter.use("/admin/library", adminLibraryRouter);
+apiRouter.use("/admin/wallet", adminWalletRouter);
+apiRouter.use("/admin/roadmaps", adminRoadmapRouter);
 apiRouter.use("/admin", adminRouter);
 apiRouter.use("/subscription", subscriptionRouter);
+apiRouter.use("/library", libraryRouter);
+apiRouter.use("/roadmaps", roadmapRouter);
+apiRouter.use("/wallet", walletRouter);
 apiRouter.use("/webhooks", webhookRouter);
 apiRouter.use("/profile", profileRouter);
 apiRouter.use("/cron", cronRouter);

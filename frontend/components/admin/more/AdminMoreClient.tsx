@@ -2,9 +2,10 @@
 
 import React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Ticket, CreditCard, FileText, Cpu, ArrowLeft } from "lucide-react";
+import { Ticket, CreditCard, FileText, ArrowLeft, Wallet, Compass } from "lucide-react";
 import GradientCard from "@/components/ui/gradient-card";
 import AdminSubscriptionDashboard from "@/components/admin/subscriptions/AdminSubscriptionDashboard";
+import AdminWalletView from "@/components/admin/wallet/AdminWalletView";
 
 export default function AdminMoreClient() {
   const router = useRouter();
@@ -33,6 +34,32 @@ export default function AdminMoreClient() {
 
         {/* Embedded Subscription Management Workspace */}
         <AdminSubscriptionDashboard onBack={() => router.push("/admin/more")} />
+      </div>
+    );
+  }
+
+  if (currentTab === "wallet") {
+    return (
+      <div className="space-y-6">
+        {/* Navigation Breadcrumb & Back Action */}
+        <div className="flex items-center justify-between pb-4 border-b border-border">
+          <button
+            type="button"
+            onClick={() => router.push("/admin/more")}
+            className="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-bold text-muted-foreground hover:text-foreground bg-secondary/80 hover:bg-secondary rounded-xl transition-all border border-border cursor-pointer shadow-xs"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>← Back to More Modules</span>
+          </button>
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 px-2.5 py-1 rounded-full border border-emerald-500/20">
+              Unified Wallet & Financial Ledger Workspace
+            </span>
+          </div>
+        </div>
+
+        {/* Embedded Admin Wallet Workspace */}
+        <AdminWalletView onBack={() => router.push("/admin/more")} />
       </div>
     );
   }
@@ -74,15 +101,26 @@ export default function AdminMoreClient() {
           colorTheme="blue"
         />
 
-        {/* Card 4: Driver Management */}
+        {/* Card 4: Wallet */}
         <GradientCard
-          title="Driver Management"
-          description="Configure active adapters and switch active providers for Storage, Queue, AI, Cache, Payment, and Notification."
-          href="/admin/drivers"
+          title="Wallet"
+          description="Manage balances, transactions and financial operations."
+          href="/admin/wallet"
           badge="Admin Tool"
           badgeColor="emerald"
-          icon={Cpu}
+          icon={Wallet}
           colorTheme="emerald"
+        />
+
+        {/* Card 5: Study Roadmaps */}
+        <GradientCard
+          title="Study Roadmaps"
+          description="Author and govern structured preparation roadmaps and track candidate milestone goals."
+          href="/admin/roadmaps"
+          badge="Admin Tool"
+          badgeColor="blue"
+          icon={Compass}
+          colorTheme="blue"
         />
       </div>
     </div>

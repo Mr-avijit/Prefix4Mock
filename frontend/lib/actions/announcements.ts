@@ -10,7 +10,20 @@ import {
   AdminAnnouncementFilters,
   UserAnnouncementFilters,
   CreateAnnouncementInput,
+  CreateJobUpdateInput,
   AnnouncementAnalytics,
+  ReviewAction,
+  JobVerificationLog,
+  RequestAnnouncementUploadInput,
+  AnnouncementUploadResult,
+  CandidateJobFilters,
+  CandidateOpportunityItem,
+  CandidateJobHubResponse,
+  AnnouncementNotificationPreferences,
+  AnnouncementNotificationItem,
+  EngagementEventType,
+  TrackEngagementInput,
+  AdminAnnouncementAnalyticsSummary,
 } from "@/types/announcements";
 
 async function fetchBackend(subpath: string, options: RequestInit = {}) {
@@ -49,6 +62,7 @@ export async function getAdminAnnouncements(filters: AdminAnnouncementFilters = 
   if (filters.limit) params.set("limit", String(filters.limit));
   if (filters.search) params.set("search", filters.search);
   if (filters.tab) params.set("tab", filters.tab);
+  if (filters.category) params.set("category", filters.category);
   if (filters.audience) params.set("audience", filters.audience);
   if (filters.priority) params.set("priority", filters.priority);
   if (filters.status) params.set("status", filters.status);
@@ -124,6 +138,7 @@ export async function getUserAnnouncements(filters: UserAnnouncementFilters = {}
   if (filters.limit) params.set("limit", String(filters.limit));
   if (filters.search) params.set("search", filters.search);
   if (filters.tab) params.set("tab", filters.tab);
+  if (filters.category) params.set("category", filters.category);
 
   return fetchBackend(`/api/announcements/user?${params.toString()}`);
 }
@@ -191,4 +206,238 @@ export async function getUserUnreadAnnouncementCount(): Promise<number> {
 export async function getSingleUserAnnouncement(announcementId: string): Promise<AnnouncementItem | null> {
   const data = await fetchBackend(`/api/announcements/user/${announcementId}`);
   return data?.announcement || null;
+}
+
+export async function toggleAnnouncementReaction(announcementId: string, reactionType?: string) {
+  return fetchBackend(`/api/announcements/${announcementId}/reaction`, {
+    method: "POST",
+    body: JSON.stringify({ reactionType }),
+  });
+}
+
+export async function getAnnouncementComments(announcementId: string) {
+  const data = await fetchBackend(`/api/announcements/${announcementId}/comments`);
+  return data?.comments || [];
+}
+
+export async function createAnnouncementComment(announcementId: string, content: string, parentId?: string | null) {
+  return fetchBackend(`/api/announcements/${announcementId}/comments`, {
+    method: "POST",
+    body: JSON.stringify({ content, parentId }),
+  });
+}
+
+export async function editAnnouncementComment(commentId: string, content: string) {
+  return fetchBackend(`/api/announcements/comments/${commentId}`, {
+    method: "PUT",
+    body: JSON.stringify({ content }),
+  });
+}
+
+export async function deleteAnnouncementComment(commentId: string) {
+  return fetchBackend(`/api/announcements/comments/${commentId}`, {
+    method: "DELETE",
+  });
+}
+
+export async function toggleAnnouncementBookmark(announcementId: string) {
+  return fetchBackend(`/api/announcements/${announcementId}/bookmark`, {
+    method: "POST",
+  });
+}
+
+export async function reportAnnouncementOrComment(input: {
+  announcementId?: string;
+  commentId?: string;
+  reason: string;
+  details?: string;
+}) {
+  return fetchBackend(`/api/announcements/${input.announcementId || "target"}/report`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function getAdminModerationReports(filters: { status?: string; page?: number; limit?: number } = {}) {
+  const params = new URLSearchParams();
+  if (filters.status) params.set("status", filters.status);
+  if (filters.page) params.set("page", String(filters.page));
+  if (filters.limit) params.set("limit", String(filters.limit));
+  return fetchBackend(`/api/announcements/admin/reports?${params.toString()}`);
+}
+
+export async function resolveModerationReport(reportId: string, action: "resolve" | "dismiss", resolutionNote?: string) {
+  return fetchBackend(`/api/announcements/admin/reports/${reportId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ action, resolutionNote }),
+  });
+}
+
+export async function adminDeleteComment(commentId: string) {
+  return fetchBackend(`/api/announcements/admin/comments/${commentId}`, {
+    method: "DELETE",
+  });
+}
+
+export async function createExpertAnnouncement(input: CreateAnnouncementInput) {
+  return fetchBackend(`/api/announcements/expert`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function getExpertAnnouncements(filters: AdminAnnouncementFilters = {}) {
+  const params = new URLSearchParams();
+  if (filters.page) params.set("page", String(filters.page));
+  if (filters.limit) params.set("limit", String(filters.limit));
+  if (filters.search) params.set("search", filters.search);
+  if (filters.tab) params.set("tab", filters.tab);
+  if (filters.category) params.set("category", filters.category);
+  return fetchBackend(`/api/announcements/expert/my?${params.toString()}`);
+}
+
+export async function updateExpertAnnouncement(id: string, input: CreateAnnouncementInput) {
+  return fetchBackend(`/api/announcements/expert/${id}`, {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function deleteExpertAnnouncement(id: string) {
+  return fetchBackend(`/api/announcements/expert/${id}`, {
+    method: "DELETE",
+  });
+}
+
+export async function reviewExpertAnnouncement(id: string, action: ReviewAction, reason?: string) {
+  return fetchBackend(`/api/announcements/admin/${id}/review`, {
+    method: "PATCH",
+    body: JSON.stringify({ action, reason }),
+  });
+}
+
+export async function getAdminAnnouncementById(id: string): Promise<AnnouncementItem> {
+  return fetchBackend(`/api/announcements/admin/${id}`);
+}
+
+export async function verifyJobUpdate(id: string, is_verified: boolean, note?: string) {
+  return fetchBackend(`/api/announcements/admin/${id}/verify-job`, {
+    method: "POST",
+    body: JSON.stringify({ is_verified, note }),
+  });
+}
+
+export async function getJobVerificationHistory(id: string): Promise<JobVerificationLog[]> {
+  return fetchBackend(`/api/announcements/admin/${id}/verification-history`);
+}
+
+export async function requestAnnouncementUpload(
+  input: RequestAnnouncementUploadInput
+): Promise<AnnouncementUploadResult> {
+  return fetchBackend(`/api/announcements/request-upload`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function getAttachmentAccessUrl(
+  attachmentId: string,
+  asAttachment: boolean = false
+): Promise<{ accessUrl: string; expiresIn: number; fileName: string }> {
+  return fetchBackend(`/api/announcements/attachments/${attachmentId}/access?asAttachment=${asAttachment}`);
+}
+
+export async function createExpertJobUpdate(input: CreateJobUpdateInput) {
+  return fetchBackend(`/api/announcements/expert/job`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateExpertJobUpdate(id: string, input: CreateJobUpdateInput) {
+  return fetchBackend(`/api/announcements/expert/job/${id}`, {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function getCandidateOpportunities(
+  filters: CandidateJobFilters = {}
+): Promise<CandidateJobHubResponse> {
+  const params = new URLSearchParams();
+  if (filters.search) params.set("search", filters.search);
+  if (filters.opportunity_type && filters.opportunity_type !== "all") params.set("opportunity_type", filters.opportunity_type);
+  if (filters.job_sector && filters.job_sector !== "all") params.set("job_sector", filters.job_sector);
+  if (filters.job_type && filters.job_type !== "all") params.set("job_type", filters.job_type);
+  if (filters.location) params.set("location", filters.location);
+  if (filters.is_verified !== undefined && filters.is_verified !== "all") params.set("is_verified", String(filters.is_verified));
+  if (filters.status && filters.status !== "all") params.set("status", filters.status);
+  if (filters.saved_only) params.set("saved_only", "true");
+  if (filters.sort_by) params.set("sort_by", filters.sort_by);
+  if (filters.page) params.set("page", String(filters.page));
+  if (filters.limit) params.set("limit", String(filters.limit));
+
+  const qs = params.toString();
+  return fetchBackend(`/api/announcements/candidate-jobs${qs ? `?${qs}` : ""}`);
+}
+
+export async function getCandidateOpportunity(id: string): Promise<CandidateOpportunityItem> {
+  return fetchBackend(`/api/announcements/candidate-jobs/${id}`);
+}
+
+// =============================================================================
+// Phase 5: Notification Preferences, In-App Inbox & Engagement Analytics
+// =============================================================================
+
+export async function getAnnouncementNotificationPreferences(): Promise<AnnouncementNotificationPreferences> {
+  return fetchBackend(`/api/announcements/notifications/preferences`);
+}
+
+export async function updateAnnouncementNotificationPreferences(
+  input: Partial<AnnouncementNotificationPreferences>
+): Promise<AnnouncementNotificationPreferences> {
+  return fetchBackend(`/api/announcements/notifications/preferences`, {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function getUserNotificationInbox(
+  page: number = 1,
+  limit: number = 15
+): Promise<{
+  notifications: AnnouncementNotificationItem[];
+  total: number;
+  unreadCount: number;
+  page: number;
+  totalPages: number;
+}> {
+  return fetchBackend(`/api/announcements/notifications/inbox?page=${page}&limit=${limit}`);
+}
+
+export async function markNotificationAsRead(id: string): Promise<{ success: boolean }> {
+  return fetchBackend(`/api/announcements/notifications/inbox/${id}/read`, {
+    method: "PATCH",
+  });
+}
+
+export async function markAllNotificationsAsRead(): Promise<{ success: boolean; updatedCount: number }> {
+  return fetchBackend(`/api/announcements/notifications/inbox/read-all`, {
+    method: "POST",
+  });
+}
+
+export async function trackAnnouncementEngagement(
+  announcementId: string,
+  eventType: EngagementEventType,
+  metadata?: Record<string, any>
+): Promise<{ success: boolean }> {
+  return fetchBackend(`/api/announcements/${announcementId}/engage`, {
+    method: "POST",
+    body: JSON.stringify({ event_type: eventType, metadata }),
+  });
+}
+
+export async function getAdminOverviewAnalytics(): Promise<AdminAnnouncementAnalyticsSummary> {
+  return fetchBackend(`/api/announcements/admin/analytics/overview`);
 }

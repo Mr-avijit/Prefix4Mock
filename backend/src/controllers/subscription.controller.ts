@@ -49,7 +49,7 @@ export class SubscriptionController {
       const currentSub = await prisma.user_subscriptions.findFirst({
         where: {
           user_id: req.user.id,
-          status: { in: ["active" as any, "grace_period" as any, "renewal_pending" as any] },
+          status: { in: ["active" as any, "grace_period" as any, "renewal_pending" as any, "cancel_at_period_end" as any] },
         },
         include: { subscription_plans: true },
         orderBy: { created_at: "desc" },
@@ -82,6 +82,9 @@ export class SubscriptionController {
         } else if (currentSub?.status === "renewal_pending") {
           lifecycleStatus = "paid_renewal_pending";
           statusLabel = "Renewal Pending";
+        } else if (currentSub?.status === "cancel_at_period_end") {
+          lifecycleStatus = "paid_cancelling";
+          statusLabel = "Cancelling at Period End";
         } else {
           lifecycleStatus = "paid_active";
           statusLabel = "Paid Active";
@@ -261,20 +264,62 @@ export class SubscriptionController {
   static async getPlanCatalog(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const roleParam = (req.query.role as string || "all").toLowerCase();
+      const authenticatedUser = req.user;
+      const userRole = authenticatedUser?.role?.toLowerCase();
 
+      // Enforce strict security & role isolation rules:
+      // 1. If an unauthenticated caller attempts to query expert plans
+      if (!authenticatedUser && roleParam === "expert") {
+        sendError(res, "Authentication required to access expert subscription plans", 401);
+        return;
+      }
+
+      // 2. If an authenticated candidate (student/aspirant) attempts to query expert plans
+      if (authenticatedUser && (userRole === "student" || userRole === "aspirant") && roleParam === "expert") {
+        sendError(res, "Access denied: expert plans are only available to verified expert accounts", 403);
+        return;
+      }
+
+      // 3. If an authenticated expert attempts to query candidate plans
+      if (authenticatedUser && userRole === "expert" && (roleParam === "student" || roleParam === "aspirant")) {
+        sendError(res, "Access denied: candidate plans are not available to expert accounts", 403);
+        return;
+      }
+
+      // Base query: only active, non-archived, non-hidden plans
       const whereClause: any = {
         is_archived: false,
         status: "active",
-        visibility: { in: ["public", "private"] },
+        visibility: { not: "hidden" },
       };
 
-      if (roleParam !== "all") {
+      if (authenticatedUser && userRole === "expert") {
+        // Authenticated expert: strictly return expert plans only
+        whereClause.visibility_type = "expert";
+      } else if (authenticatedUser && userRole === "student") {
+        // Authenticated student: strictly return student or both plans
+        whereClause.visibility_type = { in: ["student", "both"] };
+      } else if (authenticatedUser && userRole === "aspirant") {
+        // Authenticated aspirant: strictly return aspirant or both plans
+        whereClause.visibility_type = { in: ["aspirant", "both"] };
+      } else if (authenticatedUser && (userRole === "admin" || userRole === "superadmin")) {
+        // Admin: can query specific role or all
         if (roleParam === "expert") {
           whereClause.visibility_type = "expert";
         } else if (roleParam === "student") {
           whereClause.visibility_type = { in: ["student", "both"] };
         } else if (roleParam === "aspirant") {
           whereClause.visibility_type = { in: ["aspirant", "both"] };
+        }
+      } else {
+        // Public / Unauthenticated user:
+        // EXPERT PLANS ARE ALWAYS EXCLUDED FROM PUBLIC / UNAUTHENTICATED CATALOG
+        if (roleParam === "student") {
+          whereClause.visibility_type = { in: ["student", "both"] };
+        } else if (roleParam === "aspirant") {
+          whereClause.visibility_type = { in: ["aspirant", "both"] };
+        } else {
+          whereClause.visibility_type = { in: ["student", "aspirant", "both"] };
         }
       }
 
@@ -293,6 +338,33 @@ export class SubscriptionController {
         if (p.visibility_type === "expert") {
           expertPermissions = parseExpertPermissions(p.permissions);
         }
+
+        let libraryAccessSummary = "Free Smart Library Access";
+        const libAccess =
+          p.permissions && typeof p.permissions === "object"
+            ? (p.permissions as any).library_access
+            : null;
+
+        if (libAccess) {
+          if (libAccess.access_type === "all_premium") {
+            libraryAccessSummary = "Full Premium Smart Library Included";
+          } else if (libAccess.access_type === "selected") {
+            const parts: string[] = [];
+            if (libAccess.exam_ids?.length) parts.push(`${libAccess.exam_ids.length} Exams`);
+            if (libAccess.subject_ids?.length) parts.push(`${libAccess.subject_ids.length} Subjects`);
+            if (libAccess.resource_ids?.length) parts.push(`${libAccess.resource_ids.length} Resources`);
+            libraryAccessSummary =
+              parts.length > 0
+                ? `Selected Library Content (${parts.join(", ")})`
+                : "Selected Premium Library Content Included";
+          } else if (libAccess.access_type === "none") {
+            libraryAccessSummary = "Free Smart Library Access";
+          }
+        } else if (Number(p.price) > 0) {
+          // Legacy paid plan fallback for existing subscribers
+          libraryAccessSummary = "Full Premium Smart Library Included";
+        }
+
         return {
           id: p.id,
           name: p.name,
@@ -308,50 +380,49 @@ export class SubscriptionController {
           isRecommended: p.is_recommended,
           tierRank: p.tier_rank,
           permissions: p.permissions,
+          libraryAccess: libAccess,
+          libraryAccessSummary,
           expertPermissions,
           durations: p.subscription_plan_durations || [],
         };
       });
 
-      // Structured Plan Comparison Matrix
-      const comparisonMatrix = [
-        {
-          feature: "Mock Exam Generation & Taking",
-          student: "Unlimited (All Academic Tracks)",
-          aspirant: "Unlimited (Multi-Exam Pass)",
-          expert: "Authoring, Scheduling & Publishing",
-        },
-        {
-          feature: "Chapter Tests & Practice Quizzes",
-          student: "Included with Instant Solutions",
-          aspirant: "Included with Comprehensive Explanations",
-          expert: "Question Bank Authoring Access",
-        },
-        {
-          feature: "AI Analytics & Percentile Tracking",
-          student: "Subject-wise & Topic Breakdown",
-          aspirant: "All-India Percentile & Live Ranks",
-          expert: "Cohort Diagnostics & Gradebook Export",
-        },
-        {
-          feature: "Previous Year Questions (PYQs)",
-          student: "Last 5 Years Solved",
-          aspirant: "Complete 15-Year Archive Solved",
-          expert: "Full Repository & Tagging Reference",
-        },
-        {
-          feature: "Live Invigilation & Control Room",
-          student: "Secure Candidate Mode",
-          aspirant: "Secure Candidate Mode",
-          expert: "Full Invigilator Access & Real-Time Monitoring",
-        },
-        {
-          feature: "Support & Guidance",
-          student: "Community & Platform Support",
-          aspirant: "Priority 24/7 Academic Support",
-          expert: "Dedicated Faculty Specialist Desk",
-        },
-      ];
+      // Role-isolated Comparison Matrix: Expert tier is NEVER exposed in candidate/public comparison matrix
+      const isExpert = (authenticatedUser && userRole === "expert") || roleParam === "expert";
+      const comparisonMatrix = isExpert
+        ? []
+        : [
+            {
+              feature: "Mock Exam Generation & Taking",
+              student: "Unlimited (All Academic Tracks)",
+              aspirant: "Unlimited (Multi-Exam Pass)",
+            },
+            {
+              feature: "Chapter Tests & Practice Quizzes",
+              student: "Included with Instant Solutions",
+              aspirant: "Included with Comprehensive Explanations",
+            },
+            {
+              feature: "AI Analytics & Percentile Tracking",
+              student: "Subject-wise & Topic Breakdown",
+              aspirant: "All-India Percentile & Live Ranks",
+            },
+            {
+              feature: "Previous Year Questions (PYQs)",
+              student: "Last 5 Years Solved",
+              aspirant: "Complete 15-Year Archive Solved",
+            },
+            {
+              feature: "Live Invigilation & Control Room",
+              student: "Secure Candidate Mode",
+              aspirant: "Secure Candidate Mode",
+            },
+            {
+              feature: "Support & Guidance",
+              student: "Community & Platform Support",
+              aspirant: "Priority 24/7 Academic Support",
+            },
+          ];
 
       sendSuccess(res, {
         plans: formattedPlans,
@@ -528,6 +599,11 @@ export class SubscriptionController {
         autoRenew: Boolean(autoRenew),
       });
 
+      if (!result.success) {
+        sendError(res, result.message || "Failed to create checkout order", 400);
+        return;
+      }
+
       sendSuccess(res, result, "Checkout order created");
     } catch (err: any) {
       logger.error("[SubscriptionController.createCheckout] Error:", err.message || err);
@@ -557,6 +633,11 @@ export class SubscriptionController {
         couponCode,
         autoRenew: Boolean(autoRenew),
       });
+
+      if (!result.success) {
+        sendError(res, result.message || "Failed to create payment order", 400);
+        return;
+      }
 
       sendSuccess(res, result, "Order created successfully");
     } catch (err: any) {
@@ -663,10 +744,57 @@ export class SubscriptionController {
       }
 
       const result = await SubscriptionService.cancelAutoRenew(req.user.id, subscriptionId);
-      sendSuccess(res, result, "Auto-renewal cancelled successfully");
+      sendSuccess(res, result, result.message || "Auto-renewal cancelled successfully");
     } catch (err: any) {
       logger.error("[SubscriptionController.cancelAutoRenew] Error:", err.message || err);
-      sendError(res, err.message || "Failed to cancel auto-renewal", 500);
+      sendError(res, err.message || "Failed to cancel auto-renewal", 400);
+    }
+  }
+
+  /**
+   * POST /api/subscription/request-refund
+   * User-initiated refund request for a completed payment.
+   */
+  static async requestRefund(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+      const { paymentId, reason } = req.body;
+      if (!paymentId) {
+        sendError(res, "Payment ID is required", 400);
+        return;
+      }
+      if (!reason || reason.trim().length < 5) {
+        sendError(res, "A detailed refund reason is required (minimum 5 characters)", 400);
+        return;
+      }
+
+      const result = await SubscriptionService.requestRefund(req.user.id, paymentId, reason);
+      sendSuccess(res, result, result.message);
+    } catch (err: any) {
+      logger.error("[SubscriptionController.requestRefund] Error:", err.message || err);
+      sendError(res, err.message || "Failed to submit refund request", 400);
+    }
+  }
+
+  /**
+   * GET /api/subscription/refunds
+   * Fetch user refund requests and processed refunds history.
+   */
+  static async getUserRefunds(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+
+      const refunds = await SubscriptionService.getUserRefunds(req.user.id);
+      sendSuccess(res, { refunds }, "Refunds retrieved successfully");
+    } catch (err: any) {
+      logger.error("[SubscriptionController.getUserRefunds] Error:", err.message || err);
+      sendError(res, err.message || "Failed to load refund history", 500);
     }
   }
 
@@ -770,6 +898,11 @@ export class SubscriptionController {
         return;
       }
       const { id } = req.params;
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+      if (!isUuid) {
+        sendError(res, "Invoice not found", 404);
+        return;
+      }
 
       const invoice = await prisma.billing_invoices.findUnique({
         where: { id },

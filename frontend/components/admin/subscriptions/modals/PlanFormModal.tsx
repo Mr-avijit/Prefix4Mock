@@ -10,7 +10,9 @@ import {
   VisibilityType,
   PlanVisibility,
   PlanStatus,
+  PlanLibraryAccess,
 } from "@/types/admin-subscription";
+import LibraryAccessConfigSection from "../shared/LibraryAccessConfigSection";
 
 interface PlanFormModalProps {
   isOpen: boolean;
@@ -38,9 +40,9 @@ export default function PlanFormModal({
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const [description, setDescription] = useState("");
-  const [price, setPrice] = useState("999");
+  const [price, setPrice] = useState("");
   const [currency, setCurrency] = useState("INR");
-  const [durationDays, setDurationDays] = useState("90");
+  const [durationDays, setDurationDays] = useState("");
   const [visibilityType, setVisibilityType] = useState<VisibilityType>("student");
   const [visibility, setVisibility] = useState<PlanVisibility>("public");
   const [accentColor, setAccentColor] = useState("#8b5cf6");
@@ -51,12 +53,22 @@ export default function PlanFormModal({
 
   // Expert Permissions State
   const [maxMocksUnlimited, setMaxMocksUnlimited] = useState(false);
-  const [maxMocksPerMonth, setMaxMocksPerMonth] = useState("30");
-  const [maxQuestionsPerMock, setMaxQuestionsPerMock] = useState("100");
+  const [maxMocksPerMonth, setMaxMocksPerMonth] = useState("");
+  const [maxQuestionsPerMock, setMaxQuestionsPerMock] = useState("");
   const [canAuthorSolutions, setCanAuthorSolutions] = useState(false);
   const [canAccessControlRoom, setCanAccessControlRoom] = useState(false);
   const [canExportAnalytics, setCanExportAnalytics] = useState(false);
-  const [allowedMockTypes, setAllowedMockTypes] = useState<string[]>(["sectional", "full_length"]);
+  const [allowedMockTypes, setAllowedMockTypes] = useState<string[]>([]);
+
+  // Smart Library Access State
+  const [libraryAccess, setLibraryAccess] = useState<PlanLibraryAccess>({
+    access_type: "all_premium",
+    exam_ids: [],
+    exam_category_ids: [],
+    subject_ids: [],
+    topic_ids: [],
+    resource_ids: [],
+  });
 
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -75,6 +87,28 @@ export default function PlanFormModal({
       setIsRecommended(planToEdit.isRecommended);
       setTierRank(String(planToEdit.tierRank || 0));
       setStatus(planToEdit.status);
+
+      // Load library access if present
+      const rawLib = (planToEdit.permissions as any)?.library_access || planToEdit.libraryAccess;
+      if (rawLib) {
+        setLibraryAccess({
+          access_type: rawLib.access_type || "all_premium",
+          exam_ids: Array.isArray(rawLib.exam_ids) ? rawLib.exam_ids : [],
+          exam_category_ids: Array.isArray(rawLib.exam_category_ids) ? rawLib.exam_category_ids : [],
+          subject_ids: Array.isArray(rawLib.subject_ids) ? rawLib.subject_ids : [],
+          topic_ids: Array.isArray(rawLib.topic_ids) ? rawLib.topic_ids : [],
+          resource_ids: Array.isArray(rawLib.resource_ids) ? rawLib.resource_ids : [],
+        });
+      } else {
+        setLibraryAccess({
+          access_type: "all_premium",
+          exam_ids: [],
+          exam_category_ids: [],
+          subject_ids: [],
+          topic_ids: [],
+          resource_ids: [],
+        });
+      }
 
       // Load expert permissions if present
       if (planToEdit.visibilityType === "expert" && planToEdit.permissions) {
@@ -96,9 +130,9 @@ export default function PlanFormModal({
       setName("");
       setCode("");
       setDescription("");
-      setPrice("999");
+      setPrice("");
       setCurrency("INR");
-      setDurationDays("90");
+      setDurationDays("");
       setVisibilityType("student");
       setVisibility("public");
       setAccentColor("#8b5cf6");
@@ -107,12 +141,20 @@ export default function PlanFormModal({
       setTierRank("0");
       setStatus("active");
       setMaxMocksUnlimited(false);
-      setMaxMocksPerMonth("30");
-      setMaxQuestionsPerMock("100");
+      setMaxMocksPerMonth("");
+      setMaxQuestionsPerMock("");
       setCanAuthorSolutions(false);
       setCanAccessControlRoom(false);
       setCanExportAnalytics(false);
-      setAllowedMockTypes(["sectional", "full_length"]);
+      setAllowedMockTypes([]);
+      setLibraryAccess({
+        access_type: "all_premium",
+        exam_ids: [],
+        exam_category_ids: [],
+        subject_ids: [],
+        topic_ids: [],
+        resource_ids: [],
+      });
     }
     setFormError(null);
   }, [planToEdit, isOpen]);
@@ -174,6 +216,8 @@ export default function PlanFormModal({
       };
     }
 
+    permissionsPayload.library_access = libraryAccess;
+
     const payload: any = {
       name,
       description: description.trim() || null,
@@ -188,6 +232,7 @@ export default function PlanFormModal({
       tier_rank: parsedTier,
       status,
       permissions: permissionsPayload,
+      library_access: libraryAccess,
     };
 
     if (!planToEdit) {
@@ -433,6 +478,14 @@ export default function PlanFormModal({
               </label>
             </div>
           </div>
+
+          {/* SMART LIBRARY ACCESS ENTITLEMENT */}
+          <LibraryAccessConfigSection
+            value={libraryAccess}
+            onChange={setLibraryAccess}
+            targetRole={visibilityType}
+            disabled={isSaving}
+          />
 
           {/* EXPERT PERMISSIONS SECTION (If target role is Expert) */}
           {visibilityType === "expert" && (

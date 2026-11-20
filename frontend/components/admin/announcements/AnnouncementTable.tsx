@@ -20,6 +20,9 @@ import {
   Paperclip,
   CheckCircle2,
   Clock,
+  Briefcase,
+  ShieldCheck,
+  Building2,
 } from "lucide-react";
 import { AnnouncementItem, AnnouncementPriority, AnnouncementStatus } from "@/types/announcements";
 
@@ -33,6 +36,8 @@ interface AnnouncementTableProps {
   onStatusChange: (item: AnnouncementItem, status: AnnouncementStatus) => void;
   onDelete: (item: AnnouncementItem) => void;
   onOpenAnalytics: (item: AnnouncementItem) => void;
+  onReview?: (item: AnnouncementItem, action: "approve" | "reject", reason?: string) => void;
+  onOpenReview?: (item: AnnouncementItem) => void;
 }
 
 export default function AnnouncementTable({
@@ -45,6 +50,8 @@ export default function AnnouncementTable({
   onStatusChange,
   onDelete,
   onOpenAnalytics,
+  onReview,
+  onOpenReview,
 }: AnnouncementTableProps) {
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
 
@@ -124,6 +131,27 @@ export default function AnnouncementTable({
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">
                       {stripHtml(item.content)}
                     </p>
+                    {item.job_details && (
+                      <div className="flex items-center gap-1.5 flex-wrap pt-0.5 text-[10px]">
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold uppercase text-[9px]">
+                          <Briefcase className="w-2.5 h-2.5" />
+                          <span>{item.job_details.opportunity_type || "Job"}</span>
+                        </span>
+                        {item.job_details.organization_name && (
+                          <span className="font-semibold text-slate-700 dark:text-slate-300 truncate max-w-[120px]">
+                            {item.job_details.organization_name}
+                          </span>
+                        )}
+                        {item.job_details.is_verified ? (
+                          <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-emerald-600 dark:text-emerald-400">
+                            <ShieldCheck className="w-2.5 h-2.5" />
+                            <span>Verified</span>
+                          </span>
+                        ) : (
+                          <span className="text-[9px] text-slate-400">Unverified</span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               </td>
@@ -195,19 +223,51 @@ export default function AnnouncementTable({
 
               {/* ACTIONS */}
               <td className="py-3.5 px-3 text-right shrink-0 whitespace-nowrap">
-                <ActionMenu
-                  item={item}
-                  isOpen={activeMenuId === item.id}
-                  onToggle={() => setActiveMenuId(activeMenuId === item.id ? null : item.id)}
-                  onClose={() => setActiveMenuId(null)}
-                  onView={() => onView(item)}
-                  onEdit={() => onEdit(item)}
-                  onDuplicate={() => onDuplicate(item)}
-                  onTogglePin={() => onTogglePin(item)}
-                  onStatusChange={(status) => onStatusChange(item, status)}
-                  onDelete={() => onDelete(item)}
-                  onOpenAnalytics={() => onOpenAnalytics(item)}
-                />
+                <div className="flex items-center justify-end gap-1.5">
+                  {(item.status === "pending_review" || item.status === "changes_requested" || item.job_details) && onOpenReview && (
+                    <button
+                      onClick={() => onOpenReview(item)}
+                      className="px-2.5 py-1 text-[11px] font-bold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition-colors cursor-pointer"
+                      title="Inspect full submission, verify source & review"
+                    >
+                      Review
+                    </button>
+                  )}
+                  {item.status === "pending_review" && onReview && (
+                    <>
+                      <button
+                        onClick={() => onReview(item, "approve")}
+                        className="px-2 py-1 text-[11px] font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors cursor-pointer"
+                        title="Quick Approve Submission"
+                      >
+                        Approve
+                      </button>
+                      <button
+                        onClick={() => {
+                          const reason = prompt("Enter rejection reason / feedback for expert:") || "";
+                          onReview(item, "reject", reason);
+                        }}
+                        className="px-2 py-1 text-[11px] font-bold rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 dark:bg-rose-950/40 dark:text-rose-400 border border-rose-200 dark:border-rose-800 transition-colors cursor-pointer"
+                        title="Quick Reject"
+                      >
+                        Reject
+                      </button>
+                    </>
+                  )}
+                  <ActionMenu
+                    item={item}
+                    isOpen={activeMenuId === item.id}
+                    onToggle={() => setActiveMenuId(activeMenuId === item.id ? null : item.id)}
+                    onClose={() => setActiveMenuId(null)}
+                    onView={() => onView(item)}
+                    onEdit={() => onEdit(item)}
+                    onDuplicate={() => onDuplicate(item)}
+                    onTogglePin={() => onTogglePin(item)}
+                    onStatusChange={(status) => onStatusChange(item, status)}
+                    onDelete={() => onDelete(item)}
+                    onOpenAnalytics={() => onOpenAnalytics(item)}
+                  />
+                </div>
               </td>
             </tr>
           ))}
@@ -293,6 +353,10 @@ function StatusBadge({ status }: { status: AnnouncementStatus }) {
       label: "Draft",
       className: "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700",
     },
+    pending_review: {
+      label: "In Review",
+      className: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20",
+    },
     scheduled: {
       label: "Scheduled",
       className: "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20",
@@ -300,6 +364,14 @@ function StatusBadge({ status }: { status: AnnouncementStatus }) {
     published: {
       label: "Published",
       className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20",
+    },
+    rejected: {
+      label: "Rejected",
+      className: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20",
+    },
+    changes_requested: {
+      label: "Changes Requested",
+      className: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20",
     },
     expired: {
       label: "Expired",

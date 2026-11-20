@@ -1,13 +1,23 @@
 "use client";
 
 import React from "react";
+import { ShieldAlert, Clock, BarChart3 } from "lucide-react";
 
-export type AnnouncementTabType = "all" | "published" | "scheduled" | "drafts" | "expired" | "archived";
+export type AnnouncementTabType =
+  | "all"
+  | "published"
+  | "scheduled"
+  | "drafts"
+  | "pending_review"
+  | "expired"
+  | "archived"
+  | "moderation"
+  | "analytics";
 
 interface AnnouncementTabsProps {
   activeTab: AnnouncementTabType;
   onTabChange: (tab: AnnouncementTabType) => void;
-  counts?: Record<AnnouncementTabType, number>;
+  counts?: Partial<Record<AnnouncementTabType, number>>;
 }
 
 export default function AnnouncementTabs({
@@ -15,13 +25,16 @@ export default function AnnouncementTabs({
   onTabChange,
   counts,
 }: AnnouncementTabsProps) {
-  const tabs: { id: AnnouncementTabType; label: string }[] = [
+  const tabs: { id: AnnouncementTabType; label: string; icon?: React.ComponentType<{ className?: string }> }[] = [
     { id: "all", label: "All" },
     { id: "published", label: "Published" },
     { id: "scheduled", label: "Scheduled" },
+    { id: "pending_review", label: "Pending Review", icon: Clock },
     { id: "drafts", label: "Drafts" },
     { id: "expired", label: "Expired" },
     { id: "archived", label: "Archived" },
+    { id: "moderation", label: "Moderation Queue", icon: ShieldAlert },
+    { id: "analytics", label: "Analytics Overview", icon: BarChart3 },
   ];
 
   return (
@@ -29,6 +42,7 @@ export default function AnnouncementTabs({
       {tabs.map((tab) => {
         const isActive = activeTab === tab.id;
         const count = counts?.[tab.id];
+        const Icon = tab.icon;
 
         return (
           <button
@@ -40,6 +54,7 @@ export default function AnnouncementTabs({
                 : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/50 border border-transparent"
             }`}
           >
+            {Icon && <Icon className="w-3.5 h-3.5" />}
             <span>{tab.label}</span>
             {typeof count === "number" && (
               <span

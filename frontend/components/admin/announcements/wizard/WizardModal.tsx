@@ -31,6 +31,9 @@ export default function WizardModal({
   // Form State
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
+  const [category, setCategory] = useState<string>("general");
+  const [commentsEnabled, setCommentsEnabled] = useState(true);
+  const [reactionsEnabled, setReactionsEnabled] = useState(true);
   const [audienceType, setAudienceType] = useState<AudienceType>("all");
   const [targetId, setTargetId] = useState<string | null>(null);
   const [specificUserIds, setSpecificUserIds] = useState<string[]>([]);
@@ -51,6 +54,9 @@ export default function WizardModal({
     if (initialData) {
       setTitle(initialData.title || "");
       setContent(initialData.content || "");
+      setCategory(initialData.type || "general");
+      setCommentsEnabled(initialData.comments_enabled ?? true);
+      setReactionsEnabled(initialData.reactions_enabled ?? true);
       const primaryTarget = initialData.targets?.[0];
       setAudienceType(primaryTarget?.target_type || "all");
       setTargetId(primaryTarget?.target_id || null);
@@ -81,6 +87,9 @@ export default function WizardModal({
     setCurrentStep(1);
     setTitle("");
     setContent("");
+    setCategory("general");
+    setCommentsEnabled(true);
+    setReactionsEnabled(true);
     setAudienceType("all");
     setTargetId(null);
     setSpecificUserIds([]);
@@ -131,9 +140,14 @@ export default function WizardModal({
       const payload: CreateAnnouncementInput = {
         title,
         content,
+        type: category,
         priority,
         is_pinned: isPinned,
         requires_acknowledgement: requiresAck,
+        comments_enabled: commentsEnabled,
+        reactions_enabled: reactionsEnabled,
+        replies_enabled: commentsEnabled,
+        author_role: "admin",
         audience_type: audienceType,
         target_id: targetId,
         specific_user_ids: specificUserIds,
@@ -199,6 +213,12 @@ export default function WizardModal({
               setTitle={setTitle}
               content={content}
               setContent={setContent}
+              category={category}
+              setCategory={setCategory}
+              commentsEnabled={commentsEnabled}
+              setCommentsEnabled={setCommentsEnabled}
+              reactionsEnabled={reactionsEnabled}
+              setReactionsEnabled={setReactionsEnabled}
               attachments={attachments}
               setAttachments={setAttachments}
               errors={errors}

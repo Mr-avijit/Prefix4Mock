@@ -14,15 +14,13 @@ export function getPrismaClient(): PrismaClient {
 
     // Ensure special characters in database URL password (like @) are properly percent-encoded for standard URL parsers
     if (connectionUrl && connectionUrl.includes("@") && connectionUrl.split("@").length > 2) {
-      try {
-        new URL(connectionUrl);
-      } catch {
-        const lastAtIndex = connectionUrl.lastIndexOf("@");
-        const protocolEnd = connectionUrl.indexOf("://") + 3;
-        const userInfo = connectionUrl.substring(protocolEnd, lastAtIndex);
-        const hostAndRest = connectionUrl.substring(lastAtIndex + 1);
-        const [user, ...pwdParts] = userInfo.split(":");
-        const pwd = pwdParts.join(":");
+      const lastAtIndex = connectionUrl.lastIndexOf("@");
+      const protocolEnd = connectionUrl.indexOf("://") + 3;
+      const userInfo = connectionUrl.substring(protocolEnd, lastAtIndex);
+      const hostAndRest = connectionUrl.substring(lastAtIndex + 1);
+      const [user, ...pwdParts] = userInfo.split(":");
+      const pwd = pwdParts.join(":");
+      if (!pwd.includes("%")) {
         connectionUrl = `${connectionUrl.substring(0, protocolEnd)}${user}:${encodeURIComponent(pwd)}@${hostAndRest}`;
       }
     }

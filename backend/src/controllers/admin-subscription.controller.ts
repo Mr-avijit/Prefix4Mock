@@ -537,4 +537,32 @@ export class AdminSubscriptionController {
       sendError(res, err.message || "Failed to reset user frequency lock", 400);
     }
   }
+
+  // ===========================================================================
+  // MODULE H: REFUND MANAGEMENT
+  // ===========================================================================
+
+  static async processRefund(req: AuthenticatedRequest, res: Response): Promise<void> {
+    const { AdminController } = await import("./admin.controller");
+    return AdminController.processRefund(req, res);
+  }
+
+  static async getRefunds(req: AuthenticatedRequest, res: Response): Promise<void> {
+    const { AdminController } = await import("./admin.controller");
+    return AdminController.getRefunds(req, res);
+  }
+
+  // ===========================================================================
+  // MODULE I: LIBRARY ENTITLEMENT OPTIONS
+  // ===========================================================================
+
+  static async getLibraryOptions(_req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const options = await AdminSubscriptionService.getLibraryOptions();
+      sendSuccess(res, options);
+    } catch (err: any) {
+      logger.error("[AdminSubscriptionController.getLibraryOptions] Error:", err.message || err);
+      sendError(res, "Failed to load library options", 500);
+    }
+  }
 }

@@ -1,11 +1,11 @@
 import React from "react";
 import PageContainer from "@/components/dashboard/layout/PageContainer";
-import UserLibraryClient from "@/components/shared/library/UserLibraryClient";
+import StudentLibraryClient from "@/components/student/library/StudentLibraryClient";
 
 export default function StudentLibraryPage() {
   return (
     <PageContainer>
-      <UserLibraryClient role="Student" />
+      <StudentLibraryClient />
     </PageContainer>
   );
 }

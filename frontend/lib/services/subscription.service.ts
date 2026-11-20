@@ -1,5 +1,5 @@
 // frontend/lib/services/subscription.service.ts
-import { fetchFromBackend } from "./http-client";
+import { apiClient } from "../api-client";
 import {
   UserSubscriptionDetailsResponse,
   PlanCatalogResponse,
@@ -45,23 +45,20 @@ export interface SubscriptionPlan {
 
 export class SubscriptionService {
   static async getSettings(): Promise<any> {
-    return fetchFromBackend("/api/admin/subscription/settings");
+    return apiClient.get("/api/admin/subscription/settings");
   }
 
   static async updateSettings(settings: Record<string, any>, _userId: string): Promise<any> {
-    return fetchFromBackend("/api/admin/subscription/settings", {
-      method: "PUT",
-      body: JSON.stringify(settings),
-    });
+    return apiClient.put("/api/admin/subscription/settings", settings);
   }
 
   static async getSubscriptionEntitlement(_userId?: string): Promise<UserSubscriptionDetailsResponse> {
-    return fetchFromBackend("/api/subscription/details");
+    return apiClient.get<UserSubscriptionDetailsResponse>("/api/subscription/details");
   }
 
   static async getPlanCatalog(role?: string): Promise<PlanCatalogResponse> {
     const query = role && role !== "all" ? `?role=${role}` : "";
-    return fetchFromBackend(`/api/subscription/catalog${query}`);
+    return apiClient.get<PlanCatalogResponse>(`/api/subscription/catalog${query}`);
   }
 
   static async getUsageHistory(params?: {
@@ -75,44 +72,38 @@ export class SubscriptionService {
     if (params?.type && params.type !== "all") searchParams.append("type", params.type);
 
     const query = searchParams.toString() ? `?${searchParams.toString()}` : "";
-    return fetchFromBackend(`/api/subscription/usage-history${query}`);
+    return apiClient.get<UsageHistoryResponse>(`/api/subscription/usage-history${query}`);
   }
 
   static async getEntitlement(): Promise<any> {
-    return fetchFromBackend("/api/subscription/entitlement");
+    return apiClient.get("/api/subscription/entitlement");
   }
 
   static async calculateProration(userId: string, targetPlanId: string, durationType: string): Promise<any> {
-    return fetchFromBackend("/api/subscription/calculate-proration", {
-      method: "POST",
-      body: JSON.stringify({ userId, targetPlanId, durationType }),
-    });
+    return apiClient.post("/api/subscription/calculate-proration", { userId, targetPlanId, durationType });
   }
 
   static async createCheckoutOrder(params: any): Promise<any> {
-    return fetchFromBackend("/api/subscription/create-order", {
-      method: "POST",
-      body: JSON.stringify(params),
-    });
+    return apiClient.post("/api/subscription/create-order", params);
   }
 
   static async verifyPayment(params: any): Promise<any> {
-    return fetchFromBackend("/api/subscription/verify-payment", {
-      method: "POST",
-      body: JSON.stringify(params),
-    });
+    return apiClient.post("/api/subscription/verify-payment", params);
   }
 
   static async cancelAutoRenew(subscriptionId: string, reason?: string): Promise<any> {
-    return fetchFromBackend("/api/subscription/cancel-autorenew", {
-      method: "POST",
-      body: JSON.stringify({ subscriptionId, reason }),
-    });
+    return apiClient.post("/api/subscription/cancel-autorenew", { subscriptionId, reason });
+  }
+
+  static async requestRefund(paymentId: string, reason: string): Promise<any> {
+    return apiClient.post("/api/subscription/request-refund", { paymentId, reason });
+  }
+
+  static async getUserRefunds(): Promise<any> {
+    return apiClient.get("/api/subscription/refunds");
   }
 
   static async runDailySubscriptionCron(): Promise<any> {
-    return fetchFromBackend("/api/cron/subscription-expiry", {
-      method: "POST",
-    });
+    return apiClient.post("/api/cron/subscription-expiry");
   }
 }

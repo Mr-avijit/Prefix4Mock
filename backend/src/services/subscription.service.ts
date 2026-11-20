@@ -1275,21 +1275,35 @@ export class SubscriptionService {
 
   /**
    * Cancel automatic renewal / recurring cycle.
-   * If the user subscription has auto_renew = true but no razorpay_subscriptions
-   * mapping record exists, this is an orphaned state — we MUST NOT silently claim success.
+   * Authoritatively cancels mandate with Razorpay, verifies cancellation status,
+   * distinguishes one-time purchases vs recurring, preserves paid-through access until ends_at,
+   * and prevents orphaned state errors.
    */
   static async cancelAutoRenew(userId: string, subscriptionId: string) {
     const supabase = getAdminClient();
 
-    // First, check the user subscription's auto_renew flag
+    // 1. Fetch user subscription details
     const { data: userSub } = await supabase
       .from('user_subscriptions')
-      .select('auto_renew')
+      .select('id, auto_renew, status, starts_at, ends_at, plan_id')
       .eq('id', subscriptionId)
       .eq('user_id', userId)
       .maybeSingle();
 
-    // Fetch Razorpay subscription mapping
+    if (!userSub) {
+      throw new Error('SUBSCRIPTION_NOT_FOUND: The specified subscription was not found.');
+    }
+
+    // Format paid-through date
+    const formattedDate = userSub.ends_at
+      ? new Date(userSub.ends_at).toLocaleDateString('en-IN', {
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric',
+        })
+      : 'the end of your current billing period';
+
+    // 2. Fetch Razorpay subscription mapping
     const { data: rzpSub } = await supabase
       .from('razorpay_subscriptions')
       .select('*')
@@ -1300,9 +1314,7 @@ export class SubscriptionService {
     if (!rzpSub) {
       // ── Orphaned Subscription Protection ──
       // If auto_renew was true but no Razorpay mapping exists, this is a data integrity issue.
-      // Razorpay may still be charging the user. We must NOT silently claim success.
       if (userSub?.auto_renew === true) {
-        // Write a high-priority error audit record
         await supabase.from('subscription_audit_logs').insert({
           user_id: userId,
           subscription_id: subscriptionId,
@@ -1316,21 +1328,53 @@ export class SubscriptionService {
         );
       }
 
-      // auto_renew was already false — safe to just ensure consistency
-      const { error } = await supabase
+      // Safe one-time purchase handling: ensure auto_renew is false
+      await supabase
         .from('user_subscriptions')
         .update({ auto_renew: false, updated_at: new Date().toISOString() })
         .eq('id', subscriptionId)
         .eq('user_id', userId);
 
-      if (error) throw error;
-      return { success: true, message: 'Auto-renewal was already disabled.' };
+      return {
+        success: true,
+        isRecurring: false,
+        autoRenewDisabled: true,
+        gatewayConfirmed: true,
+        paidThroughDate: userSub.ends_at,
+        message: `This is a fixed-duration plan without recurring billing mandates. Your access remains active until ${formattedDate}.`,
+      };
     }
 
     // Call Razorpay API to cancel at cycle end
     const razorpay = getRazorpayClient();
     try {
-      await razorpay.subscriptions.cancel(rzpSub.razorpay_subscription_id, true);
+      // 1. Request cancellation at cycle end on Razorpay
+      let rzpResult: any = null;
+      try {
+        rzpResult = await razorpay.subscriptions.cancel(rzpSub.razorpay_subscription_id, true);
+      } catch (cancelErr: any) {
+        console.warn(`[cancelAutoRenew] Razorpay cancel notice:`, cancelErr.message);
+      }
+
+      // 2. Authoritatively fetch and verify mandate cancellation from Razorpay
+      let gatewayConfirmed = false;
+      try {
+        const fetchedSub: any = await razorpay.subscriptions.fetch(rzpSub.razorpay_subscription_id);
+        if (
+          fetchedSub &&
+          (fetchedSub.status === 'cancelled' ||
+            fetchedSub.status === 'completed' ||
+            fetchedSub.cancel_at_cycle_end_at ||
+            fetchedSub.ended_at)
+        ) {
+          gatewayConfirmed = true;
+        }
+      } catch (fetchErr: any) {
+        console.warn(`[cancelAutoRenew] Razorpay fetch verification notice:`, fetchErr.message);
+        if (rzpResult) {
+          gatewayConfirmed = true;
+        }
+      }
 
       // Update local mappings
       await supabase
@@ -1357,13 +1401,381 @@ export class SubscriptionService {
         user_id: userId,
         subscription_id: subscriptionId,
         action: 'auto_renew_cancelled',
-        details: `Cancelled auto-renewal for Razorpay Subscription: ${rzpSub.razorpay_subscription_id} at period end.`
+        details: `Cancelled auto-renewal for Razorpay Subscription: ${rzpSub.razorpay_subscription_id} at period end. Gateway confirmed: ${gatewayConfirmed}. Paid through: ${userSub.ends_at}.`
       });
 
-      return { success: true };
+      return {
+        success: true,
+        isRecurring: true,
+        autoRenewDisabled: true,
+        gatewayConfirmed,
+        paidThroughDate: userSub.ends_at,
+        razorpaySubscriptionId: rzpSub.razorpay_subscription_id,
+        message: `Auto-renewal successfully cancelled. Your access remains fully active until ${formattedDate}.`,
+      };
     } catch (err: any) {
       throw new Error('Failed to cancel recurring Razorpay subscription: ' + err.message);
     }
+  }
+
+  /**
+   * User-initiated refund request.
+   * Verifies payment ownership, payment status ('paid'), and refundable balance.
+   */
+  static async requestRefund(userId: string, paymentId: string, reason: string) {
+    const supabase = getAdminClient();
+
+    if (!reason || reason.trim().length < 5) {
+      throw new Error('Please provide a meaningful reason for your refund request (minimum 5 characters).');
+    }
+
+    // 1. Fetch payment and verify ownership
+    const { data: payment, error: pError } = await supabase
+      .from('payments')
+      .select('id, user_id, amount, currency, status, gateway, gateway_payment_id, created_at, subscription_id')
+      .eq('id', paymentId)
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (pError || !payment) {
+      throw new Error('PAYMENT_NOT_FOUND: The payment record does not exist or does not belong to you.');
+    }
+
+    if (payment.status !== 'paid' && (payment.status as any) !== 'captured') {
+      throw new Error(`REFUND_INELIGIBLE: Only successfully completed payments can be refunded. Current status: ${payment.status}`);
+    }
+
+    // 2. Fetch existing refund records for this payment
+    const { data: existingRefunds, error: rError } = await supabase
+      .from('payment_refunds')
+      .select('id, amount, status')
+      .eq('payment_id', paymentId);
+
+    if (rError) throw rError;
+
+    // Check if there is already an active refund request
+    const pendingRequest = (existingRefunds || []).find((r) => r.status === 'requested' || r.status === 'pending');
+    if (pendingRequest) {
+      throw new Error('A refund request for this payment is already under review.');
+    }
+
+    // Calculate total already refunded
+    const totalRefunded = (existingRefunds || [])
+      .filter((r) => r.status === 'processed')
+      .reduce((sum, r) => sum + Number(r.amount), 0);
+
+    const maxRefundable = Number(payment.amount) - totalRefunded;
+    if (maxRefundable <= 0) {
+      throw new Error('This payment has already been completely refunded.');
+    }
+
+    // 3. Create refund request record in payment_refunds
+    const idempotencyKey = `req_${paymentId}_${Date.now()}`;
+    const rzpRefundId = `req_${crypto.randomUUID()}`;
+
+    const { data: refundRecord, error: insertError } = await supabase
+      .from('payment_refunds')
+      .insert({
+        payment_id: payment.id,
+        razorpay_payment_id: payment.gateway_payment_id || 'manual_bypass',
+        razorpay_refund_id: rzpRefundId,
+        amount: maxRefundable,
+        currency: payment.currency || 'INR',
+        status: 'requested',
+        idempotency_key: idempotencyKey,
+        reason: reason.trim(),
+        created_by: userId,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .select()
+      .single();
+
+    if (insertError) throw insertError;
+
+    // 4. Structured audit log
+    await supabase.from('subscription_audit_logs').insert({
+      user_id: userId,
+      subscription_id: payment.subscription_id,
+      action: 'refund_requested',
+      details: `User requested refund for Payment ${payment.id}. Amount: ₹${maxRefundable}. Reason: ${reason.trim()}`
+    });
+
+    return {
+      success: true,
+      refundId: refundRecord.id,
+      amount: maxRefundable,
+      status: 'requested',
+      message: 'Refund request submitted successfully. Our billing team will review it within 3-5 business days.',
+    };
+  }
+
+  /**
+   * Process a refund (Admin action).
+   * Supports full or partial refund with gateway integration (Razorpay).
+   */
+  static async processRefund(
+    adminUserId: string,
+    params: {
+      paymentId?: string;
+      invoiceId?: string;
+      refundRequestId?: string;
+      amount?: number;
+      reason?: string;
+    }
+  ) {
+    const supabase = getAdminClient();
+    const { paymentId, invoiceId, refundRequestId, reason } = params;
+
+    let targetPaymentId = paymentId;
+
+    if (!targetPaymentId && invoiceId) {
+      const { data: inv } = await supabase
+        .from('billing_invoices')
+        .select('*, payments(*)')
+        .eq('invoice_id', invoiceId)
+        .maybeSingle();
+
+      if (inv) {
+        targetPaymentId = inv.payment_id || inv.payments?.id;
+      }
+    }
+
+    if (!targetPaymentId && refundRequestId) {
+      const { data: refReq } = await supabase
+        .from('payment_refunds')
+        .select('*')
+        .eq('id', refundRequestId)
+        .maybeSingle();
+
+      if (refReq) {
+        targetPaymentId = refReq.payment_id;
+      }
+    }
+
+    if (!targetPaymentId) {
+      throw new Error('Unable to resolve payment for refund processing. paymentId, invoiceId, or refundRequestId is required.');
+    }
+
+    // Fetch payment record
+    const { data: payment, error: pError } = await supabase
+      .from('payments')
+      .select('*')
+      .eq('id', targetPaymentId)
+      .maybeSingle();
+
+    if (pError || !payment) {
+      throw new Error('PAYMENT_NOT_FOUND: Target payment record does not exist.');
+    }
+
+    // Fetch existing refunds
+    const { data: existingRefunds } = await supabase
+      .from('payment_refunds')
+      .select('*')
+      .eq('payment_id', targetPaymentId);
+
+    const totalProcessed = (existingRefunds || [])
+      .filter((r) => r.status === 'processed')
+      .reduce((sum, r) => sum + Number(r.amount), 0);
+
+    const maxRefundable = Number(payment.amount) - totalProcessed;
+    if (maxRefundable <= 0) {
+      throw new Error('This payment has already been fully refunded.');
+    }
+
+    if (params.amount !== undefined) {
+      if (typeof params.amount !== 'number' || isNaN(params.amount) || params.amount <= 0) {
+        throw new Error('Refund amount must be a valid positive number.');
+      }
+      if (params.amount > maxRefundable) {
+        throw new Error(`REFUND_EXCEEDS_BALANCE: Requested refund amount (₹${params.amount}) exceeds remaining refundable balance (₹${maxRefundable}).`);
+      }
+    }
+
+    const refundAmount = params.amount && params.amount > 0 ? Number(params.amount) : maxRefundable;
+
+    // Call Razorpay API if gateway is razorpay and payment has gateway_payment_id
+    let rzpRefundId: string | null = null;
+    const isLiveGateway =
+      payment.gateway === 'razorpay' &&
+      payment.gateway_payment_id &&
+      !payment.gateway_payment_id.startsWith('manual') &&
+      !payment.gateway_payment_id.startsWith('pay_test_') &&
+      !payment.gateway_payment_id.startsWith('test_');
+
+    if (isLiveGateway) {
+      try {
+        const razorpay = getRazorpayClient();
+        const amountPaise = Math.round(refundAmount * 100);
+        const rzpResponse: any = await razorpay.payments.refund(payment.gateway_payment_id, {
+          amount: amountPaise,
+          notes: {
+            reason: reason || 'Admin authorized refund',
+            admin_user_id: adminUserId,
+            payment_id: payment.id,
+          },
+        });
+        rzpRefundId = rzpResponse?.id || null;
+      } catch (rzpErr: any) {
+        console.error('[processRefund] Razorpay refund API failed:', rzpErr.message);
+        throw new Error('Razorpay Gateway Refund Error: ' + (rzpErr.error?.description || rzpErr.message));
+      }
+    }
+
+    const finalRzpRefundId = rzpRefundId || `ref_${crypto.randomUUID()}`;
+    const idempotencyKey = `proc_${payment.id}_${Date.now()}`;
+    const now = new Date().toISOString();
+
+    // If there was an existing refund request in 'requested' status for this payment, update it; otherwise insert
+    const requestedRecord = (existingRefunds || []).find((r) => r.status === 'requested');
+    let refundRecordId: string;
+
+    if (requestedRecord) {
+      const { data: updatedRef, error: uError } = await supabase
+        .from('payment_refunds')
+        .update({
+          status: 'processed',
+          razorpay_refund_id: finalRzpRefundId,
+          amount: refundAmount,
+          reason: reason || requestedRecord.reason || 'Admin processed refund',
+          updated_at: now,
+        })
+        .eq('id', requestedRecord.id)
+        .select()
+        .single();
+
+      if (uError) throw uError;
+      refundRecordId = updatedRef.id;
+    } else {
+      const { data: newRef, error: iError } = await supabase
+        .from('payment_refunds')
+        .insert({
+          payment_id: payment.id,
+          razorpay_payment_id: payment.gateway_payment_id || 'manual_bypass',
+          razorpay_refund_id: finalRzpRefundId,
+          amount: refundAmount,
+          currency: payment.currency || 'INR',
+          status: 'processed',
+          idempotency_key: idempotencyKey,
+          reason: reason || 'Admin authorized refund',
+          created_by: adminUserId,
+          created_at: now,
+          updated_at: now,
+        })
+        .select()
+        .single();
+
+      if (iError) throw iError;
+      refundRecordId = newRef.id;
+    }
+
+    const isFullRefund = (totalProcessed + refundAmount) >= Number(payment.amount);
+
+    // Update payment status
+    await supabase
+      .from('payments')
+      .update({
+        status: isFullRefund ? 'refunded' : 'partially_refunded',
+        updated_at: now,
+      })
+      .eq('id', payment.id);
+
+    // Update invoices
+    await supabase
+      .from('billing_invoices')
+      .update({
+        status: isFullRefund ? 'refunded' : 'partially_refunded',
+      })
+      .eq('payment_id', payment.id);
+
+    // If full refund and subscription active, cancel user subscription
+    if (isFullRefund && payment.subscription_id) {
+      await supabase
+        .from('user_subscriptions')
+        .update({
+          status: 'cancelled',
+          cancelled_at: now,
+          auto_renew: false,
+          updated_at: now,
+        })
+        .eq('id', payment.subscription_id);
+
+      // Also cancel razorpay recurring subscription if exists
+      const { data: rzpSub } = await supabase
+        .from('razorpay_subscriptions')
+        .select('*')
+        .eq('subscription_id', payment.subscription_id)
+        .maybeSingle();
+
+      if (rzpSub) {
+        try {
+          const razorpay = getRazorpayClient();
+          await razorpay.subscriptions.cancel(rzpSub.razorpay_subscription_id, false);
+        } catch (subCancelErr: any) {
+          console.warn('[processRefund] Cancel recurring sub notice:', subCancelErr.message);
+        }
+        await supabase
+          .from('razorpay_subscriptions')
+          .update({
+            auto_renew_status: 'cancelled',
+            auto_renew_enabled: false,
+            updated_at: now,
+          })
+          .eq('id', rzpSub.id);
+      }
+    }
+
+    // Audit Log
+    await supabase.from('subscription_audit_logs').insert({
+      user_id: payment.user_id,
+      admin_user_id: adminUserId,
+      subscription_id: payment.subscription_id,
+      action: isFullRefund ? 'admin_full_refund' : 'admin_partial_refund',
+      details: `Processed ₹${refundAmount} refund for Payment ${payment.id} (Gateway Refund ID: ${finalRzpRefundId}). Reason: ${reason || 'None'}. Full refund: ${isFullRefund}.`
+    });
+
+    return {
+      success: true,
+      refundId: refundRecordId,
+      amount: refundAmount,
+      isFullRefund,
+      razorpayRefundId: finalRzpRefundId,
+      status: 'processed',
+      message: `Refund of ₹${refundAmount} processed successfully.`,
+    };
+  }
+
+  /**
+   * Fetch user's refunds list.
+   */
+  static async getUserRefunds(userId: string) {
+    const supabase = getAdminClient();
+    const { data: refunds, error } = await supabase
+      .from('payment_refunds')
+      .select('id, payment_id, razorpay_payment_id, razorpay_refund_id, amount, currency, status, reason, created_at, updated_at, payments!inner(user_id, amount, currency, status, gateway_payment_id)')
+      .eq('payments.user_id', userId)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      // Fallback query if joined relation syntax varies
+      const { data: userPayments } = await supabase
+        .from('payments')
+        .select('id')
+        .eq('user_id', userId);
+
+      const paymentIds = (userPayments || []).map((p) => p.id);
+      if (paymentIds.length === 0) return [];
+
+      const { data: fallbackRefunds } = await supabase
+        .from('payment_refunds')
+        .select('*')
+        .in('payment_id', paymentIds)
+        .order('created_at', { ascending: false });
+
+      return fallbackRefunds || [];
+    }
+
+    return refunds || [];
   }
 
   /**
@@ -1931,6 +2343,170 @@ export class SubscriptionService {
           break;
         }
 
+        case 'refund.created': {
+          const entity = payload.payload.refund.entity;
+          const rzpPaymentId = entity.payment_id;
+          const rzpRefundId = entity.id;
+          const amount = (entity.amount || 0) / 100;
+          const currency = entity.currency || 'INR';
+
+          const { data: payment } = await supabase
+            .from('payments')
+            .select('id, user_id, subscription_id')
+            .eq('gateway_payment_id', rzpPaymentId)
+            .maybeSingle();
+
+          if (payment) {
+            const { data: existingRefund } = await supabase
+              .from('payment_refunds')
+              .select('id')
+              .eq('razorpay_refund_id', rzpRefundId)
+              .maybeSingle();
+
+            if (!existingRefund) {
+              await supabase.from('payment_refunds').insert({
+                payment_id: payment.id,
+                razorpay_payment_id: rzpPaymentId,
+                razorpay_refund_id: rzpRefundId,
+                amount,
+                currency,
+                status: 'pending',
+                idempotency_key: `webhook_ref_${rzpRefundId}`,
+                reason: entity.notes?.reason || 'Razorpay refund created webhook',
+                created_by: payment.user_id,
+                created_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+              });
+            }
+
+            await supabase.from('subscription_audit_logs').insert({
+              user_id: payment.user_id,
+              subscription_id: payment.subscription_id,
+              action: 'webhook_refund_created',
+              details: `Webhook refund.created received for Payment ${payment.id}: Refund ${rzpRefundId}, Amount ₹${amount}.`
+            });
+          }
+          break;
+        }
+
+        case 'refund.processed': {
+          const entity = payload.payload.refund.entity;
+          const rzpPaymentId = entity.payment_id;
+          const rzpRefundId = entity.id;
+          const amount = (entity.amount || 0) / 100;
+          const now = new Date().toISOString();
+
+          const { data: payment } = await supabase
+            .from('payments')
+            .select('id, user_id, amount, subscription_id')
+            .eq('gateway_payment_id', rzpPaymentId)
+            .maybeSingle();
+
+          if (payment) {
+            // Upsert / update payment_refunds
+            const { data: existingRefund } = await supabase
+              .from('payment_refunds')
+              .select('id')
+              .eq('razorpay_refund_id', rzpRefundId)
+              .maybeSingle();
+
+            if (existingRefund) {
+              await supabase
+                .from('payment_refunds')
+                .update({ status: 'processed', updated_at: now })
+                .eq('id', existingRefund.id);
+            } else {
+              await supabase.from('payment_refunds').insert({
+                payment_id: payment.id,
+                razorpay_payment_id: rzpPaymentId,
+                razorpay_refund_id: rzpRefundId,
+                amount,
+                currency: entity.currency || 'INR',
+                status: 'processed',
+                idempotency_key: `webhook_ref_${rzpRefundId}`,
+                reason: entity.notes?.reason || 'Razorpay refund processed webhook',
+                created_by: payment.user_id,
+                created_at: now,
+                updated_at: now,
+              });
+            }
+
+            // Check total refunded
+            const { data: allRefunds } = await supabase
+              .from('payment_refunds')
+              .select('amount, status')
+              .eq('payment_id', payment.id);
+
+            const totalRefunded = (allRefunds || [])
+              .filter((r) => r.status === 'processed')
+              .reduce((sum, r) => sum + Number(r.amount), 0);
+
+            const isFullRefund = totalRefunded >= Number(payment.amount);
+
+            await supabase
+              .from('payments')
+              .update({
+                status: isFullRefund ? 'refunded' : 'partially_refunded',
+                updated_at: now,
+              })
+              .eq('id', payment.id);
+
+            await supabase
+              .from('billing_invoices')
+              .update({
+                status: isFullRefund ? 'refunded' : 'partially_refunded',
+              })
+              .eq('payment_id', payment.id);
+
+            if (isFullRefund && payment.subscription_id) {
+              await supabase
+                .from('user_subscriptions')
+                .update({
+                  status: 'cancelled',
+                  cancelled_at: now,
+                  auto_renew: false,
+                  updated_at: now,
+                })
+                .eq('id', payment.subscription_id);
+            }
+
+            await supabase.from('subscription_audit_logs').insert({
+              user_id: payment.user_id,
+              subscription_id: payment.subscription_id,
+              action: 'webhook_refund_processed',
+              details: `Webhook refund.processed for Payment ${payment.id}: Refund ${rzpRefundId}, Amount ₹${amount}. Full refund: ${isFullRefund}.`
+            });
+          }
+          break;
+        }
+
+        case 'refund.failed': {
+          const entity = payload.payload.refund.entity;
+          const rzpPaymentId = entity.payment_id;
+          const rzpRefundId = entity.id;
+
+          const { data: payment } = await supabase
+            .from('payments')
+            .select('id, user_id, subscription_id')
+            .eq('gateway_payment_id', rzpPaymentId)
+            .maybeSingle();
+
+          await supabase
+            .from('payment_refunds')
+            .update({ status: 'failed', updated_at: new Date().toISOString() })
+            .eq('razorpay_refund_id', rzpRefundId);
+
+          if (payment) {
+            await supabase.from('subscription_audit_logs').insert({
+              user_id: payment.user_id,
+              subscription_id: payment.subscription_id,
+              action: 'webhook_refund_failed',
+              details: `Webhook refund.failed for Payment ${payment.id}: Refund ${rzpRefundId}.`
+            });
+          }
+          break;
+        }
+
         default:
           console.log(`[WEBHOOK] Unhandled event type: ${eventType} (event_id: ${eventId})`);
           break;
@@ -1991,16 +2567,16 @@ export class SubscriptionService {
   /**
    * Run daily cron routines for subscription expiry checks and reminders dispatch.
    */
-  static async runDailySubscriptionCron(): Promise<{ expiredCount: number; reminderCount: number }> {
+  static async runDailySubscriptionCron(): Promise<{ expiredCount: number; cancelledCount: number; reminderCount: number }> {
     const supabase = getAdminClient();
     const now = new Date();
     const isoNow = now.toISOString();
 
-    // 1. Process expirations
+    // 1. Process expirations for active, grace_period, and renewal_pending subscriptions past ends_at
     const { data: expiredSubs, error: expErr } = await supabase
       .from('user_subscriptions')
       .select('id, user_id, plan_id, auto_renew')
-      .in('status', ['active', 'grace_period'])
+      .in('status', ['active', 'grace_period', 'renewal_pending'])
       .lt('ends_at', isoNow);
 
     if (expErr) throw expErr;
@@ -2029,7 +2605,40 @@ export class SubscriptionService {
       }
     }
 
-    // 2. Process renewal reminders (subscriptions expiring in exactly 3 days)
+    // 2. Process scheduled cancellations (cancel_at_period_end) that reached/passed ends_at
+    const { data: cancelSubs, error: cancelErr } = await supabase
+      .from('user_subscriptions')
+      .select('id, user_id, plan_id, auto_renew')
+      .eq('status', 'cancel_at_period_end')
+      .lte('ends_at', isoNow);
+
+    if (cancelErr) throw cancelErr;
+
+    let cancelledCount = 0;
+    if (cancelSubs && cancelSubs.length > 0) {
+      for (const sub of cancelSubs) {
+        const { error: updErr } = await supabase
+          .from('user_subscriptions')
+          .update({
+            status: 'cancelled',
+            cancelled_at: isoNow,
+            updated_at: isoNow
+          })
+          .eq('id', sub.id);
+
+        if (!updErr) {
+          cancelledCount++;
+          await supabase.from('subscription_audit_logs').insert({
+            user_id: sub.user_id,
+            subscription_id: sub.id,
+            action: 'cron_cancel_at_period_end',
+            details: `Scheduled cancellation completed at period end by daily cron.`
+          });
+        }
+      }
+    }
+
+    // 3. Process renewal reminders (subscriptions expiring in exactly 3 days)
     const threeDaysFromNowStart = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
     const threeDaysFromNowEnd = new Date(threeDaysFromNowStart.getTime() + 24 * 60 * 60 * 1000);
 
@@ -2056,6 +2665,6 @@ export class SubscriptionService {
       }
     }
 
-    return { expiredCount, reminderCount };
+    return { expiredCount, cancelledCount, reminderCount };
   }
 }

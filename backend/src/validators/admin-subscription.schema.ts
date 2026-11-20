@@ -118,6 +118,26 @@ export type ToggleFrequencyPolicyStatusInput = z.infer<typeof ToggleFrequencyPol
 // MODULE D & E: SUBSCRIPTION PLAN & EXPERT PERMISSION SCHEMAS
 // =============================================================================
 
+export const PlanLibraryAccessSchema = z.object({
+  access_type: z.enum(["none", "selected", "all_premium"]).default("all_premium"),
+  exam_ids: z.array(z.string()).optional().default([]),
+  exam_category_ids: z.array(z.string()).optional().default([]),
+  subject_ids: z.array(z.string()).optional().default([]),
+  topic_ids: z.array(z.string()).optional().default([]),
+  resource_ids: z.array(z.string()).optional().default([]),
+});
+
+export type PlanLibraryAccess = z.infer<typeof PlanLibraryAccessSchema>;
+
+export function parsePlanLibraryAccess(rawPermissions: unknown): PlanLibraryAccess | null {
+  if (!rawPermissions || typeof rawPermissions !== "object") return null;
+  const perms = rawPermissions as Record<string, any>;
+  const rawAccess = perms.library_access;
+  if (!rawAccess) return null;
+  const parsed = PlanLibraryAccessSchema.safeParse(rawAccess);
+  return parsed.success ? parsed.data : null;
+}
+
 export const CreateSubscriptionPlanSchema = z
   .object({
     name: z.string().min(2, "Plan name must be at least 2 characters").max(100),
@@ -137,6 +157,7 @@ export const CreateSubscriptionPlanSchema = z
     is_recommended: z.boolean().default(false),
     tier_rank: z.number().int().min(0).default(0),
     permissions: z.record(z.string(), z.any()).default({}),
+    library_access: PlanLibraryAccessSchema.optional(),
     status: z.enum(["active", "inactive", "archived"]).default("active"),
   })
   .refine(
@@ -170,6 +191,7 @@ export const UpdateSubscriptionPlanSchema = z
     is_recommended: z.boolean().optional(),
     tier_rank: z.number().int().min(0).optional(),
     permissions: z.record(z.string(), z.any()).optional(),
+    library_access: PlanLibraryAccessSchema.optional(),
     status: z.enum(["active", "inactive", "archived"]).optional(),
   })
   .refine(

@@ -8,6 +8,7 @@ import AnnouncementTable from "./AnnouncementTable";
 import AnnouncementAnalyticsModal from "./AnnouncementAnalyticsModal";
 import ConfirmationDialog from "./ConfirmationDialog";
 import WizardModal from "./wizard/WizardModal";
+import AdminAnnouncementReviewModal from "./AdminAnnouncementReviewModal";
 import {
   AnnouncementItem,
   AdminAnnouncementFilters,
@@ -19,7 +20,10 @@ import {
   updateAnnouncementStatus,
   deleteAnnouncement,
   duplicateAnnouncement,
+  reviewExpertAnnouncement,
 } from "@/lib/actions/announcements";
+import ModerationQueue from "./ModerationQueue";
+import AdminAnnouncementAnalyticsOverview from "./AdminAnnouncementAnalyticsOverview";
 import toast from "react-hot-toast";
 
 export default function AnnouncementCenterClient() {
@@ -41,13 +45,15 @@ export default function AnnouncementCenterClient() {
   const [isLoading, setIsLoading] = useState(true);
 
   // Tab counters
-  const [tabCounts, setTabCounts] = useState<Record<AnnouncementTabType, number>>({
+  const [tabCounts, setTabCounts] = useState<Partial<Record<AnnouncementTabType, number>>>({
     all: 0,
     published: 0,
     scheduled: 0,
+    pending_review: 0,
     drafts: 0,
     expired: 0,
     archived: 0,
+    moderation: 0,
   });
 
   // Modal & Dialog States
@@ -56,6 +62,7 @@ export default function AnnouncementCenterClient() {
 
   const [analyticsId, setAnalyticsId] = useState<string | null>(null);
   const [viewingItem, setViewingItem] = useState<AnnouncementItem | null>(null);
+  const [reviewItem, setReviewItem] = useState<AnnouncementItem | null>(null);
 
   const [confirmState, setConfirmState] = useState<{
     isOpen: boolean;
@@ -75,11 +82,15 @@ export default function AnnouncementCenterClient() {
 
   // Fetch Announcements from Server Action
   const loadAnnouncements = useCallback(async () => {
+    if (activeTab === "moderation" || activeTab === "analytics") {
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
     try {
       const result = await getAdminAnnouncements({
         ...filters,
-        tab: activeTab,
+        tab: activeTab as any,
       });
 
       setAnnouncements(result.announcements);
@@ -165,6 +176,19 @@ export default function AnnouncementCenterClient() {
       });
     } else {
       executeStatusUpdate(item.id, targetStatus);
+    }
+  };
+
+  const handleReview = async (item: AnnouncementItem, action: "approve" | "reject", reason?: string) => {
+    setIsProcessingAction(true);
+    try {
+      await reviewExpertAnnouncement(item.id, action, reason);
+      toast.success(action === "approve" ? "Announcement approved & published!" : "Submission rejected.");
+      loadAnnouncements();
+    } catch (err: any) {
+      toast.error(err.message || "Review action failed.");
+    } finally {
+      setIsProcessingAction(false);
     }
   };
 
@@ -256,52 +280,63 @@ export default function AnnouncementCenterClient() {
         counts={tabCounts}
       />
 
-      {/* Filter & Search Bar */}
-      <AnnouncementFilters
-        filters={filters}
-        onFilterChange={setFilters}
-        onReset={handleResetFilters}
-      />
+      {/* Moderation Queue View OR Analytics Overview OR Main Table View */}
+      {activeTab === "moderation" ? (
+        <ModerationQueue />
+      ) : activeTab === "analytics" ? (
+        <AdminAnnouncementAnalyticsOverview />
+      ) : (
+        <>
+          {/* Filter & Search Bar */}
+          <AnnouncementFilters
+            filters={filters}
+            onFilterChange={setFilters}
+            onReset={handleResetFilters}
+          />
 
-      {/* Main Table / Data View */}
-      <AnnouncementTable
-        announcements={announcements}
-        isLoading={isLoading}
-        onView={(item) => setViewingItem(item)}
-        onEdit={(item) => {
-          setEditingItem(item);
-          setIsWizardOpen(true);
-        }}
-        onDuplicate={handleDuplicate}
-        onTogglePin={handleTogglePin}
-        onStatusChange={handleStatusChange}
-        onDelete={handleDeleteTrigger}
-        onOpenAnalytics={(item) => setAnalyticsId(item.id)}
-      />
+          {/* Main Table / Data View */}
+          <AnnouncementTable
+            announcements={announcements}
+            isLoading={isLoading}
+            onView={(item) => setViewingItem(item)}
+            onEdit={(item) => {
+              setEditingItem(item);
+              setIsWizardOpen(true);
+            }}
+            onDuplicate={handleDuplicate}
+            onTogglePin={handleTogglePin}
+            onStatusChange={handleStatusChange}
+            onDelete={handleDeleteTrigger}
+            onOpenAnalytics={(item) => setAnalyticsId(item.id)}
+            onReview={handleReview}
+            onOpenReview={(item) => setReviewItem(item)}
+          />
 
-      {/* Pagination Controls */}
-      {totalPages > 1 && (
-        <div className="flex items-center justify-between pt-4 border-t border-slate-200 dark:border-slate-800 text-xs">
-          <span className="text-slate-500 dark:text-slate-400">
-            Showing Page {filters.page || 1} of {totalPages} ({totalCount} items)
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              disabled={(filters.page || 1) <= 1}
-              onClick={() => setFilters((p) => ({ ...p, page: (p.page || 1) - 1 }))}
-              className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 font-bold disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              Previous
-            </button>
-            <button
-              disabled={(filters.page || 1) >= totalPages}
-              onClick={() => setFilters((p) => ({ ...p, page: (p.page || 1) + 1 }))}
-              className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 font-bold disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              Next
-            </button>
-          </div>
-        </div>
+          {/* Pagination Controls */}
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between pt-4 border-t border-slate-200 dark:border-slate-800 text-xs">
+              <span className="text-slate-500 dark:text-slate-400">
+                Showing Page {filters.page || 1} of {totalPages} ({totalCount} items)
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  disabled={(filters.page || 1) <= 1}
+                  onClick={() => setFilters((p) => ({ ...p, page: (p.page || 1) - 1 }))}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 font-bold disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  Previous
+                </button>
+                <button
+                  disabled={(filters.page || 1) >= totalPages}
+                  onClick={() => setFilters((p) => ({ ...p, page: (p.page || 1) + 1 }))}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 font-bold disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
+        </>
       )}
 
       {/* Create / Edit Announcement Wizard Modal */}
@@ -319,6 +354,14 @@ export default function AnnouncementCenterClient() {
       <AnnouncementAnalyticsModal
         announcementId={analyticsId}
         onClose={() => setAnalyticsId(null)}
+      />
+
+      {/* Detailed Admin Announcement & Job Verification Review Modal */}
+      <AdminAnnouncementReviewModal
+        isOpen={Boolean(reviewItem)}
+        announcement={reviewItem}
+        onClose={() => setReviewItem(null)}
+        onSuccess={() => loadAnnouncements()}
       />
 
       {/* Safety Confirmation Dialog */}
