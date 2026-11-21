@@ -34,6 +34,7 @@ export class QuestionController {
           exclude_reserved: req.query.exclude_reserved as string,
           session_builder_id: req.query.session_builder_id as string,
           sort_by: req.query.sort_by as string,
+          mine: req.query.mine as string,
         };
       }
 

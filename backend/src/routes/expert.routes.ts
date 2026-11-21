@@ -20,6 +20,7 @@ expertRouter.put("/mocks/:id", requireRole(["expert", "admin"]), ExpertControlle
 expertRouter.delete("/mocks/:id", requireRole(["expert", "admin"]), ExpertController.deleteMock);
 expertRouter.post("/mocks/:id/discard", requireRole(["expert", "admin"]), ExpertController.discardDraftSession);
 expertRouter.post("/mocks/:id/questions/reserve", requireRole(["expert", "admin"]), ExpertController.reserveSessionQuestions);
+expertRouter.post("/mocks/:id/questions/heartbeat", requireRole(["expert", "admin"]), ExpertController.heartbeatSessionQuestions);
 expertRouter.put("/mocks/:id/questions/reorder", requireRole(["expert", "admin"]), ExpertController.reorderSessionQuestions);
 expertRouter.delete("/mocks/:id/questions/:questionId", requireRole(["expert", "admin"]), ExpertController.releaseSessionQuestion);
 expertRouter.post("/mocks/:id/submit", requireRole(["expert", "admin"]), ExpertController.submitMockForReview);

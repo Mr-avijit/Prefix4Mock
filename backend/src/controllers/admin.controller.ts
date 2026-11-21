@@ -163,6 +163,15 @@ export class AdminController {
         });
         return;
       }
+      if (status === 503) {
+        res.status(503).json({
+          success: false,
+          error: err.message,
+          missingElements: err.missingElements || [],
+          code: "SCHEMA_MIGRATION_REQUIRED",
+        });
+        return;
+      }
       sendError(res, err.message || "Failed to reserve questions", status);
     }
   }
@@ -211,6 +220,31 @@ export class AdminController {
       logger.error("[AdminController.discardDraftSession] Error:", err.message || err);
       const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
       sendError(res, err.message || "Failed to discard draft", status);
+    }
+  }
+
+  static async heartbeatSessionQuestions(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { id } = req.params;
+      const result = await ReservationService.renewSessionReservationLease({
+        sessionId: id,
+        userId: req.user!.id,
+        role: "admin",
+      });
+      sendSuccess(res, result, "Session question reservation lease renewed");
+    } catch (err: any) {
+      logger.error("[AdminController.heartbeatSessionQuestions] Error:", err.message || err);
+      const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
+      if (status === 503) {
+        res.status(503).json({
+          success: false,
+          error: err.message,
+          missingElements: err.missingElements || [],
+          code: "SCHEMA_MIGRATION_REQUIRED",
+        });
+        return;
+      }
+      sendError(res, err.message || "Failed to renew reservation lease", status);
     }
   }
 

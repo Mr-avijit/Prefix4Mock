@@ -265,6 +265,15 @@ export class ExpertController {
         });
         return;
       }
+      if (status === 503) {
+        res.status(503).json({
+          success: false,
+          error: err.message,
+          missingElements: err.missingElements || [],
+          code: "SCHEMA_MIGRATION_REQUIRED",
+        });
+        return;
+      }
       sendError(res, err.message || "Failed to reserve questions", status);
     }
   }
@@ -334,6 +343,38 @@ export class ExpertController {
       logger.error("[ExpertController.discardDraftSession] Error:", err.message || err);
       const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
       sendError(res, err.message || "Failed to discard draft", status);
+    }
+  }
+
+  /**
+   * POST /api/expert/mocks/:id/questions/heartbeat
+   */
+  static async heartbeatSessionQuestions(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+      const { id } = req.params;
+      const result = await ReservationService.renewSessionReservationLease({
+        sessionId: id,
+        userId: req.user.id,
+        role: "expert",
+      });
+      sendSuccess(res, result, "Session question reservation lease renewed");
+    } catch (err: any) {
+      logger.error("[ExpertController.heartbeatSessionQuestions] Error:", err.message || err);
+      const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
+      if (status === 503) {
+        res.status(503).json({
+          success: false,
+          error: err.message,
+          missingElements: err.missingElements || [],
+          code: "SCHEMA_MIGRATION_REQUIRED",
+        });
+        return;
+      }
+      sendError(res, err.message || "Failed to renew reservation lease", status);
     }
   }
 

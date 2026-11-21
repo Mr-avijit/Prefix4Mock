@@ -75,6 +75,15 @@ export class QuestionService {
         }
       }
 
+      // Dedicated Mine Filter (Admin & Expert ownership scoping)
+      if (
+        (params.filters as any)?.mine === true ||
+        (params.filters as any)?.mine === "true" ||
+        (params.filters as any)?.mine === "1"
+      ) {
+        where.created_by = userId;
+      }
+
       // Taxonomy / lookup filters
       if (params.filters?.difficulty_id) {
         where.difficulty_id = params.filters.difficulty_id;
@@ -110,8 +119,8 @@ export class QuestionService {
       if ((params.filters as any)?.exclude_reserved === true || (params.filters as any)?.exclude_reserved === "true") {
         const builderId = (params.filters as any)?.session_builder_id;
         where.session_question_reservations = builderId
-          ? { none: { status: "active", session_id: { not: builderId } } }
-          : { none: { status: "active" } };
+          ? { none: { status: { in: ["active", "reserved_soft", "reserved_persistent"] }, session_id: { not: builderId } } }
+          : { none: { status: { in: ["active", "reserved_soft", "reserved_persistent"] } } };
       }
 
       const sortBy = String((params.filters as any)?.sort_by || "relevance");
@@ -152,7 +161,7 @@ export class QuestionService {
             },
             question_media: true,
             session_question_reservations: {
-              where: { status: "active" },
+              where: { status: { in: ["active", "reserved_soft", "reserved_persistent"] } },
               include: {
                 mocks: { select: { id: true, mock_code: true, title: true, status: true } }
               },

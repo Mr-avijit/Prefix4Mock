@@ -694,7 +694,7 @@ export class MockService {
         mock_registrations: true,
         mock_media_mock_media_mock_idTomocks: true,
         session_question_reservations: {
-          where: { status: 'active' },
+          where: { status: { in: ['active', 'reserved_soft', 'reserved_persistent'] } },
           select: { question_id: true, lock_reason: true, reserved_at: true },
         },
         mock_questions: {
@@ -860,6 +860,8 @@ export class MockService {
     total_marks?: number;
     negative_marks?: number;
     difficulty_level?: string;
+    difficulty?: string;
+    passing_percentage?: number;
     instructions?: string | null;
     venue?: string | null;
     profile_image_url?: string | null;
@@ -878,6 +880,8 @@ export class MockService {
     const sessionType = payload.session_type === 'quiz' ? 'quiz' : 'mock';
     const durationMins = Math.max(1, Number(payload.est_duration_mins || (sessionType === 'quiz' ? 15 : 60)));
     const title = (payload.title || '').trim() || `Untitled ${sessionType === 'quiz' ? 'Quiz' : 'Mock'} Draft`;
+    const diffLevel = payload.difficulty_level || (payload as any).difficulty || 'Mixed';
+    const passPct = payload.passing_percentage !== undefined ? Number(payload.passing_percentage) : undefined;
 
     const sessionId = await prisma.$transaction(
       async (tx) => {
@@ -911,7 +915,8 @@ export class MockService {
             language: payload.language || 'Bengali',
             target_role: payload.target_role || 'all',
             visibility: payload.visibility || 'public',
-            difficulty_level: payload.difficulty_level || 'Mixed',
+            difficulty_level: diffLevel,
+            ...(passPct !== undefined ? { passing_percentage: passPct } : {}),
             est_duration_mins: durationMins,
             duration_seconds: durationMins * 60,
             negative_marks: Number(payload.negative_marks ?? 0),
@@ -962,7 +967,8 @@ export class MockService {
               est_duration_mins: durationMins,
               total_marks: Number(payload.total_marks || 0),
               negative_marks: Number(payload.negative_marks ?? 0),
-              difficulty_level: payload.difficulty_level || 'Mixed',
+              difficulty_level: diffLevel,
+              ...(passPct !== undefined ? { passing_percentage: passPct } : {}),
               instructions: payload.instructions || null,
               venue: payload.venue || null,
               language: payload.language || 'Bengali',
@@ -1118,6 +1124,26 @@ export class MockService {
               reg_close_date: payload.registration.reg_close_date ? new Date(payload.registration.reg_close_date) : null,
               max_participants: payload.registration.max_participants ? Number(payload.registration.max_participants) : null,
               unlimited_participants: payload.registration.unlimited_participants ?? true,
+            },
+          });
+        }
+
+        // Upsert rules if provided
+        if (payload.rules) {
+          await tx.mock_rules_and_security.upsert({
+            where: { mock_id: targetId },
+            create: {
+              mock_id: targetId,
+              question_navigation: payload.rules.question_navigation || 'free',
+              random_question_order: payload.rules.random_question_order ?? false,
+              random_option_order: payload.rules.random_option_order ?? false,
+              calculator_allowed: payload.rules.calculator_allowed ?? false,
+            },
+            update: {
+              question_navigation: payload.rules.question_navigation || undefined,
+              random_question_order: payload.rules.random_question_order ?? undefined,
+              random_option_order: payload.rules.random_option_order ?? undefined,
+              calculator_allowed: payload.rules.calculator_allowed ?? undefined,
             },
           });
         }
@@ -1516,6 +1542,8 @@ export class MockService {
       total_marks?: number;
       negative_marks?: number;
       difficulty_level?: string;
+      difficulty?: string;
+      passing_percentage?: number;
       instructions?: string;
       status?: MockStatus;
       schedule?: any;
@@ -1639,7 +1667,11 @@ export class MockService {
         if (payload.language !== undefined) updateData.language = payload.language;
         if (payload.target_role !== undefined) updateData.target_role = payload.target_role;
         if (payload.visibility !== undefined) updateData.visibility = payload.visibility;
-        if (payload.difficulty_level !== undefined) updateData.difficulty_level = payload.difficulty_level;
+        const diffLevel = payload.difficulty_level || (payload as any).difficulty;
+        if (diffLevel !== undefined) updateData.difficulty_level = diffLevel;
+        if (payload.passing_percentage !== undefined) {
+          updateData.passing_percentage = Number(payload.passing_percentage);
+        }
         if (payload.est_duration_mins !== undefined) {
           updateData.est_duration_mins = durationMins;
           updateData.duration_seconds = durationMins * 60;

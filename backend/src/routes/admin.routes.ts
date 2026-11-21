@@ -40,6 +40,7 @@ adminRouter.put("/mocks/:id", AdminController.updateMock);
 adminRouter.delete("/mocks/:id", AdminController.deleteMock);
 adminRouter.post("/mocks/:id/discard", AdminController.discardDraftSession);
 adminRouter.post("/mocks/:id/questions/reserve", AdminController.reserveSessionQuestions);
+adminRouter.post("/mocks/:id/questions/heartbeat", AdminController.heartbeatSessionQuestions);
 adminRouter.put("/mocks/:id/questions/reorder", AdminController.reorderSessionQuestions);
 adminRouter.delete("/mocks/:id/questions/:questionId", AdminController.releaseSessionQuestion);
 adminRouter.get("/mocks/:id/control-room", AdminController.getControlRoom);

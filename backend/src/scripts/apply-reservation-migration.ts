@@ -5,7 +5,7 @@ import { query, closeDbPool } from "../config/db";
 async function run() {
   const sqlPath = path.resolve(
     __dirname,
-    "../../prisma/migrations/20261112_add_session_question_reservations.sql"
+    "../../../supabase/migrations/0062_session_question_reservations_and_locking.sql"
   );
   const sql = fs.readFileSync(sqlPath, "utf8");
 

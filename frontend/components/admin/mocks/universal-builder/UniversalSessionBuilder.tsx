@@ -35,6 +35,7 @@ import {
   formatAudienceLabel,
   mapApiQuestionToUniversal,
   mapMockQuestionToUniversal,
+  QuestionReservationStatus,
   SessionConfigSummary,
   SessionScheduleConfig,
   SessionType,
@@ -116,7 +117,16 @@ function buildDefaultSchedule(initial?: LiveMock | null): SessionScheduleConfig 
   const reg = initial?.registration;
   const examDateRaw = sched?.exam_date || initial?.scheduled_at;
   let examDate = getDefaultDateString();
-  let startTime = sched?.start_time || '10:00';
+  let startTime = '10:00';
+
+  const rawStartTime = sched?.start_time ? String(sched.start_time) : '';
+  if (rawStartTime) {
+    if (rawStartTime.includes('T')) {
+      startTime = rawStartTime.split('T')[1].slice(0, 5);
+    } else if (rawStartTime.includes(':')) {
+      startTime = rawStartTime.slice(0, 5);
+    }
+  }
 
   if (examDateRaw) {
     const parsed = new Date(examDateRaw);
@@ -125,7 +135,7 @@ function buildDefaultSchedule(initial?: LiveMock | null): SessionScheduleConfig 
       const mm = String(parsed.getMonth() + 1).padStart(2, '0');
       const dd = String(parsed.getDate()).padStart(2, '0');
       examDate = `${yyyy}-${mm}-${dd}`;
-      if (!sched?.start_time) {
+      if (!rawStartTime) {
         const hh = String(parsed.getHours()).padStart(2, '0');
         const min = String(parsed.getMinutes()).padStart(2, '0');
         startTime = `${hh}:${min}`;
@@ -223,9 +233,12 @@ export default function UniversalSessionBuilder({
     languageId: '',
     questionType: '',
     excludeReserved: false,
+    onlyMine: false,
     sortBy: 'relevance',
     page: 1,
   });
+  const [schemaMigrationPending, setSchemaMigrationPending] = useState(false);
+  const selectionSyncSeqRef = useRef(0);
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [bankQuestions, setBankQuestions] = useState<UniversalQuestionItem[]>([]);
   const [totalBankCount, setTotalBankCount] = useState(0);
@@ -303,6 +316,32 @@ export default function UniversalSessionBuilder({
     };
   }, [apiPrefix, initialSession, searchParams]);
 
+  // Heartbeat lease renewal for active draft sessions: renews reservation TTL every 5 minutes while builder is open
+  useEffect(() => {
+    if (!sessionId || sessionStatus !== 'draft' || schemaMigrationPending) return;
+
+    const HEARTBEAT_INTERVAL_MS = 5 * 60 * 1000;
+    const interval = setInterval(async () => {
+      try {
+        const res = await fetch(`${apiPrefix}/${encodeURIComponent(sessionId)}/questions/heartbeat`, {
+          method: 'POST',
+        });
+        if (res.status === 503) {
+          setSchemaMigrationPending(true);
+          return;
+        }
+        if (!res.ok) {
+          const json = await res.json().catch(() => null);
+          console.warn('[UniversalSessionBuilder] Heartbeat renewal unsuccessful:', json?.error || res.statusText);
+        }
+      } catch (err) {
+        console.warn('[UniversalSessionBuilder] Heartbeat network failure:', err);
+      }
+    }, HEARTBEAT_INTERVAL_MS);
+
+    return () => clearInterval(interval);
+  }, [apiPrefix, sessionId, sessionStatus, schemaMigrationPending]);
+
   // Fetch Metadata for Dropdowns (works for both Admin & Expert via /api/questions/metadata)
   useEffect(() => {
     let cancelled = false;
@@ -363,6 +402,7 @@ export default function UniversalSessionBuilder({
       if (filters.languageId) params.set('language_id', filters.languageId);
       if (filters.questionType) params.set('question_type', filters.questionType);
       if (filters.excludeReserved) params.set('exclude_reserved', 'true');
+      if (filters.onlyMine) params.set('mine', 'true');
       if (sessionId) params.set('session_builder_id', sessionId);
       params.set('sort_by', filters.sortBy);
 
@@ -395,6 +435,7 @@ export default function UniversalSessionBuilder({
     filters.classId,
     filters.difficultyId,
     filters.excludeReserved,
+    filters.onlyMine,
     filters.languageId,
     filters.page,
     filters.questionType,
@@ -483,11 +524,18 @@ export default function UniversalSessionBuilder({
             negative_marking: negVal > 0,
             negative_mark_value: negVal,
             difficulty: activeCfg.difficulty,
+            difficulty_level: activeCfg.difficulty,
+            language: activeCfg.language || config.language || 'Bengali',
             passing_percentage: Number(activeCfg.passingPercentage || 40),
             visibility: activeCfg.visibility,
             venue: schedule.venue || activeCfg.venue || null,
             profile_image_url: schedule.profileImageUrl || activeCfg.profileImageUrl || null,
             banner_image_url: schedule.bannerImageUrl || activeCfg.bannerImageUrl || null,
+            rules: {
+              random_question_order: schedule.randomQuestionOrder,
+              random_option_order: schedule.randomOptionOrder,
+              calculator_allowed: schedule.calculatorAllowed,
+            },
             schedule: {
               exam_type: schedule.examType,
               exam_date: schedule.examDate,
@@ -563,10 +611,64 @@ export default function UniversalSessionBuilder({
     setActiveStep(nextStep);
   };
 
+  const handleRetryReservationCheck = useCallback(async () => {
+    if (!sessionId) return;
+    try {
+      const res = await fetch(
+        `${apiPrefix}/${encodeURIComponent(sessionId)}/questions/heartbeat`,
+        { method: 'POST' }
+      );
+      if (res.ok) {
+        setSchemaMigrationPending(false);
+        setSelectedQuestions((prev) =>
+          prev.map((q) => ({ ...q, reservationStatus: 'reserved' }))
+        );
+      } else if (res.status === 503) {
+        setSchemaMigrationPending(true);
+      }
+    } catch (err) {
+      console.warn('[UniversalSessionBuilder] Retry reservation check failed:', err);
+    }
+  }, [apiPrefix, sessionId]);
+
   const handleReserveQuestions = async (questionIds: string[]) => {
     if (questionIds.length === 0) return;
+    const currentSyncSeq = ++selectionSyncSeqRef.current;
     setConflictError(null);
     setGlobalError(null);
+
+    // Optimistic selection: immediately append to selectedQuestions
+    const existingIds = new Set(selectedQuestions.map((q) => q.id));
+    const newQuestionsToAppend = questionIds
+      .filter((id) => !existingIds.has(id))
+      .map((id) => {
+        const fromBank = bankQuestions.find((b) => b.id === id);
+        if (fromBank) {
+          return {
+            ...fromBank,
+            reservationStatus: (schemaMigrationPending ? 'unreserved' : 'pending') as QuestionReservationStatus,
+          };
+        }
+        return {
+          id,
+          code: `Q-${id.slice(0, 8)}`,
+          statement: 'Selected question...',
+          type: 'single_choice',
+          difficulty: 'Medium' as const,
+          subject: 'General',
+          classLevel: 'All Classes',
+          language: 'English',
+          positiveMarks: 1,
+          negativeMarks: 0,
+          options: [],
+          isReserved: false,
+          reservationStatus: (schemaMigrationPending ? 'unreserved' : 'pending') as QuestionReservationStatus,
+        };
+      });
+
+    if (newQuestionsToAppend.length > 0) {
+      setSelectedQuestions((prev) => [...prev, ...newQuestionsToAppend]);
+    }
 
     if (questionIds.length > 1) {
       setBulkReserving(true);
@@ -593,15 +695,32 @@ export default function UniversalSessionBuilder({
           body: JSON.stringify({ question_ids: questionIds }),
         }
       );
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
 
+      // 503 SCHEMA_MIGRATION_REQUIRED Graceful Degradation
+      if (res.status === 503 || json?.code === 'SCHEMA_MIGRATION_REQUIRED') {
+        if (!mountedRef.current || currentSyncSeq !== selectionSyncSeqRef.current) return;
+        setSchemaMigrationPending(true);
+        setSelectedQuestions((prev) =>
+          prev.map((q) =>
+            questionIds.includes(q.id) ? { ...q, reservationStatus: 'unreserved' } : q
+          )
+        );
+        return;
+      }
+
+      // 409 Conflict Handling
       if (res.status === 409) {
+        if (!mountedRef.current || currentSyncSeq !== selectionSyncSeqRef.current) return;
         const firstConflict = Array.isArray(json?.conflicts) ? json.conflicts[0] : null;
         const conflictDetail = firstConflict
-          ? `Question ${firstConflict.questionCode || firstConflict.questionId} is already locked by "${firstConflict.lockedBySessionTitle || firstConflict.lockedBySessionCode || 'another session'
-          }".`
+          ? `Question ${firstConflict.questionCode || firstConflict.questionId} is already locked by "${
+              firstConflict.lockedBySessionTitle || firstConflict.lockedBySessionCode || 'another session'
+            }".`
           : json?.error || 'One or more questions are already reserved by another session.';
         setConflictError(conflictDetail);
+        // Remove the conflicted question(s) from optimistic selection
+        setSelectedQuestions((prev) => prev.filter((q) => !questionIds.includes(q.id)));
         await fetchQuestionBank();
         return;
       }
@@ -610,44 +729,63 @@ export default function UniversalSessionBuilder({
         throw new Error(json?.error || 'Failed to reserve questions');
       }
 
-      await reloadSessionFromServer(targetSessionId);
+      if (!mountedRef.current || currentSyncSeq !== selectionSyncSeqRef.current) return;
+
+      // Successful reservation
+      setSchemaMigrationPending(false);
+      setSelectedQuestions((prev) =>
+        prev.map((q) =>
+          questionIds.includes(q.id) ? { ...q, reservationStatus: 'reserved' } : q
+        )
+      );
       await fetchQuestionBank();
     } catch (err: any) {
-      setGlobalError(err.message || 'Unable to reserve question');
+      if (mountedRef.current && currentSyncSeq === selectionSyncSeqRef.current) {
+        setGlobalError(err.message || 'Unable to reserve question');
+      }
     } finally {
-      setBulkReserving(false);
-      setReservingIds((prev) => {
-        const next = new Set(prev);
-        questionIds.forEach((id) => next.delete(id));
-        return next;
-      });
+      if (mountedRef.current) {
+        setBulkReserving(false);
+        setReservingIds((prev) => {
+          const next = new Set(prev);
+          questionIds.forEach((id) => next.delete(id));
+          return next;
+        });
+      }
     }
   };
 
   const handleRemoveQuestion = async (questionId: string) => {
+    const currentSyncSeq = ++selectionSyncSeqRef.current;
+    // Optimistic immediate removal from UI
+    setSelectedQuestions((prev) => prev.filter((q) => q.id !== questionId));
+    setConflictError(null);
+    setGlobalError(null);
+
     if (!sessionId) {
-      setSelectedQuestions((prev) => prev.filter((q) => q.id !== questionId));
       return;
     }
 
     setRemovingId(questionId);
-    setGlobalError(null);
-    setConflictError(null);
     try {
       const res = await fetch(
         `${apiPrefix}/${encodeURIComponent(sessionId)}/questions/${encodeURIComponent(questionId)}`,
         { method: 'DELETE' }
       );
-      const json = await res.json();
-      if (!res.ok) {
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok && res.status !== 503 && res.status !== 404) {
         throw new Error(json?.error || 'Failed to unlock and remove question');
       }
-      await reloadSessionFromServer(sessionId);
+      if (!mountedRef.current || currentSyncSeq !== selectionSyncSeqRef.current) return;
       await fetchQuestionBank();
     } catch (err: any) {
-      setGlobalError(err.message || 'Unable to remove question');
+      if (mountedRef.current && currentSyncSeq === selectionSyncSeqRef.current) {
+        setGlobalError(err.message || 'Unable to remove question');
+      }
     } finally {
-      setRemovingId(null);
+      if (mountedRef.current) {
+        setRemovingId(null);
+      }
     }
   };
 
@@ -709,10 +847,22 @@ export default function UniversalSessionBuilder({
         throw new Error(json?.error || 'Failed to create question');
       }
 
+      const createdQ = json?.data?.question || json?.data;
       const createdQuestionId: string | undefined =
-        json?.data?.question?.id || json?.data?.questionId || json?.questionId;
+        createdQ?.id || json?.data?.questionId || json?.questionId;
       if (!createdQuestionId) {
         throw new Error('Created question ID was not returned');
+      }
+
+      if (createdQ?.statement) {
+        const mapped = mapApiQuestionToUniversal(createdQ);
+        setSelectedQuestions((prev) => [
+          ...prev.filter((q) => q.id !== mapped.id),
+          {
+            ...mapped,
+            reservationStatus: (schemaMigrationPending ? 'unreserved' : 'pending') as QuestionReservationStatus,
+          },
+        ]);
       }
 
       await handleReserveQuestions([createdQuestionId]);
@@ -802,6 +952,8 @@ export default function UniversalSessionBuilder({
         negative_marking: negVal > 0,
         negative_mark_value: negVal,
         difficulty: config.difficulty,
+        difficulty_level: config.difficulty,
+        language: config.language || 'Bengali',
         passing_percentage: Number(config.passingPercentage || 40),
         visibility: config.visibility,
         venue: schedule.venue || config.venue || null,
@@ -934,6 +1086,32 @@ export default function UniversalSessionBuilder({
           </div>
         )}
 
+        {/* Step 2 Schema Migration Pending Notice */}
+        {activeStep === 2 && schemaMigrationPending && (
+          <div
+            data-testid="schema-migration-pending-banner"
+            role="alert"
+            className="mx-4 mt-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-amber-800 dark:text-amber-200"
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle className="w-4.5 h-4.5 text-amber-500 shrink-0 mt-0.5 sm:mt-0" />
+              <div>
+                <p className="font-semibold text-xs sm:text-sm">Database Schema Migration 0062 Pending</p>
+                <p className="text-[11px] sm:text-xs text-amber-700 dark:text-amber-300/90 mt-0.5">
+                  Questions are selected for your draft session, but atomic locking is operating in unreserved compatibility mode. Run migration 0062 when deploying to enable exclusive reservation leases.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleRetryReservationCheck}
+              className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-semibold text-[11px] transition-colors shrink-0 cursor-pointer"
+            >
+              Retry / Check DB
+            </button>
+          </div>
+        )}
+
         {/* Main Workspace Body */}
         <div
           className={`p-3.5 sm:p-4 flex ${
@@ -998,6 +1176,7 @@ export default function UniversalSessionBuilder({
                 sessionMode={config.sessionType}
                 removingId={removingId}
                 reordering={reordering}
+                schemaMigrationPending={schemaMigrationPending}
                 onPreviewQuestion={setPreviewQuestion}
                 onRemoveQuestion={handleRemoveQuestion}
                 onMoveQuestion={handleMoveQuestion}

@@ -21,6 +21,7 @@ import {
   AlertTriangle,
   Loader2,
   RefreshCw,
+  UserCheck,
 } from 'lucide-react';
 import {
   BuilderMetadataOptions,
@@ -36,6 +37,7 @@ export interface BankFilterState {
   languageId: string;
   questionType: string;
   excludeReserved: boolean;
+  onlyMine?: boolean;
   sortBy: 'relevance' | 'difficulty_asc' | 'marks_desc' | 'code_asc';
   page: number;
 }
@@ -202,6 +204,13 @@ export default function QuestionBankPanel({
         reset: () => onFiltersChange((prev) => ({ ...prev, excludeReserved: false, page: 1 })),
       });
     }
+    if (filters.onlyMine) {
+      chips.push({
+        key: 'onlyMine',
+        label: 'Author: Mine',
+        reset: () => onFiltersChange((prev) => ({ ...prev, onlyMine: false, page: 1 })),
+      });
+    }
     return chips;
   }, [filters, metadata, onFiltersChange]);
 
@@ -215,6 +224,7 @@ export default function QuestionBankPanel({
       languageId: '',
       questionType: '',
       excludeReserved: false,
+      onlyMine: false,
       page: 1,
     }));
   };
@@ -630,6 +640,28 @@ export default function QuestionBankPanel({
                     className="w-3.5 h-3.5 rounded border-slate-300 dark:border-[#2A3B61]"
                   />
                   <span>Available Only</span>
+                </label>
+
+                <label
+                  data-testid="filter-mine-toggle"
+                  className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer select-none"
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(filters.onlyMine)}
+                    onChange={(e) =>
+                      onFiltersChange((prev) => ({
+                        ...prev,
+                        onlyMine: e.target.checked,
+                        page: 1,
+                      }))
+                    }
+                    className="w-3.5 h-3.5 rounded border-slate-300 dark:border-[#2A3B61]"
+                  />
+                  <span className="inline-flex items-center gap-1">
+                    <UserCheck className="w-3 h-3 text-slate-400 dark:text-slate-500" />
+                    <span>Mine</span>
+                  </span>
                 </label>
 
                 {checkedIds.size > 0 && (

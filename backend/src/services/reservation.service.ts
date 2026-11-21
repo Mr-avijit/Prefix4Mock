@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma";
+import { logger } from "../utils/logger";
 
 export interface ReservationConflictItem {
   question_id: string;
@@ -45,6 +46,51 @@ export class ReservationNotFoundError extends Error {
   }
 }
 
+export class ReservationSchemaNotReadyError extends Error {
+  statusCode = 503;
+  missingElements: string[];
+
+  constructor(missingElements: string[]) {
+    super(
+      `Question reservation engine is currently unavailable because required database schema elements are not applied (${missingElements.join(", ")}). Migration 0062 must be executed.`
+    );
+    this.name = "ReservationSchemaNotReadyError";
+    this.missingElements = missingElements;
+  }
+}
+
+export interface SchemaReadinessResult {
+  compatible: boolean;
+  tableExists: boolean;
+  hasExpiresAt: boolean;
+  hasLastHeartbeatAt: boolean;
+  missingElements: string[];
+}
+
+export const DEFAULT_LEASE_TTL_MINUTES = 30;
+
+export function getLeaseTTLMs(): number {
+  const envMinutes = process.env.RESERVATION_LEASE_TTL_MINUTES;
+  if (envMinutes) {
+    const parsed = parseInt(envMinutes, 10);
+    if (!isNaN(parsed) && parsed > 0) {
+      return parsed * 60 * 1000;
+    }
+  }
+  return DEFAULT_LEASE_TTL_MINUTES * 60 * 1000;
+}
+
+export function isPersistentStatus(sessionStatus: string): boolean {
+  return [
+    "pending_review",
+    "ready_for_review",
+    "resubmitted",
+    "approved",
+    "scheduled",
+    "live",
+  ].includes(sessionStatus);
+}
+
 export function deriveLockReason(sessionStatus: string): string {
   switch (sessionStatus) {
     case "pending_review":
@@ -71,10 +117,106 @@ type TxClient = Prisma.TransactionClient;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export class ReservationService {
+  private static cleanupTimer: NodeJS.Timeout | null = null;
+  private static isCleaningUp = false;
+  private static hasLoggedSchemaWarning = false;
+  private static schemaReadinessCache: SchemaReadinessResult | null = null;
+  private static lastSchemaCheckAt = 0;
+  private static readonly SCHEMA_CHECK_CACHE_TTL_MS = 60000;
+
+  /**
+   * Reset the schema check cache (useful for testing or after migration execution).
+   */
+  static resetSchemaCheckCache(): void {
+    ReservationService.schemaReadinessCache = null;
+    ReservationService.lastSchemaCheckAt = 0;
+    ReservationService.hasLoggedSchemaWarning = false;
+  }
+
+  /**
+   * Override schema compatibility result for deterministic unit testing.
+   */
+  static setSchemaCompatibilityOverride(override: SchemaReadinessResult | null): void {
+    ReservationService.schemaReadinessCache = override;
+    ReservationService.lastSchemaCheckAt = override ? Date.now() + 1000000000 : 0;
+  }
+
+  /**
+   * Safely inspects the connected database to determine if the reservation table
+   * and all required lifecycle columns (expires_at, last_heartbeat_at) exist.
+   * Results are cached for 60 seconds to minimize database overhead while remaining recoverable.
+   */
+  static async checkSchemaCompatibility(forceRefresh = false): Promise<SchemaReadinessResult> {
+    const now = Date.now();
+    if (
+      !forceRefresh &&
+      ReservationService.schemaReadinessCache &&
+      now - ReservationService.lastSchemaCheckAt < ReservationService.SCHEMA_CHECK_CACHE_TTL_MS
+    ) {
+      return ReservationService.schemaReadinessCache;
+    }
+
+    try {
+      const rows = await prisma.$queryRaw<Array<{ column_name: string }>>`
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'session_question_reservations'
+      `;
+
+      const columns = new Set((rows || []).map((r) => r.column_name.toLowerCase()));
+      const tableExists = columns.size > 0;
+      const hasExpiresAt = columns.has("expires_at");
+      const hasLastHeartbeatAt = columns.has("last_heartbeat_at");
+
+      const missingElements: string[] = [];
+      if (!tableExists) {
+        missingElements.push("table public.session_question_reservations");
+      } else {
+        if (!hasExpiresAt) missingElements.push('column "expires_at"');
+        if (!hasLastHeartbeatAt) missingElements.push('column "last_heartbeat_at"');
+      }
+
+      const result: SchemaReadinessResult = {
+        compatible: tableExists && hasExpiresAt && hasLastHeartbeatAt,
+        tableExists,
+        hasExpiresAt,
+        hasLastHeartbeatAt,
+        missingElements,
+      };
+
+      ReservationService.schemaReadinessCache = result;
+      ReservationService.lastSchemaCheckAt = now;
+      return result;
+    } catch (err: any) {
+      const result: SchemaReadinessResult = {
+        compatible: false,
+        tableExists: false,
+        hasExpiresAt: false,
+        hasLastHeartbeatAt: false,
+        missingElements: [`Database check failed: ${err.message || err}`],
+      };
+      ReservationService.schemaReadinessCache = result;
+      ReservationService.lastSchemaCheckAt = now;
+      return result;
+    }
+  }
+
+  /**
+   * Asserts that the database schema is compatible with Phase 2 reservation operations.
+   * Throws ReservationSchemaNotReadyError (HTTP 503) if incompatible.
+   */
+  static async assertSchemaReady(): Promise<void> {
+    const readiness = await ReservationService.checkSchemaCompatibility();
+    if (!readiness.compatible) {
+      throw new ReservationSchemaNotReadyError(readiness.missingElements);
+    }
+  }
+
   /**
    * Lock `mocks` row FOR UPDATE inside tx and assert ownership + editability.
    */
-  private static async lockAndAuthorizeSessionTx(
+  static async lockAndAuthorizeSessionTx(
     tx: TxClient,
     sessionId: string,
     userId: string,
@@ -141,7 +283,7 @@ export class ReservationService {
 
   /**
    * Synchronize a session's ordered question_ids atomically with row locks + partial unique reservation enforcement.
-   * Releases removed questions and reserves newly added questions.
+   * Releases removed questions and reserves newly added questions with lease TTL for drafts or persistent locks.
    */
   static async syncSessionQuestionsTx(
     tx: TxClient,
@@ -154,6 +296,8 @@ export class ReservationService {
       sessionStatus: string;
     }
   ): Promise<{ reservedCount: number; releasedCount: number; totalMarks: number }> {
+    await ReservationService.assertSchemaReady();
+
     const { sessionId, userId, role, sessionType, sessionStatus } = params;
     const orderedIds = Array.from(
       new Set(
@@ -165,11 +309,12 @@ export class ReservationService {
 
     const terminal = isTerminalOrReleasedStatus(sessionStatus);
 
-    // 1. Existing active reservations for this session
+    // 1. Existing active reservations for this session (soft or persistent)
     const existingActive = await tx.$queryRaw<Array<{ question_id: string }>>(Prisma.sql`
       SELECT question_id::text AS question_id
       FROM public.session_question_reservations
-      WHERE session_id = ${sessionId}::uuid AND status = 'active'
+      WHERE session_id = ${sessionId}::uuid
+        AND status IN ('active', 'reserved_soft', 'reserved_persistent')
       FOR UPDATE
     `);
     const existingSet = new Set(existingActive.map((r) => r.question_id));
@@ -197,7 +342,7 @@ export class ReservationService {
             release_reason = ${releaseReason},
             updated_at = NOW()
         WHERE session_id = ${sessionId}::uuid
-          AND status = 'active'
+          AND status IN ('active', 'reserved_soft', 'reserved_persistent')
           AND question_id = ANY(${toRelease}::uuid[])
       `);
       releasedCount = toRelease.length;
@@ -252,7 +397,20 @@ export class ReservationService {
       }
 
       if (!terminal) {
-        // 3. Check active reservations on all target questions
+        // 3a. Lazily release any expired soft leases on target questions
+        await tx.$executeRaw(Prisma.sql`
+          UPDATE public.session_question_reservations
+          SET status = 'released',
+              released_at = NOW(),
+              release_reason = 'lease_expired',
+              updated_at = NOW()
+          WHERE question_id = ANY(${sortedIds}::uuid[])
+            AND status IN ('active', 'reserved_soft')
+            AND expires_at IS NOT NULL
+            AND expires_at <= NOW()
+        `);
+
+        // 3b. Check active, non-expired reservations on all target questions held by OTHER sessions
         const conflictsRaw = await tx.$queryRaw<
           Array<{
             question_id: string;
@@ -270,8 +428,9 @@ export class ReservationService {
           FROM public.session_question_reservations r
           JOIN public.mocks m ON m.id = r.session_id
           WHERE r.question_id = ANY(${sortedIds}::uuid[])
-            AND r.status = 'active'
+            AND r.status IN ('active', 'reserved_soft', 'reserved_persistent')
             AND r.session_id <> ${sessionId}::uuid
+            AND (r.expires_at IS NULL OR r.expires_at > NOW())
           FOR UPDATE OF r
         `);
 
@@ -292,18 +451,41 @@ export class ReservationService {
         }
 
         const lockReason = deriveLockReason(sessionStatus);
+        const isDraft = !isPersistentStatus(sessionStatus);
+        const newStatus = isDraft ? "reserved_soft" : "reserved_persistent";
+        const ttlMs = getLeaseTTLMs();
+        const ttlSeconds = Math.floor(ttlMs / 1000);
+        const expiresAt = isDraft ? new Date(Date.now() + ttlMs) : null;
+        const lastHeartbeatAt = isDraft ? new Date() : null;
 
-        // Update lock_reason on already held reservations
+        // Update lock_reason and extend lease on already held reservations
         if (existingSet.size > 0) {
-          await tx.$executeRaw(Prisma.sql`
-            UPDATE public.session_question_reservations
-            SET lock_reason = ${lockReason},
-                session_type = ${sessionType},
-                updated_at = NOW()
-            WHERE session_id = ${sessionId}::uuid
-              AND status = 'active'
-              AND question_id = ANY(${sortedIds}::uuid[])
-          `);
+          if (isDraft) {
+            await tx.$executeRaw(Prisma.sql`
+              UPDATE public.session_question_reservations
+              SET lock_reason = ${lockReason},
+                  session_type = ${sessionType},
+                  status = 'reserved_soft',
+                  expires_at = NOW() + (${ttlSeconds} || ' seconds')::interval,
+                  last_heartbeat_at = NOW(),
+                  updated_at = NOW()
+              WHERE session_id = ${sessionId}::uuid
+                AND status IN ('active', 'reserved_soft', 'reserved_persistent')
+                AND question_id = ANY(${sortedIds}::uuid[])
+            `);
+          } else {
+            await tx.$executeRaw(Prisma.sql`
+              UPDATE public.session_question_reservations
+              SET lock_reason = ${lockReason},
+                  session_type = ${sessionType},
+                  status = 'reserved_persistent',
+                  expires_at = NULL,
+                  updated_at = NOW()
+              WHERE session_id = ${sessionId}::uuid
+                AND status IN ('active', 'reserved_soft', 'reserved_persistent')
+                AND question_id = ANY(${sortedIds}::uuid[])
+            `);
+          }
         }
 
         const newlyAdding = sortedIds.filter((qId) => !existingSet.has(qId));
@@ -316,8 +498,10 @@ export class ReservationService {
                 reserved_by: userId,
                 reserved_role: role,
                 session_type: sessionType,
-                status: "active",
+                status: newStatus,
                 lock_reason: lockReason,
+                expires_at: expiresAt,
+                last_heartbeat_at: lastHeartbeatAt,
               })),
             });
             reservedCount = newlyAdding.length;
@@ -353,6 +537,185 @@ export class ReservationService {
   }
 
   /**
+   * Renew the soft reservation lease (heartbeat) for an active draft session.
+   */
+  static async renewSessionReservationLease(params: {
+    sessionId: string;
+    userId: string;
+    role: string;
+  }): Promise<{
+    sessionId: string;
+    renewedCount: number;
+    expiresAt: string;
+  }> {
+    await ReservationService.assertSchemaReady();
+
+    const { sessionId, userId, role } = params;
+    const ttlMs = getLeaseTTLMs();
+    const ttlSeconds = Math.floor(ttlMs / 1000);
+
+    return await prisma.$transaction(
+      async (tx) => {
+        const session = await ReservationService.lockAndAuthorizeSessionTx(
+          tx,
+          sessionId,
+          userId,
+          role
+        );
+
+        if (!["draft", "rejected"].includes(session.status)) {
+          throw new ReservationBadRequestError(
+            `Heartbeat lease renewal is only permitted for draft sessions (current status: '${session.status}').`
+          );
+        }
+
+        const expiresAt = new Date(Date.now() + ttlMs);
+
+        const renewed = await tx.$executeRaw(Prisma.sql`
+          UPDATE public.session_question_reservations
+          SET expires_at = NOW() + (${ttlSeconds} || ' seconds')::interval,
+              last_heartbeat_at = NOW(),
+              updated_at = NOW()
+          WHERE session_id = ${sessionId}::uuid
+            AND status IN ('active', 'reserved_soft')
+        `);
+
+        return {
+          sessionId,
+          renewedCount: Number(renewed || 0),
+          expiresAt: expiresAt.toISOString(),
+        };
+      },
+      { timeout: 10000 }
+    );
+  }
+
+  /**
+   * Periodically cleans up expired soft draft reservations across all abandoned sessions.
+   * Gracefully pauses if required schema (migration 0062) has not been applied.
+   */
+  static async cleanupExpiredSoftReservations(): Promise<{
+    releasedCount: number;
+    expiredSessionIds: string[];
+    pausedReason?: string;
+  }> {
+    const readiness = await ReservationService.checkSchemaCompatibility();
+    if (!readiness.compatible) {
+      if (!ReservationService.hasLoggedSchemaWarning) {
+        logger.warn(
+          `[ReservationService] Soft lease cleanup worker is paused: database schema is missing required elements (${readiness.missingElements.join(", ")}). Migration 0062_session_question_reservations_and_locking.sql must be applied to activate soft lease TTL cleanup.`
+        );
+        ReservationService.hasLoggedSchemaWarning = true;
+      }
+      return {
+        releasedCount: 0,
+        expiredSessionIds: [],
+        pausedReason: "schema_incompatible",
+      };
+    }
+
+    if (ReservationService.hasLoggedSchemaWarning) {
+      logger.info(
+        "[ReservationService] Database schema compatibility confirmed. Resuming soft lease cleanup background worker."
+      );
+      ReservationService.hasLoggedSchemaWarning = false;
+    }
+
+    return await prisma.$transaction(
+      async (tx) => {
+        const expiredRows = await tx.$queryRaw<
+          Array<{ id: string; session_id: string; question_id: string }>
+        >(Prisma.sql`
+          SELECT id::text AS id, session_id::text AS session_id, question_id::text AS question_id
+          FROM public.session_question_reservations
+          WHERE status IN ('active', 'reserved_soft')
+            AND expires_at IS NOT NULL
+            AND expires_at <= NOW()
+          FOR UPDATE SKIP LOCKED
+        `);
+
+        if (expiredRows.length === 0) {
+          return { releasedCount: 0, expiredSessionIds: [] };
+        }
+
+        const expiredIds = expiredRows.map((r) => r.id);
+        const sessionIds = Array.from(new Set(expiredRows.map((r) => r.session_id)));
+
+        await tx.$executeRaw(Prisma.sql`
+          UPDATE public.session_question_reservations
+          SET status = 'released',
+              released_at = NOW(),
+              release_reason = 'lease_expired',
+              updated_at = NOW()
+          WHERE id = ANY(${expiredIds}::uuid[])
+        `);
+
+        // Unlock mock_questions for expired items
+        for (const row of expiredRows) {
+          await tx.$executeRaw(Prisma.sql`
+            UPDATE public.mock_questions
+            SET is_locked = false
+            WHERE mock_id = ${row.session_id}::uuid
+              AND question_id = ${row.question_id}::uuid
+          `);
+        }
+
+        return {
+          releasedCount: expiredIds.length,
+          expiredSessionIds: sessionIds,
+        };
+      },
+      { timeout: 15000 }
+    );
+  }
+
+  /**
+   * Start in-process background cleanup worker for expired soft draft leases.
+   */
+  static startCleanupWorker(intervalMs: number = 60000): void {
+    if (ReservationService.cleanupTimer) {
+      return;
+    }
+
+    logger.info(
+      `[ReservationService] Starting soft lease cleanup background worker (interval: ${intervalMs}ms)`
+    );
+
+    const runWorker = async () => {
+      if (ReservationService.isCleaningUp) return;
+      ReservationService.isCleaningUp = true;
+      try {
+        const res = await ReservationService.cleanupExpiredSoftReservations();
+        if (res.releasedCount > 0) {
+          logger.info(
+            `[ReservationService] Cleaned up ${res.releasedCount} expired reservation(s) across ${res.expiredSessionIds.length} abandoned session(s).`
+          );
+        }
+      } catch (err: any) {
+        logger.error(
+          `[ReservationService] Background cleanup worker error: ${err.message || err}`
+        );
+      } finally {
+        ReservationService.isCleaningUp = false;
+      }
+    };
+
+    ReservationService.cleanupTimer = setInterval(runWorker, intervalMs);
+    ReservationService.cleanupTimer.unref();
+  }
+
+  /**
+   * Stop in-process background cleanup worker.
+   */
+  static stopCleanupWorker(): void {
+    if (ReservationService.cleanupTimer) {
+      clearInterval(ReservationService.cleanupTimer);
+      ReservationService.cleanupTimer = null;
+      logger.info("[ReservationService] Stopped soft lease cleanup background worker");
+    }
+  }
+
+  /**
    * Atomically reserve & append one or more questions to an existing session.
    * Returns 409 Conflict if any question is already actively reserved by another session.
    */
@@ -362,6 +725,8 @@ export class ReservationService {
     userId: string;
     role: string;
   }) {
+    await ReservationService.assertSchemaReady();
+
     const { sessionId, userId, role } = params;
     const requestedIds = Array.from(
       new Set(
@@ -455,7 +820,7 @@ export class ReservationService {
               updated_at = NOW()
           WHERE session_id = ${sessionId}::uuid
             AND question_id = ${questionId}::uuid
-            AND status = 'active'
+            AND status IN ('active', 'reserved_soft', 'reserved_persistent')
         `);
 
         await tx.mock_questions.deleteMany({
@@ -552,7 +917,6 @@ export class ReservationService {
             finalOrder.push(qId);
           }
         }
-        // Append any missing IDs so reordering never drops existing items
         for (const row of existing) {
           if (!finalOrder.includes(row.question_id)) {
             finalOrder.push(row.question_id);
@@ -594,7 +958,7 @@ export class ReservationService {
           release_reason = ${reason},
           updated_at = NOW()
       WHERE session_id = ${sessionId}::uuid
-        AND status = 'active'
+        AND status IN ('active', 'reserved_soft', 'reserved_persistent')
     `);
 
     await tx.mock_questions.updateMany({
@@ -606,7 +970,8 @@ export class ReservationService {
   }
 
   /**
-   * Update lock_reason on active reservations when session status advances (e.g. pending_review -> approved/scheduled/live).
+   * Update lock_reason on active reservations when session status advances (e.g. draft -> pending_review -> approved/scheduled/live).
+   * Transitions draft soft reservations to persistent reservations or refreshes draft leases.
    */
   static async updateLockReasonForSessionTx(
     tx: TxClient,
@@ -614,12 +979,31 @@ export class ReservationService {
     newSessionStatus: string
   ): Promise<void> {
     const lockReason = deriveLockReason(newSessionStatus);
-    await tx.$executeRaw(Prisma.sql`
-      UPDATE public.session_question_reservations
-      SET lock_reason = ${lockReason},
-          updated_at = NOW()
-      WHERE session_id = ${sessionId}::uuid
-        AND status = 'active'
-    `);
+    const isDraft = !isPersistentStatus(newSessionStatus);
+    const newStatus = isDraft ? "reserved_soft" : "reserved_persistent";
+    const ttlSeconds = Math.floor(getLeaseTTLMs() / 1000);
+
+    if (isDraft) {
+      await tx.$executeRaw(Prisma.sql`
+        UPDATE public.session_question_reservations
+        SET lock_reason = ${lockReason},
+            status = ${newStatus},
+            expires_at = NOW() + (${ttlSeconds} || ' seconds')::interval,
+            last_heartbeat_at = NOW(),
+            updated_at = NOW()
+        WHERE session_id = ${sessionId}::uuid
+          AND status IN ('active', 'reserved_soft', 'reserved_persistent')
+      `);
+    } else {
+      await tx.$executeRaw(Prisma.sql`
+        UPDATE public.session_question_reservations
+        SET lock_reason = ${lockReason},
+            status = ${newStatus},
+            expires_at = NULL,
+            updated_at = NOW()
+        WHERE session_id = ${sessionId}::uuid
+          AND status IN ('active', 'reserved_soft', 'reserved_persistent')
+      `);
+    }
   }
 }

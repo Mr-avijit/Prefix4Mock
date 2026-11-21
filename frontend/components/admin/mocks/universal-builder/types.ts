@@ -72,6 +72,8 @@ export interface UniversalQuestionOption {
   isCorrect: boolean;
 }
 
+export type QuestionReservationStatus = 'reserved' | 'pending' | 'unreserved' | 'conflict';
+
 export interface UniversalQuestionItem {
   id: string;
   code: string;
@@ -86,6 +88,9 @@ export interface UniversalQuestionItem {
   positiveMarks: number;
   negativeMarks: number;
   isReserved: boolean;
+  reservationStatus?: QuestionReservationStatus;
+  created_by?: string | null;
+  creator_name?: string | null;
   reservedBySessionId?: string | null;
   reservedBySessionCode?: string | null;
   reservedBySessionTitle?: string | null;
@@ -135,6 +140,9 @@ export function mapApiQuestionToUniversal(q: any): UniversalQuestionItem {
     positiveMarks: Number(q.marks ?? 1),
     negativeMarks: Number(q.negative_marks ?? 0),
     isReserved: Boolean(q.is_reserved),
+    reservationStatus: q.is_reserved ? 'reserved' : 'unreserved',
+    created_by: q.created_by || null,
+    creator_name: q.creator_name || q.author_name || null,
     reservedBySessionId: q.reserved_by_session_id || null,
     reservedBySessionCode: q.reserved_by_session_code || null,
     reservedBySessionTitle: q.reserved_by_session_title || null,
@@ -165,6 +173,9 @@ export function mapMockQuestionToUniversal(mq: any): UniversalQuestionItem {
     positiveMarks: Number(mq?.marks_override ?? q?.marks ?? 1),
     negativeMarks: Number(mq?.negative_marks_override ?? q?.negative_marks ?? 0),
     isReserved: Boolean(mq?.is_locked ?? true),
+    reservationStatus: mq?.is_locked ? 'reserved' : 'unreserved',
+    created_by: q?.created_by || null,
+    creator_name: q?.creator_name || null,
     reservedBySessionId: mq?.mock_id || null,
     reservedLockReason: mq?.lock_reason || null,
     isManual: false,

@@ -93,7 +93,9 @@ export default function SchedulePublishStep({
   // Compute calculated End Time in 12-hour format: e.g. "10:00" + 60m => "11:00 AM"
   const formattedEndTime = useMemo(() => {
     try {
-      const [hhStr, mmStr] = (schedule.startTime || "10:00").split(":");
+      const raw = schedule.startTime || "10:00";
+      const clean = raw.includes("T") ? raw.split("T")[1] : raw;
+      const [hhStr, mmStr] = clean.split(":");
       let hh = parseInt(hhStr, 10);
       let mm = parseInt(mmStr, 10);
       if (isNaN(hh) || isNaN(mm)) return "11:00 AM";
