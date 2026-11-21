@@ -54,6 +54,30 @@ export class CronController {
         });
         return;
       }
+      if (result.pausedReason === "pool_timeout") {
+        res.status(503).json({
+          success: false,
+          error: "Reservation cleanup skipped cycle: connection pool is temporarily saturated.",
+          code: "CONNECTION_POOL_TIMEOUT",
+        });
+        return;
+      }
+      if (result.pausedReason === "connection_failure") {
+        res.status(503).json({
+          success: false,
+          error: "Reservation cleanup skipped cycle: database service is temporarily unavailable.",
+          code: "DATABASE_UNAVAILABLE",
+        });
+        return;
+      }
+      if (result.pausedReason === "operational_error") {
+        res.status(500).json({
+          success: false,
+          error: "Reservation cleanup skipped cycle: operational database error occurred.",
+          code: "OPERATIONAL_ERROR",
+        });
+        return;
+      }
       sendSuccess(res, {
         timestamp: new Date().toISOString(),
         ...result,

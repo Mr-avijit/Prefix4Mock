@@ -270,7 +270,7 @@ export class ExpertController {
           success: false,
           error: err.message,
           missingElements: err.missingElements || [],
-          code: "SCHEMA_MIGRATION_REQUIRED",
+          code: err.code || "SCHEMA_MIGRATION_REQUIRED",
         });
         return;
       }
@@ -370,7 +370,7 @@ export class ExpertController {
           success: false,
           error: err.message,
           missingElements: err.missingElements || [],
-          code: "SCHEMA_MIGRATION_REQUIRED",
+          code: err.code || "SCHEMA_MIGRATION_REQUIRED",
         });
         return;
       }

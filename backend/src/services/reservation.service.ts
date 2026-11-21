@@ -48,6 +48,7 @@ export class ReservationNotFoundError extends Error {
 
 export class ReservationSchemaNotReadyError extends Error {
   statusCode = 503;
+  code = "SCHEMA_MIGRATION_REQUIRED";
   missingElements: string[];
 
   constructor(missingElements: string[]) {
@@ -59,12 +60,114 @@ export class ReservationSchemaNotReadyError extends Error {
   }
 }
 
+export class ReservationConnectionPoolTimeoutError extends Error {
+  statusCode = 503;
+  code = "CONNECTION_POOL_TIMEOUT";
+  missingElements: string[] = [];
+
+  constructor(
+    message = "Database connection pool is temporarily saturated. Please retry."
+  ) {
+    super(message);
+    this.name = "ReservationConnectionPoolTimeoutError";
+  }
+}
+
+export class ReservationDatabaseUnavailableError extends Error {
+  statusCode = 503;
+  code = "DATABASE_UNAVAILABLE";
+  missingElements: string[] = [];
+
+  constructor(
+    message = "Database service is temporarily unavailable. Please try again shortly."
+  ) {
+    super(message);
+    this.name = "ReservationDatabaseUnavailableError";
+  }
+}
+
+export class ReservationOperationalError extends Error {
+  statusCode = 500;
+  code = "OPERATIONAL_ERROR";
+  missingElements: string[] = [];
+
+  constructor(
+    message = "An operational error occurred while communicating with the database."
+  ) {
+    super(message);
+    this.name = "ReservationOperationalError";
+  }
+}
+
+export type SchemaCheckStatus =
+  | "compatible"
+  | "incompatible"
+  | "connection_failure"
+  | "pool_timeout"
+  | "operational_error";
+
 export interface SchemaReadinessResult {
   compatible: boolean;
+  status: SchemaCheckStatus;
   tableExists: boolean;
   hasExpiresAt: boolean;
   hasLastHeartbeatAt: boolean;
   missingElements: string[];
+  error?: string;
+}
+
+export function classifyDatabaseError(err: any): {
+  status: "pool_timeout" | "connection_failure" | "operational_error";
+  reason: string;
+} {
+  const code = (err?.code || "").toString().toUpperCase();
+  const name = err?.name || "";
+  const msg = (err?.message || String(err)).toLowerCase();
+
+  // 1. Connection pool timeout: Prisma P2024 or explicit pool timeout messages
+  if (
+    code === "P2024" ||
+    msg.includes("timed out fetching a new connection from the connection pool") ||
+    msg.includes("timed out fetching a connection from the pool") ||
+    msg.includes("connection pool") ||
+    msg.includes("pool timeout")
+  ) {
+    return {
+      status: "pool_timeout",
+      reason: "Prisma connection pool acquisition timeout",
+    };
+  }
+
+  // 2. Database connectivity failure or server unreachable
+  if (
+    code === "P1001" ||
+    code === "P1002" ||
+    code === "P1008" ||
+    code === "P1017" ||
+    name === "PrismaClientInitializationError" ||
+    name === "PrismaClientRustPanicError" ||
+    msg.includes("can't reach database server") ||
+    msg.includes("connection refused") ||
+    msg.includes("closed the connection") ||
+    msg.includes("econnrefused") ||
+    msg.includes("etimedout") ||
+    msg.includes("econnreset") ||
+    msg.includes("enotfound") ||
+    msg.includes("ehostunreach") ||
+    msg.includes("terminated unexpectedly") ||
+    msg.includes("socket disconnected")
+  ) {
+    return {
+      status: "connection_failure",
+      reason: "Database connectivity failure or server unreachable",
+    };
+  }
+
+  // 3. Generic operational database error
+  return {
+    status: "operational_error",
+    reason: "Operational database failure during schema inspection",
+  };
 }
 
 export const DEFAULT_LEASE_TTL_MINUTES = 30;
@@ -136,15 +239,31 @@ export class ReservationService {
   /**
    * Override schema compatibility result for deterministic unit testing.
    */
-  static setSchemaCompatibilityOverride(override: SchemaReadinessResult | null): void {
-    ReservationService.schemaReadinessCache = override;
-    ReservationService.lastSchemaCheckAt = override ? Date.now() + 1000000000 : 0;
+  static setSchemaCompatibilityOverride(override: Partial<SchemaReadinessResult> | null): void {
+    if (override) {
+      const status: SchemaCheckStatus =
+        override.status || (override.compatible ? "compatible" : "incompatible");
+      ReservationService.schemaReadinessCache = {
+        compatible: override.compatible ?? false,
+        status,
+        tableExists: override.tableExists ?? false,
+        hasExpiresAt: override.hasExpiresAt ?? false,
+        hasLastHeartbeatAt: override.hasLastHeartbeatAt ?? false,
+        missingElements: override.missingElements ?? [],
+        error: override.error,
+      };
+      ReservationService.lastSchemaCheckAt = Date.now() + 1000000000;
+    } else {
+      ReservationService.schemaReadinessCache = null;
+      ReservationService.lastSchemaCheckAt = 0;
+    }
   }
 
   /**
    * Safely inspects the connected database to determine if the reservation table
    * and all required lifecycle columns (expires_at, last_heartbeat_at) exist.
-   * Results are cached for 60 seconds to minimize database overhead while remaining recoverable.
+   * Confirmed schema inspection results are cached for 60 seconds.
+   * Operational failures (timeouts, network drops) are NOT cached to prevent poisoning.
    */
   static async checkSchemaCompatibility(forceRefresh = false): Promise<SchemaReadinessResult> {
     const now = Date.now();
@@ -177,40 +296,84 @@ export class ReservationService {
         if (!hasLastHeartbeatAt) missingElements.push('column "last_heartbeat_at"');
       }
 
+      const compatible = tableExists && hasExpiresAt && hasLastHeartbeatAt;
       const result: SchemaReadinessResult = {
-        compatible: tableExists && hasExpiresAt && hasLastHeartbeatAt,
+        compatible,
+        status: compatible ? "compatible" : "incompatible",
         tableExists,
         hasExpiresAt,
         hasLastHeartbeatAt,
         missingElements,
       };
 
+      // Successfully queried schema: cache result
       ReservationService.schemaReadinessCache = result;
       ReservationService.lastSchemaCheckAt = now;
       return result;
     } catch (err: any) {
+      const classified = classifyDatabaseError(err);
+      const errorMessage = err?.message || String(err);
+
+      if (classified.status === "pool_timeout") {
+        logger.error(
+          `[ReservationService] Connection pool acquisition timeout during schema check: ${errorMessage}`
+        );
+      } else if (classified.status === "connection_failure") {
+        logger.error(
+          `[ReservationService] Database connectivity failure during schema check: ${errorMessage}`
+        );
+      } else {
+        logger.error(
+          `[ReservationService] Operational error during schema check: ${errorMessage}`
+        );
+      }
+
       const result: SchemaReadinessResult = {
         compatible: false,
+        status: classified.status,
         tableExists: false,
         hasExpiresAt: false,
         hasLastHeartbeatAt: false,
-        missingElements: [`Database check failed: ${err.message || err}`],
+        missingElements: [], // CRITICAL: do NOT claim schema elements are missing on operational failure!
+        error: `${classified.reason}: ${errorMessage}`,
       };
-      ReservationService.schemaReadinessCache = result;
-      ReservationService.lastSchemaCheckAt = now;
+
+      // CRITICAL: DO NOT cache operational failures!
+      // This prevents poisoning the 60-second cache so subsequent requests or retries can succeed immediately.
       return result;
     }
   }
 
   /**
    * Asserts that the database schema is compatible with Phase 2 reservation operations.
-   * Throws ReservationSchemaNotReadyError (HTTP 503) if incompatible.
+   * Throws targeted error types depending on the failure root cause:
+   * - ReservationSchemaNotReadyError (HTTP 503, SCHEMA_MIGRATION_REQUIRED) on confirmed missing schema
+   * - ReservationConnectionPoolTimeoutError (HTTP 503, CONNECTION_POOL_TIMEOUT) on pool saturation
+   * - ReservationDatabaseUnavailableError (HTTP 503, DATABASE_UNAVAILABLE) on connectivity loss
+   * - ReservationOperationalError (HTTP 500, OPERATIONAL_ERROR) on other runtime errors
    */
   static async assertSchemaReady(): Promise<void> {
     const readiness = await ReservationService.checkSchemaCompatibility();
-    if (!readiness.compatible) {
+    if (readiness.compatible) {
+      return;
+    }
+
+    if (readiness.status === "incompatible") {
       throw new ReservationSchemaNotReadyError(readiness.missingElements);
     }
+    if (readiness.status === "pool_timeout") {
+      throw new ReservationConnectionPoolTimeoutError(
+        readiness.error || "Database connection pool is temporarily saturated. Please retry."
+      );
+    }
+    if (readiness.status === "connection_failure") {
+      throw new ReservationDatabaseUnavailableError(
+        readiness.error || "Database service is temporarily unavailable. Please try again shortly."
+      );
+    }
+    throw new ReservationOperationalError(
+      readiness.error || "An operational error occurred while communicating with the database."
+    );
   }
 
   /**
@@ -601,16 +764,28 @@ export class ReservationService {
   }> {
     const readiness = await ReservationService.checkSchemaCompatibility();
     if (!readiness.compatible) {
-      if (!ReservationService.hasLoggedSchemaWarning) {
-        logger.warn(
-          `[ReservationService] Soft lease cleanup worker is paused: database schema is missing required elements (${readiness.missingElements.join(", ")}). Migration 0062_session_question_reservations_and_locking.sql must be applied to activate soft lease TTL cleanup.`
-        );
-        ReservationService.hasLoggedSchemaWarning = true;
+      if (readiness.status === "incompatible") {
+        if (!ReservationService.hasLoggedSchemaWarning) {
+          logger.warn(
+            `[ReservationService] Soft lease cleanup worker is paused: database schema is missing required elements (${readiness.missingElements.join(", ")}). Migration 0062_session_question_reservations_and_locking.sql must be applied to activate soft lease TTL cleanup.`
+          );
+          ReservationService.hasLoggedSchemaWarning = true;
+        }
+        return {
+          releasedCount: 0,
+          expiredSessionIds: [],
+          pausedReason: "schema_incompatible",
+        };
       }
+
+      // Operational failures (pool timeout, connectivity failure, operational error)
+      logger.warn(
+        `[ReservationService] Soft lease cleanup worker skipped cycle due to database operational state (${readiness.status}): ${readiness.error || "unavailable"}. Will retry next cycle.`
+      );
       return {
         releasedCount: 0,
         expiredSessionIds: [],
-        pausedReason: "schema_incompatible",
+        pausedReason: readiness.status,
       };
     }
 
@@ -632,6 +807,7 @@ export class ReservationService {
             AND expires_at IS NOT NULL
             AND expires_at <= NOW()
           FOR UPDATE SKIP LOCKED
+          LIMIT 500
         `);
 
         if (expiredRows.length === 0) {
@@ -650,15 +826,16 @@ export class ReservationService {
           WHERE id = ANY(${expiredIds}::uuid[])
         `);
 
-        // Unlock mock_questions for expired items
-        for (const row of expiredRows) {
-          await tx.$executeRaw(Prisma.sql`
-            UPDATE public.mock_questions
-            SET is_locked = false
-            WHERE mock_id = ${row.session_id}::uuid
-              AND question_id = ${row.question_id}::uuid
-          `);
-        }
+        // Unlock mock_questions for expired items in a single atomic query
+        await tx.$executeRaw(Prisma.sql`
+          UPDATE public.mock_questions mq
+          SET is_locked = false
+          WHERE (mq.mock_id, mq.question_id) IN (
+            SELECT session_id, question_id
+            FROM public.session_question_reservations
+            WHERE id = ANY(${expiredIds}::uuid[])
+          )
+        `);
 
         return {
           releasedCount: expiredIds.length,

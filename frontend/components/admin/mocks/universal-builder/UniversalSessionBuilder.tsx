@@ -697,8 +697,8 @@ export default function UniversalSessionBuilder({
       );
       const json = await res.json().catch(() => ({}));
 
-      // 503 SCHEMA_MIGRATION_REQUIRED Graceful Degradation
-      if (res.status === 503 || json?.code === 'SCHEMA_MIGRATION_REQUIRED') {
+      // 503 SCHEMA_MIGRATION_REQUIRED Graceful Degradation (only for confirmed schema missing)
+      if (json?.code === 'SCHEMA_MIGRATION_REQUIRED') {
         if (!mountedRef.current || currentSyncSeq !== selectionSyncSeqRef.current) return;
         setSchemaMigrationPending(true);
         setSelectedQuestions((prev) =>

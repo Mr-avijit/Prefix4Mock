@@ -168,7 +168,7 @@ export class AdminController {
           success: false,
           error: err.message,
           missingElements: err.missingElements || [],
-          code: "SCHEMA_MIGRATION_REQUIRED",
+          code: err.code || "SCHEMA_MIGRATION_REQUIRED",
         });
         return;
       }
@@ -240,7 +240,7 @@ export class AdminController {
           success: false,
           error: err.message,
           missingElements: err.missingElements || [],
-          code: "SCHEMA_MIGRATION_REQUIRED",
+          code: err.code || "SCHEMA_MIGRATION_REQUIRED",
         });
         return;
       }
