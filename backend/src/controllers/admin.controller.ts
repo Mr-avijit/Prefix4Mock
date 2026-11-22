@@ -736,7 +736,8 @@ export class AdminController {
       sendSuccess(res, { coupon }, "Coupon updated successfully");
     } catch (err: any) {
       logger.error("[AdminController.updateCoupon] Error:", err.message || err);
-      sendError(res, err.message || "Failed to update coupon", 500);
+      const statusCode = err.name === "CouponHistoricalIntegrityError" ? 400 : 500;
+      sendError(res, err.message || "Failed to update coupon", statusCode);
     }
   }
 

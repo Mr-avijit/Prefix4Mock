@@ -22,6 +22,10 @@ export interface CouponData {
   excluded_plans?: string[];
   excluded_coupons?: string[];
   stackable?: boolean;
+  is_public?: boolean;
+  campaign_name?: string | null;
+  display_title?: string | null;
+  display_description?: string | null;
 }
 
 export interface CouponKPIs {

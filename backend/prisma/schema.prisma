@@ -1131,6 +1131,10 @@ model coupons {
   updated_at              DateTime                  @default(now()) @db.Timestamptz(6)
   internal_notes          String?
   is_deleted              Boolean                   @default(false)
+  is_public               Boolean                   @default(false)
+  campaign_name           String?                   @db.VarChar(100)
+  display_title           String?                   @db.VarChar(150)
+  display_description     String?
   times_redeemed          Int                       @default(0)
   deleted_at              DateTime?                 @db.Timestamptz(6)
   coupon_education_groups coupon_education_groups[]
@@ -1141,8 +1145,11 @@ model coupons {
   coupon_portal_mapping   coupon_portal_mapping[]
   coupon_usages           coupon_usages[]
   coupon_user_categories  coupon_user_categories[]
+  partner_coupons         partner_coupons?
   users                   public_users?             @relation(fields: [created_by], references: [id], onUpdate: NoAction)
 
+  @@index([is_public, status, starts_at, ends_at], map: "idx_coupons_public_active")
+  @@index([campaign_name], map: "idx_coupons_campaign_name")
   @@schema("public")
 }
 
@@ -1873,6 +1880,7 @@ model payments {
   billing_invoices         billing_invoices?
   coupon_usages            coupon_usages[]
   payment_refunds          payment_refunds[]
+  partner_earnings         partner_earnings?
   razorpay_subscriptions   razorpay_subscriptions? @relation(fields: [razorpay_subscription_id], references: [razorpay_subscription_id], onUpdate: NoAction)
   user_subscriptions       user_subscriptions?     @relation(fields: [subscription_id], references: [id], onUpdate: NoAction)
   users                    public_users            @relation(fields: [user_id], references: [id], onUpdate: NoAction)
@@ -2953,6 +2961,11 @@ model public_users {
   assessment_rate_limit_policies_updated                                      assessment_rate_limit_policies[] @relation("rate_limit_policy_updated_by")
   assessment_attempt_events                                                   assessment_attempt_events[]
   assessment_rate_limit_locks                                                 assessment_rate_limit_locks[]
+  partners_user                                                               partners?                       @relation("partner_user")
+  partners_created                                                            partners[]                      @relation("partner_creator")
+  partner_earnings_buyer                                                      partner_earnings[]              @relation("partner_earnings_buyer")
+  partner_payouts_processed                                                   partner_payouts[]               @relation("partner_payouts_processed")
+  partner_coupons_assigned                                                    partner_coupons[]               @relation("partner_coupons_assigned")
 
   @@index([account_status], map: "idx_users_account_status")
   @@index([created_at(sort: Desc)], map: "idx_users_created_at")
@@ -3702,6 +3715,104 @@ model wallet_audit_logs {
   actor        public_users? @relation(fields: [actor_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
 
   @@index([wallet_id, created_at(sort: Desc)], map: "idx_wallet_audit_wallet_created")
+  @@schema("public")
+}
+
+model partners {
+  id                   String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id              String             @unique(map: "uq_partners_user_id") @db.Uuid
+  partner_code         String             @unique(map: "uq_partners_partner_code") @db.VarChar(50)
+  display_name         String             @db.VarChar(150)
+  contact_email        String             @db.VarChar(320)
+  contact_phone        String?            @db.VarChar(20)
+  share_percentage     Decimal            @db.Decimal(5, 2)
+  status               String             @default("active") @db.VarChar(32)
+  bank_account_details Json               @default("{}")
+  notes                String?
+  created_by           String?            @db.Uuid
+  created_at           DateTime           @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime           @default(now()) @db.Timestamptz(6)
+  users                public_users       @relation("partner_user", fields: [user_id], references: [id], onUpdate: NoAction)
+  creator              public_users?      @relation("partner_creator", fields: [created_by], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  partner_coupons      partner_coupons[]
+  partner_earnings     partner_earnings[]
+  partner_payouts      partner_payouts[]
+
+  @@index([status], map: "idx_partners_status")
+  @@index([user_id], map: "idx_partners_user")
+  @@schema("public")
+}
+
+model partner_coupons {
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  partner_id  String        @db.Uuid
+  coupon_id   String        @unique(map: "uq_partner_coupons_coupon") @db.Uuid
+  assigned_by String?       @db.Uuid
+  assigned_at DateTime      @default(now()) @db.Timestamptz(6)
+  created_at  DateTime      @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime      @default(now()) @db.Timestamptz(6)
+  partners    partners      @relation(fields: [partner_id], references: [id], onUpdate: NoAction)
+  coupons     coupons       @relation(fields: [coupon_id], references: [id], onUpdate: NoAction)
+  assigner    public_users? @relation("partner_coupons_assigned", fields: [assigned_by], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([partner_id], map: "idx_partner_coupons_partner")
+  @@schema("public")
+}
+
+model partner_payouts {
+  id               String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  payout_number    String             @unique(map: "uq_partner_payouts_payout_number") @db.VarChar(64)
+  partner_id       String             @db.Uuid
+  amount_paise     BigInt
+  currency         String             @default("INR") @db.VarChar(10)
+  status           String             @default("requested") @db.VarChar(32)
+  payout_method    String             @default("bank_transfer") @db.VarChar(32)
+  reference_number String?            @db.VarChar(128)
+  processed_by     String?            @db.Uuid
+  processed_at     DateTime?          @db.Timestamptz(6)
+  idempotency_key  String?            @unique(map: "uq_partner_payouts_idempotency") @db.VarChar(256)
+  notes            String?
+  metadata         Json               @default("{}")
+  created_at       DateTime           @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime           @default(now()) @db.Timestamptz(6)
+  partners         partners           @relation(fields: [partner_id], references: [id], onUpdate: NoAction)
+  processor        public_users?      @relation("partner_payouts_processed", fields: [processed_by], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  partner_earnings partner_earnings[]
+
+  @@index([partner_id, created_at(sort: Desc)], map: "idx_partner_payouts_partner_created")
+  @@index([status], map: "idx_partner_payouts_status")
+  @@index([reference_number], map: "idx_partner_payouts_reference")
+  @@schema("public")
+}
+
+model partner_earnings {
+  id                       String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  partner_id               String           @db.Uuid
+  payment_id               String           @unique(map: "uq_partner_earnings_payment") @db.Uuid
+  user_id                  String           @db.Uuid
+  order_amount_paise       BigInt
+  discount_amount_paise    BigInt           @default(0)
+  net_revenue_paise        BigInt
+  partner_share_percentage Decimal          @db.Decimal(5, 2)
+  earned_amount_paise      BigInt
+  platform_retained_paise  BigInt
+  currency                 String           @default("INR") @db.VarChar(10)
+  attribution_source       String           @default("coupon") @db.VarChar(32)
+  attribution_reference    String?          @db.VarChar(128)
+  status                   String           @default("pending") @db.VarChar(32)
+  available_at             DateTime         @db.Timestamptz(6)
+  payout_id                String?          @db.Uuid
+  created_at               DateTime         @default(now()) @db.Timestamptz(6)
+  updated_at               DateTime         @default(now()) @db.Timestamptz(6)
+  partners                 partners         @relation(fields: [partner_id], references: [id], onUpdate: NoAction)
+  payments                 payments         @relation(fields: [payment_id], references: [id], onUpdate: NoAction)
+  buyer                    public_users     @relation("partner_earnings_buyer", fields: [user_id], references: [id], onUpdate: NoAction)
+  partner_payouts          partner_payouts? @relation(fields: [payout_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([partner_id, status], map: "idx_partner_earnings_partner_status")
+  @@index([payment_id], map: "idx_partner_earnings_payment")
+  @@index([user_id], map: "idx_partner_earnings_user")
+  @@index([payout_id], map: "idx_partner_earnings_payout")
   @@schema("public")
 }
 

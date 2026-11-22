@@ -8,6 +8,7 @@ import { EmailService } from "../services/email.service";
 import { GoogleAuthService } from "../services/google-auth.service";
 import { SessionService } from "../services/session.service";
 import { OtpService } from "../services/otp.service";
+import { PartnerService } from "../services/partner.service";
 import { sendSuccess, sendError } from "../utils/response";
 import { logger } from "../utils/logger";
 import { AuthenticatedRequest, AuthenticatedUser, UserRole } from "../types";
@@ -532,7 +533,7 @@ export class AuthController {
         return;
       }
 
-      const [profileRes, rolesRes] = await Promise.all([
+      const [profileRes, rolesRes, partnerContext] = await Promise.all([
         query(
           `SELECT user_id, first_name, last_name, display_name, gender, avatar_url, bio, onboarding_completed, onboarding_step
            FROM public.user_profiles
@@ -548,6 +549,7 @@ export class AuthController {
            ORDER BY ur.is_primary DESC, ur.created_at ASC`,
           [req.user.id]
         ),
+        PartnerService.getPartnerContextForUser(req.user.id),
       ]);
 
       const parsedRoles = (rolesRes.rows || []).map((r: any) => ({
@@ -555,6 +557,45 @@ export class AuthController {
         role_name: r.role_name,
         is_primary: Boolean(r.is_primary),
       }));
+
+      // Resolve dashboard routing precedence (Rules A, B, C, D, E)
+      const roleCodes = parsedRoles.map((r: any) => r.role_code);
+      const isAdmin = req.user.role === "admin" || roleCodes.includes("admin");
+      const isExpert = req.user.role === "expert" || roleCodes.includes("expert");
+      const isStudent = req.user.role === "student" || roleCodes.includes("student");
+      const isAspirant = req.user.role === "aspirant" || roleCodes.includes("aspirant");
+      const isPartnerActive = partnerContext.isPartner && partnerContext.partnerStatus === "active";
+
+      let defaultDashboard: string;
+      const availableDashboards: string[] = [];
+
+      if (isAdmin) {
+        // Rule A: Admin Dashboard is always default for Admin
+        defaultDashboard = "admin";
+        availableDashboards.push("admin");
+        if (isPartnerActive) availableDashboards.push("partner");
+      } else if (isExpert) {
+        // Rule D: Expert + Partner -> Expert Dashboard MUST be default login destination!
+        // Rule B: Expert only -> Expert Dashboard
+        defaultDashboard = "expert";
+        availableDashboards.push("expert");
+        if (isPartnerActive) availableDashboards.push("partner");
+      } else if (isPartnerActive) {
+        // Rule C: Active Partner without Expert role -> Dedicated Partner Dashboard
+        defaultDashboard = "partner";
+        availableDashboards.push("partner");
+        if (isStudent) availableDashboards.push("student");
+        if (isAspirant) availableDashboards.push("aspirant");
+      } else if (isStudent) {
+        defaultDashboard = "student";
+        availableDashboards.push("student");
+      } else if (isAspirant) {
+        defaultDashboard = "aspirant";
+        availableDashboards.push("aspirant");
+      } else {
+        defaultDashboard = req.user.role || "student";
+        availableDashboards.push(defaultDashboard);
+      }
 
       // Resolve authentic identity provider for Last Used auth method
       let authMethod: "google" | "email_otp" | "phone_otp" = "email_otp";
@@ -584,6 +625,13 @@ export class AuthController {
           authMethod,
           sessionId: req.sessionId,
           token: req.token,
+          // Partner & Dashboard context
+          isPartner: partnerContext.isPartner,
+          partnerStatus: partnerContext.partnerStatus,
+          partnerProfile: partnerContext.partnerProfile,
+          partnerDashboardEligible: partnerContext.partnerDashboardEligible,
+          defaultDashboard,
+          availableDashboards,
         },
         "Active session retrieved."
       );

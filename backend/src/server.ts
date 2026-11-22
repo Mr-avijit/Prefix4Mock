@@ -6,7 +6,6 @@ import { logger } from "./utils/logger";
 import { EmailService } from "./services/email.service";
 import { QuizKeyService } from "./services/quiz-key.service";
 import { WebSocketService } from "./services/websocket.service";
-import { ReservationService } from "./services/reservation.service";
 
 // Validate environment variables and cryptographic configuration at application startup
 validateEnv();
@@ -48,13 +47,6 @@ server.listen(PORT, async () => {
   } catch (emailErr: any) {
     logger.warn(`[EmailService] SMTP verification warning: ${emailErr.message || emailErr}`);
   }
-
-  // Start background question reservation lease cleanup worker
-  try {
-    ReservationService.startCleanupWorker();
-  } catch (cleanupErr: any) {
-    logger.warn(`[ReservationService] Failed to start cleanup worker: ${cleanupErr.message || cleanupErr}`);
-  }
 });
 
 // Graceful shutdown handling
@@ -65,13 +57,6 @@ async function gracefulShutdown(signal: string): Promise<void> {
   isShuttingDown = true;
 
   logger.info(`[SERVER] ${signal} received, closing HTTP server gracefully...`);
-
-  // Stop background reservation lease cleanup worker
-  try {
-    ReservationService.stopCleanupWorker();
-  } catch (err: any) {
-    logger.warn(`[ReservationService] Error stopping cleanup worker: ${err.message || err}`);
-  }
 
   // Force close after 10 seconds if connections refuse to drain
   const forceExitTimeout = setTimeout(() => {

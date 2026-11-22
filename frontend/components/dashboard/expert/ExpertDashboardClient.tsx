@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import Link from "next/link";
 import {
   FileEdit,
   Layers,
@@ -13,12 +14,26 @@ import {
   ListTodo,
   Loader2,
   RefreshCw,
-  AlertCircle
+  AlertCircle,
+  Handshake,
 } from "lucide-react";
 import { logger } from "@/lib/logger";
 import { ExpertDashboardSkeleton } from "@/components/dashboard/shared/DashboardSkeletons";
+import { useAuth } from "@/components/shared/AuthProvider";
 
 export default function ExpertDashboardClient() {
+  const {
+    isPartner,
+    partnerStatus,
+    partnerDashboardEligible,
+    availableDashboards,
+  } = useAuth();
+
+  const isEligiblePartner =
+    partnerDashboardEligible === true ||
+    availableDashboards?.includes("partner") ||
+    (isPartner && partnerStatus === "active");
+
   const [selectedInsightsTab, setSelectedInsightsTab] = useState<"participation" | "earnings">("participation");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -136,6 +151,35 @@ export default function ExpertDashboardClient() {
           </span>
         </div>
       </div>
+
+      {/* ── Conditional Auxiliary Partner Workspace Card (Zero-Trace for non-partners) ── */}
+      {isEligiblePartner && (
+        <div className="p-4 rounded-xl bg-purple-500/10 border border-purple-500/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-purple-500/20 text-purple-600 dark:text-purple-400">
+              <Handshake className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-xs font-bold text-foreground flex items-center gap-2">
+                <span>Partner Revenue Workspace Available</span>
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                  Active Partner
+                </span>
+              </div>
+              <p className="text-[11px] text-muted-foreground mt-0.5">
+                You have an active partner designation. View assigned referral coupons and program configuration in your auxiliary workspace.
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/expert/partner"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-purple-600 hover:bg-purple-700 rounded-lg transition-all shadow-xs cursor-pointer shrink-0"
+          >
+            <span>Enter Partner Workspace</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+      )}
 
       {/* ── KPI Grid (Row 1) ────────────────────────────────────────── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">

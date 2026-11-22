@@ -2,10 +2,11 @@
 
 import React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Ticket, CreditCard, FileText, ArrowLeft, Wallet, Compass } from "lucide-react";
+import { Ticket, CreditCard, FileText, ArrowLeft, Wallet, Compass, Handshake } from "lucide-react";
 import GradientCard from "@/components/ui/gradient-card";
 import AdminSubscriptionDashboard from "@/components/admin/subscriptions/AdminSubscriptionDashboard";
 import AdminWalletView from "@/components/admin/wallet/AdminWalletView";
+import PartnerManagementClient from "@/components/admin/partners/PartnerManagementClient";
 
 export default function AdminMoreClient() {
   const router = useRouter();
@@ -60,6 +61,32 @@ export default function AdminMoreClient() {
 
         {/* Embedded Admin Wallet Workspace */}
         <AdminWalletView onBack={() => router.push("/admin/more")} />
+      </div>
+    );
+  }
+
+  if (currentTab === "partners") {
+    return (
+      <div className="space-y-6">
+        {/* Navigation Breadcrumb & Back Action */}
+        <div className="flex items-center justify-between pb-4 border-b border-border">
+          <button
+            type="button"
+            onClick={() => router.push("/admin/more")}
+            className="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-bold text-muted-foreground hover:text-foreground bg-secondary/80 hover:bg-secondary rounded-xl transition-all border border-border cursor-pointer shadow-xs"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>← Back to More Modules</span>
+          </button>
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-black uppercase tracking-wider bg-purple-500/10 text-purple-600 dark:text-purple-400 px-2.5 py-1 rounded-full border border-purple-500/20">
+              Partner Revenue Sharing Workspace
+            </span>
+          </div>
+        </div>
+
+        {/* Embedded Partner Management Workspace */}
+        <PartnerManagementClient onBack={() => router.push("/admin/more")} />
       </div>
     );
   }
@@ -121,6 +148,17 @@ export default function AdminMoreClient() {
           badgeColor="blue"
           icon={Compass}
           colorTheme="blue"
+        />
+
+        {/* Card 6: Partner Management & Revenue Sharing */}
+        <GradientCard
+          title="Partner Management"
+          description="Designate partners, configure revenue share percentage, assign coupons, and oversee partner lifecycle."
+          href="/admin/partners"
+          badge="Admin Tool"
+          badgeColor="purple"
+          icon={Handshake}
+          colorTheme="purple"
         />
       </div>
     </div>

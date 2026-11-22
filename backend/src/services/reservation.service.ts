@@ -220,8 +220,6 @@ type TxClient = Prisma.TransactionClient;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export class ReservationService {
-  private static cleanupTimer: NodeJS.Timeout | null = null;
-  private static isCleaningUp = false;
   private static hasLoggedSchemaWarning = false;
   private static schemaReadinessCache: SchemaReadinessResult | null = null;
   private static lastSchemaCheckAt = 0;
@@ -847,49 +845,28 @@ export class ReservationService {
   }
 
   /**
-   * Start in-process background cleanup worker for expired soft draft leases.
+   * @deprecated In-process background cleanup worker has been retired in Phase 2.
+   * Periodic cleanup is executed via external scheduler endpoint POST /api/cron/reservations/cleanup.
    */
   static startCleanupWorker(intervalMs: number = 60000): void {
-    if (ReservationService.cleanupTimer) {
-      return;
-    }
-
-    logger.info(
-      `[ReservationService] Starting soft lease cleanup background worker (interval: ${intervalMs}ms)`
+    logger.warn(
+      `[ReservationService] In-process background cleanup worker has been retired in Phase 2. Automatic interval execution is disabled. Use external cron API /api/cron/reservations/cleanup.`
     );
-
-    const runWorker = async () => {
-      if (ReservationService.isCleaningUp) return;
-      ReservationService.isCleaningUp = true;
-      try {
-        const res = await ReservationService.cleanupExpiredSoftReservations();
-        if (res.releasedCount > 0) {
-          logger.info(
-            `[ReservationService] Cleaned up ${res.releasedCount} expired reservation(s) across ${res.expiredSessionIds.length} abandoned session(s).`
-          );
-        }
-      } catch (err: any) {
-        logger.error(
-          `[ReservationService] Background cleanup worker error: ${err.message || err}`
-        );
-      } finally {
-        ReservationService.isCleaningUp = false;
-      }
-    };
-
-    ReservationService.cleanupTimer = setInterval(runWorker, intervalMs);
-    ReservationService.cleanupTimer.unref();
   }
 
   /**
-   * Stop in-process background cleanup worker.
+   * @deprecated In-process background cleanup worker has been retired in Phase 2.
    */
   static stopCleanupWorker(): void {
-    if (ReservationService.cleanupTimer) {
-      clearInterval(ReservationService.cleanupTimer);
-      ReservationService.cleanupTimer = null;
-      logger.info("[ReservationService] Stopped soft lease cleanup background worker");
-    }
+    // No-op: in-process worker is retired
+  }
+
+  /**
+   * Check whether an in-process background worker is active.
+   * Always returns false following Phase 2 worker retirement.
+   */
+  static isWorkerRunning(): boolean {
+    return false;
   }
 
   /**

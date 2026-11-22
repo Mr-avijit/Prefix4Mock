@@ -2,6 +2,13 @@
 import { prisma } from "../config/prisma";
 import { discount_type_enum, coupon_status_enum } from "@prisma/client";
 
+export class CouponHistoricalIntegrityError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CouponHistoricalIntegrityError";
+  }
+}
+
 export interface CouponData {
   code: string;
   discount_type: "percentage" | "fixed";
@@ -20,6 +27,10 @@ export interface CouponData {
   user_categories?: string[];
   excluded_plans?: string[];
   excluded_coupons?: string[];
+  is_public?: boolean;
+  campaign_name?: string | null;
+  display_title?: string | null;
+  display_description?: string | null;
 }
 
 export class CouponService {
@@ -42,6 +53,8 @@ export class CouponService {
     search?: string;
     status?: string;
     discount_type?: string;
+    is_public?: boolean;
+    campaign_name?: string;
     page?: number;
     limit?: number;
     sortBy?: string;
@@ -65,6 +78,14 @@ export class CouponService {
 
     if (params.discount_type && params.discount_type !== "all") {
       where.discount_type = params.discount_type as discount_type_enum;
+    }
+
+    if (params.is_public !== undefined) {
+      where.is_public = params.is_public;
+    }
+
+    if (params.campaign_name) {
+      where.campaign_name = params.campaign_name.trim();
     }
 
     if (params.search) {
@@ -97,6 +118,10 @@ export class CouponService {
       discount_value: Number(c.discount_value),
       max_discount: c.max_discount ? Number(c.max_discount) : null,
       minimum_order_value: c.minimum_order_value ? Number(c.minimum_order_value) : null,
+      is_public: Boolean((c as any).is_public ?? false),
+      campaign_name: (c as any).campaign_name || null,
+      display_title: (c as any).display_title || null,
+      display_description: (c as any).display_description || null,
       allowed_plans: c.coupon_plans.map((p) => p.plan_id),
       portal_roles: c.coupon_portal_mapping.map((r) => r.portal_role),
       education_groups: c.coupon_education_groups.map((e) => e.education_group),
@@ -136,6 +161,10 @@ export class CouponService {
       discount_value: Number(coupon.discount_value),
       max_discount: coupon.max_discount ? Number(coupon.max_discount) : null,
       minimum_order_value: coupon.minimum_order_value ? Number(coupon.minimum_order_value) : null,
+      is_public: Boolean((coupon as any).is_public ?? false),
+      campaign_name: (coupon as any).campaign_name || null,
+      display_title: (coupon as any).display_title || null,
+      display_description: (coupon as any).display_description || null,
       allowed_plans: coupon.coupon_plans.map((p) => p.plan_id),
       portal_roles: coupon.coupon_portal_mapping.map((r) => r.portal_role),
       education_groups: coupon.coupon_education_groups.map((e) => e.education_group),
@@ -150,21 +179,27 @@ export class CouponService {
    */
   static async createCoupon(userId: string, data: CouponData): Promise<string> {
     return prisma.$transaction(async (tx) => {
+      const createData: any = {
+        code: data.code.toUpperCase().trim(),
+        discount_type: data.discount_type as discount_type_enum,
+        discount_value: data.discount_value,
+        max_discount: data.max_discount || null,
+        minimum_order_value: data.minimum_order_value || 0,
+        starts_at: new Date(data.starts_at),
+        ends_at: new Date(data.ends_at),
+        status: (data.status as coupon_status_enum) || coupon_status_enum.active,
+        usage_limit: data.usage_limit || null,
+        per_user_limit: data.per_user_limit || 1,
+        internal_notes: data.internal_notes || null,
+        created_by: userId,
+        is_public: Boolean(data.is_public ?? false),
+        campaign_name: data.campaign_name || null,
+        display_title: data.display_title || null,
+        display_description: data.display_description || null,
+      };
+
       const coupon = await tx.coupons.create({
-        data: {
-          code: data.code.toUpperCase().trim(),
-          discount_type: data.discount_type as discount_type_enum,
-          discount_value: data.discount_value,
-          max_discount: data.max_discount || null,
-          minimum_order_value: data.minimum_order_value || 0,
-          starts_at: new Date(data.starts_at),
-          ends_at: new Date(data.ends_at),
-          status: (data.status as coupon_status_enum) || coupon_status_enum.active,
-          usage_limit: data.usage_limit || null,
-          per_user_limit: data.per_user_limit || 1,
-          internal_notes: data.internal_notes || null,
-          created_by: userId,
-        },
+        data: createData,
       });
 
       if (data.allowed_plans && data.allowed_plans.length > 0) {
@@ -241,6 +276,42 @@ export class CouponService {
    */
   static async updateCoupon(userId: string, couponId: string, data: Partial<CouponData>): Promise<boolean> {
     return prisma.$transaction(async (tx) => {
+      const existing = await tx.coupons.findUnique({
+        where: { id: couponId },
+        select: {
+          id: true,
+          code: true,
+          discount_type: true,
+          discount_value: true,
+          minimum_order_value: true,
+          times_redeemed: true,
+        },
+      });
+
+      if (!existing) {
+        throw new Error("Coupon not found");
+      }
+
+      // ── Historical Financial Integrity Guard ──
+      // If the coupon has recorded redemptions, core financial terms are immutable to protect accounting history
+      if (existing.times_redeemed > 0) {
+        if (data.code && data.code.toUpperCase().trim() !== existing.code) {
+          throw new CouponHistoricalIntegrityError("Cannot modify coupon code of a coupon with active redemption history.");
+        }
+        if (data.discount_type && data.discount_type !== existing.discount_type) {
+          throw new CouponHistoricalIntegrityError("Cannot modify discount type of a coupon with active redemption history.");
+        }
+        if (data.discount_value !== undefined && Number(data.discount_value) !== Number(existing.discount_value)) {
+          throw new CouponHistoricalIntegrityError("Cannot modify discount value of a coupon with active redemption history.");
+        }
+        if (data.minimum_order_value !== undefined && Number(data.minimum_order_value) !== Number(existing.minimum_order_value || 0)) {
+          throw new CouponHistoricalIntegrityError("Cannot modify minimum order value of a coupon with active redemption history.");
+        }
+        if (data.usage_limit !== undefined && data.usage_limit !== null && data.usage_limit < existing.times_redeemed) {
+          throw new CouponHistoricalIntegrityError(`Usage limit cannot be set below current redemption count (${existing.times_redeemed}).`);
+        }
+      }
+
       const updatePayload: any = {
         updated_at: new Date(),
       };
@@ -254,6 +325,10 @@ export class CouponService {
       if (data.usage_limit !== undefined) updatePayload.usage_limit = data.usage_limit;
       if (data.per_user_limit !== undefined) updatePayload.per_user_limit = data.per_user_limit;
       if (data.internal_notes !== undefined) updatePayload.internal_notes = data.internal_notes;
+      if (data.is_public !== undefined) updatePayload.is_public = Boolean(data.is_public);
+      if (data.campaign_name !== undefined) updatePayload.campaign_name = data.campaign_name || null;
+      if (data.display_title !== undefined) updatePayload.display_title = data.display_title || null;
+      if (data.display_description !== undefined) updatePayload.display_description = data.display_description || null;
 
       await tx.coupons.update({
         where: { id: couponId },

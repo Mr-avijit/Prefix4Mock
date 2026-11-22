@@ -52,6 +52,12 @@ interface AuthContextValue {
   isExpert: boolean;
   isStudent: boolean;
   isAspirant: boolean;
+  isPartner: boolean;
+  partnerStatus: string | null;
+  partnerProfile: any | null;
+  partnerDashboardEligible: boolean;
+  defaultDashboard: string | null;
+  availableDashboards: string[];
   registrationDraftExists: boolean;
   registrationDraftStep: number | null;
   onboardingCompleted: boolean;
@@ -182,6 +188,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isInitializing, setIsInitializing] = useState<boolean>(true);
   const [isLoading, setIsLoading] = useState(true);
   const [authResolutionStatus, setAuthResolutionStatus] = useState<"idle" | "resolving" | "resolved">("idle");
+  const [isPartner, setIsPartner] = useState<boolean>(false);
+  const [partnerStatus, setPartnerStatus] = useState<string | null>(null);
+  const [partnerProfile, setPartnerProfile] = useState<any | null>(null);
+  const [partnerDashboardEligible, setPartnerDashboardEligible] = useState<boolean>(false);
+  const [defaultDashboard, setDefaultDashboard] = useState<string | null>(null);
+  const [availableDashboards, setAvailableDashboards] = useState<string[]>([]);
 
   // Helper to resolve last used authentication method
   const resolveLastAuthMethod = useCallback((currentUser: User) => {
@@ -261,6 +273,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           if (data.roles && Array.isArray(data.roles)) {
             setRoles(data.roles);
           }
+
+          setIsPartner(Boolean(data.isPartner));
+          setPartnerStatus(data.partnerStatus || null);
+          setPartnerProfile(data.partnerProfile || null);
+          setPartnerDashboardEligible(Boolean(data.partnerDashboardEligible));
+          setDefaultDashboard(data.defaultDashboard || null);
+          setAvailableDashboards(Array.isArray(data.availableDashboards) ? data.availableDashboards : []);
 
           const resolvedRole = data.activeRole || data.user.role || null;
           setActiveRole(resolvedRole);
@@ -530,6 +549,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     isExpert: activeRole === "expert" || (!activeRole && hasRole("expert")),
     isStudent: activeRole === "student" || (!activeRole && hasRole("student")),
     isAspirant: activeRole === "aspirant" || (!activeRole && hasRole("aspirant")),
+    isPartner,
+    partnerStatus,
+    partnerProfile,
+    partnerDashboardEligible,
+    defaultDashboard,
+    availableDashboards,
     registrationDraftExists,
     registrationDraftStep,
     onboardingCompleted: profile?.onboarding_completed === true,

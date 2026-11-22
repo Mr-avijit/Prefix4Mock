@@ -17,3 +17,19 @@ export interface AuthenticatedRequest extends Request {
   authType?: "app_session" | "supabase";
   sessionId?: string;
 }
+
+export interface PartnerContext {
+  id: string;
+  userId: string;
+  partnerCode: string;
+  displayName: string;
+  contactEmail: string;
+  contactPhone: string | null;
+  sharePercentage: number;
+  status: "active" | "paused" | "suspended" | "terminated";
+  createdAt: Date | string;
+}
+
+export interface PartnerAuthenticatedRequest extends AuthenticatedRequest {
+  partner?: PartnerContext;
+}

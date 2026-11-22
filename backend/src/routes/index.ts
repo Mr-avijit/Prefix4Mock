@@ -23,6 +23,8 @@ import walletRouter from "./wallet.routes";
 import adminWalletRouter from "./admin-wallet.routes";
 import { roadmapRouter } from "./roadmap.routes";
 import { adminRoadmapRouter } from "./admin-roadmap.routes";
+import { adminPartnerRouter } from "./admin-partner.routes";
+import { partnerRouter } from "./partner.routes";
 
 export const apiRouter = Router();
 
@@ -31,11 +33,13 @@ apiRouter.use("/auth", authRouter);
 apiRouter.use("/student", studentRouter);
 apiRouter.use("/aspirant", aspirantRouter);
 apiRouter.use("/expert", expertRouter);
+apiRouter.use("/partner", partnerRouter);
 apiRouter.use("/admin/subscriptions", adminSubscriptionRouter);
 apiRouter.use("/admin/library", adminLibraryRouter);
 apiRouter.use("/admin/wallet", adminWalletRouter);
 apiRouter.use("/admin/wallets", adminWalletRouter);
 apiRouter.use("/admin/roadmaps", adminRoadmapRouter);
+apiRouter.use("/admin/partners", adminPartnerRouter);
 apiRouter.use("/admin", adminRouter);
 apiRouter.use("/subscription", subscriptionRouter);
 apiRouter.use("/library", libraryRouter);

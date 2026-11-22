@@ -5,6 +5,8 @@ export interface AccessDecisionParams {
   onboardingCompleted: boolean;
   role: string | null;
   pathname: string;
+  isPartner?: boolean;
+  defaultDashboard?: string;
 }
 
 export type AccessAction =
@@ -21,6 +23,8 @@ export function resolveAccountAccess({
   onboardingCompleted,
   role,
   pathname,
+  isPartner,
+  defaultDashboard,
 }: AccessDecisionParams): AccessAction {
   // Redirect old full-screen status routes to landing page modal triggers
   if (
@@ -33,7 +37,7 @@ export function resolveAccountAccess({
   }
 
   if (!isAuthenticated) {
-    const protectedPrefixes = ["/student", "/aspirant", "/expert", "/admin", "/onboarding"];
+    const protectedPrefixes = ["/student", "/aspirant", "/expert", "/admin", "/partner", "/onboarding"];
     const isProtected = protectedPrefixes.some((prefix) => pathname.startsWith(prefix));
     if (isProtected) {
       return { action: "REDIRECT", destination: "/" };
@@ -119,6 +123,11 @@ export function resolveAccountAccess({
     const rolePrefixes = ["/student", "/aspirant", "/expert", "/admin"];
     const targetRolePrefix = rolePrefixes.find((prefix) => pathname.startsWith(prefix));
     if (targetRolePrefix && !pathname.startsWith(`/${activeRole}`)) {
+      return { action: "REDIRECT", destination: `/${activeRole}/dashboard` };
+    }
+
+    // Enforce partner prefix check: non-partners cannot access /partner routes
+    if (pathname.startsWith("/partner") && !isPartner) {
       return { action: "REDIRECT", destination: `/${activeRole}/dashboard` };
     }
   }

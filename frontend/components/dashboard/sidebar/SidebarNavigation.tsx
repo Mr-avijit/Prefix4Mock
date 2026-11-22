@@ -1,9 +1,11 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { Handshake } from "lucide-react";
 import { getNavigationConfig } from "../navigationConfig";
 import SidebarNavItem from "./SidebarNavItem";
 import { getUserUnreadAnnouncementCount } from "@/lib/actions/announcements";
+import { useAuth } from "@/components/shared/AuthProvider";
 
 interface SidebarNavigationProps {
   role: string;
@@ -11,6 +13,13 @@ interface SidebarNavigationProps {
 }
 
 export default function SidebarNavigation({ role, isCollapsed }: SidebarNavigationProps) {
+  const {
+    isPartner,
+    partnerStatus,
+    partnerDashboardEligible,
+    availableDashboards,
+  } = useAuth();
+
   const menuItems = getNavigationConfig(role);
   const [unreadCount, setUnreadCount] = useState<number>(0);
 
@@ -30,8 +39,26 @@ export default function SidebarNavigation({ role, isCollapsed }: SidebarNavigati
     };
   }, [role]);
 
+  const normalizedRole = role.toLowerCase();
+  const isEligiblePartner =
+    partnerDashboardEligible === true ||
+    availableDashboards?.includes("partner") ||
+    (isPartner && partnerStatus === "active");
+
   const mainItems = menuItems.filter((item) => item.section === "main");
-  const secondaryItems = menuItems.filter((item) => item.section === "secondary");
+  const secondaryItems = [...menuItems.filter((item) => item.section === "secondary")];
+
+  // Zero-Trace Conditional Rule: Append Partner Workspace ONLY for verified active Expert Partners
+  if (normalizedRole === "expert" && isEligiblePartner) {
+    secondaryItems.push({
+      label: "Partner Workspace",
+      href: "/expert/partner",
+      icon: Handshake,
+      roles: ["expert"],
+      section: "secondary",
+      badge: "Partner",
+    });
+  }
 
   const getBadgeText = (item: any) => {
     if (item.label === "Announcements" || item.href.endsWith("/announcements")) {
