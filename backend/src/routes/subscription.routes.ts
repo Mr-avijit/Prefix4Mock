@@ -6,6 +6,7 @@ export const subscriptionRouter = Router();
 
 subscriptionRouter.get("/details", requireAuth, SubscriptionController.getSubscriptionDetails);
 subscriptionRouter.get("/catalog", optionalAuth, SubscriptionController.getPlanCatalog);
+subscriptionRouter.get("/coupons/public", optionalAuth, SubscriptionController.getPublicCoupons);
 subscriptionRouter.get("/usage-history", requireAuth, SubscriptionController.getUsageHistory);
 subscriptionRouter.get("/entitlement", requireAuth, SubscriptionController.getEntitlementStatus);
 subscriptionRouter.get("/eligibility", requireAuth, SubscriptionController.checkEligibility);

@@ -678,6 +678,27 @@ export class SubscriptionController {
   }
 
   /**
+   * GET /api/subscription/coupons/public
+   * Discovers active, public, non-exhausted coupons applicable to a given plan or role.
+   */
+  static async getPublicCoupons(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const planId = (req.query.planId as string) || (req.query.plan_id as string) || undefined;
+      const userRole = (req.query.userRole as string) || req.user?.role || undefined;
+
+      const coupons = await CouponService.getPublicCoupons({
+        planId,
+        userRole,
+      });
+
+      sendSuccess(res, { coupons });
+    } catch (err: any) {
+      logger.error("[SubscriptionController.getPublicCoupons] Error:", err.message || err);
+      sendError(res, err.message || "Failed to load public coupons", 500);
+    }
+  }
+
+  /**
    * POST /api/subscription/validate-coupon
    */
   static async validateCoupon(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -686,7 +707,8 @@ export class SubscriptionController {
         sendError(res, "Unauthorized", 401);
         return;
       }
-      const { code, planId } = req.body;
+      const code = String(req.body.code || req.body.couponCode || "").trim().toUpperCase();
+      const planId = String(req.body.planId || req.body.plan_id || "").trim();
       if (!code) {
         sendError(res, "Coupon code is required", 400);
         return;
@@ -694,7 +716,7 @@ export class SubscriptionController {
 
       const validation = await CouponService.validateCoupon(
         code,
-        planId || "",
+        planId,
         req.user.id
       );
 

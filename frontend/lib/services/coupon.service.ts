@@ -3,7 +3,10 @@ import { fetchFromBackend } from "./http-client";
 
 export interface CouponData {
   id?: string;
-  code: string;
+  code?: string;
+  autoGenerateCode?: boolean;
+  codePrefix?: string;
+  codeLength?: number;
   description?: string | null;
   discount_type: "percentage" | "fixed_amount";
   discount_value: number;
@@ -45,12 +48,29 @@ export class CouponService {
     }
   }
 
+  static async generateCouponCode(prefix?: string, length?: number): Promise<{ code: string }> {
+    return fetchFromBackend("/api/admin/coupons/generate-code", {
+      method: "POST",
+      body: JSON.stringify({ prefix, length }),
+    });
+  }
+
+  static async getPublicCoupons(planId?: string): Promise<{ coupons: any[] }> {
+    const qParams = new URLSearchParams();
+    if (planId) qParams.set("planId", planId);
+    const queryStr = qParams.toString() ? `?${qParams.toString()}` : "";
+    return fetchFromBackend(`/api/subscription/coupons/public${queryStr}`);
+  }
+
   static async getCouponsList(params: {
     search?: string;
     status?: string;
     discount_type?: string;
     portal?: string;
     education_group?: string;
+    visibility?: "all" | "public" | "private" | string;
+    campaign_name?: string;
+    partner_assignment?: "all" | "assigned" | "unassigned" | string;
     page?: number;
     limit?: number;
   }): Promise<{ list: any[]; total: number; page: number; limit: number; totalPages: number }> {
@@ -60,6 +80,9 @@ export class CouponService {
     if (params.discount_type) qParams.set("discount_type", params.discount_type);
     if (params.portal) qParams.set("portal", params.portal);
     if (params.education_group) qParams.set("education_group", params.education_group);
+    if (params.visibility) qParams.set("visibility", params.visibility);
+    if (params.campaign_name) qParams.set("campaign_name", params.campaign_name);
+    if (params.partner_assignment) qParams.set("partner_assignment", params.partner_assignment);
     if (params.page) qParams.set("page", String(params.page));
     if (params.limit) qParams.set("limit", String(params.limit));
 

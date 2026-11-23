@@ -36,6 +36,7 @@ import {
   AlertTriangle
 } from "lucide-react";
 import toast, { Toaster } from "react-hot-toast";
+import CheckoutCouponSection, { AppliedCouponState } from "@/components/subscription/CheckoutCouponSection";
 
 interface BillingClientProps {
   role: "student" | "aspirant";
@@ -223,6 +224,39 @@ export default function BillingClient({ role }: BillingClientProps) {
     }
   }, [activePlan?.id, selectedDuration, fetchEligibility]);
 
+  // Revalidate coupon on plan or duration change to prevent stale discount
+  useEffect(() => {
+    if (couponResult?.valid && couponCode && activePlan?.id) {
+      (async () => {
+        try {
+          const res = await fetch("/api/subscription/validate-coupon", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              planId: activePlan.id,
+              code: couponCode,
+              couponCode,
+            }),
+          });
+          const data = await res.json();
+          const resData = data.data || data;
+          if (!res.ok || !resData?.valid) {
+            setCouponCode("");
+            setCouponResult(null);
+            toast.error(
+              "The applied coupon is not eligible for the selected plan and has been removed."
+            );
+          } else {
+            setCouponResult(resData);
+          }
+        } catch {
+          setCouponCode("");
+          setCouponResult(null);
+        }
+      })();
+    }
+  }, [activePlan?.id, selectedDuration]);
+
   useEffect(() => {
     fetchBillingAddress();
   }, [fetchBillingAddress]);
@@ -278,7 +312,15 @@ export default function BillingClient({ role }: BillingClientProps) {
     
     // Unused subscription credit applied if upgrading
     const credit = eligibilityInfo?.credit || 0;
-    let finalDiscount = couponResult?.valid ? Number(couponResult?.data?.discount || 0) : 0;
+    let finalDiscount = couponResult?.valid
+      ? Number(
+          couponResult?.data?.pricing?.discount ||
+          couponResult?.pricing?.discount ||
+          couponResult?.data?.discount ||
+          couponResult?.discount ||
+          0
+        )
+      : 0;
     
     const netAmount = Math.max(0, dp - credit - finalDiscount);
     const base = netAmount / (1 + gstPct / 100);
@@ -1775,36 +1817,39 @@ export default function BillingClient({ role }: BillingClientProps) {
                   </div>
                 </div>
 
-                {/* Coupon Code Section */}
-                <div className="space-y-2">
-                  <label className="text-[9px] font-bold text-slate-500 uppercase tracking-widest block">Apply Coupon</label>
-                  <div className="flex gap-2">
-                    <div className="relative flex-1">
-                      <Tag size={12} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                      <input
-                        type="text"
-                        disabled={['creating_order', 'opening_gateway', 'payment_in_progress', 'verifying_payment'].includes(paymentState)}
-                        value={couponCode}
-                        onChange={(e) => { setCouponCode(e.target.value.toUpperCase()); setCouponResult(null); }}
-                        placeholder="Enter promo code"
-                        className="w-full pl-8 pr-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-indigo-500"
-                      />
-                    </div>
-                    <button
-                      onClick={handleValidateCoupon}
-                      disabled={!couponCode.trim() || couponValidating || ['creating_order', 'opening_gateway', 'payment_in_progress', 'verifying_payment'].includes(paymentState)}
-                      className="px-4 py-2 bg-indigo-650 hover:bg-indigo-650 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all cursor-pointer"
-                    >
-                      Apply
-                    </button>
-                  </div>
-                  {couponResult && (
-                    <div className={couponResult.valid ? "p-2 rounded-lg text-[10px] font-bold flex items-center gap-1.5 bg-emerald-500/10 text-emerald-450" : "p-2 rounded-lg text-[10px] font-bold flex items-center gap-1.5 bg-rose-500/10 text-rose-500"}>
-                      {couponResult.valid ? <CheckCircle size={12} /> : <X size={12} />}
-                      <span>{couponResult.valid ? ("Applied! Saved ₹" + couponResult.data?.discount?.toFixed(2)) : couponResult.message}</span>
-                    </div>
-                  )}
-                </div>
+                {/* Modern Public Coupon Discovery & Checkout Section */}
+                <CheckoutCouponSection
+                  planId={activePlan?.id}
+                  planPrice={Number(activeDurConfig.discount_price || 0)}
+                  appliedCoupon={
+                    couponResult?.valid
+                      ? {
+                          code: couponCode,
+                          discount: pricingSummary.couponDiscount,
+                          finalTotal: pricingSummary.netAmount,
+                        }
+                      : null
+                  }
+                  onApplySuccess={(applied) => {
+                    setCouponCode(applied.code);
+                    setCouponResult({
+                      valid: true,
+                      data: { discount: applied.discount },
+                      pricing: { discount: applied.discount },
+                    });
+                  }}
+                  onRemoveCoupon={() => {
+                    setCouponCode("");
+                    setCouponResult(null);
+                    toast.success("Coupon removed.");
+                  }}
+                  disabled={[
+                    "creating_order",
+                    "opening_gateway",
+                    "payment_in_progress",
+                    "verifying_payment",
+                  ].includes(paymentState)}
+                />
               </div>
 
               {/* Right Side: Subscriber Details & Address Form */}

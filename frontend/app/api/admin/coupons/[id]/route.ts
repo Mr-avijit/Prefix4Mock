@@ -9,6 +9,10 @@ export async function PUT(request: NextRequest) {
   return forwardToBackend(request);
 }
 
+export async function POST(request: NextRequest) {
+  return forwardToBackend(request);
+}
+
 export async function DELETE(request: NextRequest) {
   return forwardToBackend(request);
 }

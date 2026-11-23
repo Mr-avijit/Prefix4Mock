@@ -29,6 +29,7 @@ import {
   Briefcase,
   ExternalLink,
   ShieldAlert,
+  ShieldCheck,
   Info,
   X,
 } from "lucide-react";
@@ -42,6 +43,7 @@ import {
 } from "@/types/user-subscription";
 import { SubscriptionService } from "@/lib/services/subscription.service";
 import AccessRestrictionBanner from "./AccessRestrictionBanner";
+import CheckoutCouponSection, { AppliedCouponState } from "./CheckoutCouponSection";
 
 interface UserSubscriptionPortalProps {
   role?: UserCategory;
@@ -71,6 +73,8 @@ export default function UserSubscriptionPortal({
   const [isCheckoutLoading, setIsCheckoutLoading] = useState<boolean>(false);
   const [checkoutPlanId, setCheckoutPlanId] = useState<string | null>(null);
   const [selectedDurations, setSelectedDurations] = useState<Record<string, string>>({});
+  const [checkoutModalPlan, setCheckoutModalPlan] = useState<CatalogPlanItem | null>(null);
+  const [checkoutCoupon, setCheckoutCoupon] = useState<AppliedCouponState | null>(null);
 
   // Dynamically load Razorpay checkout script
   useEffect(() => {
@@ -202,13 +206,55 @@ export default function UserSubscriptionPortal({
     }
   }, []);
 
-  // Server-Authoritative Razorpay Checkout Handler
-  const handleInitiateCheckout = async (plan: CatalogPlanItem) => {
+  // Open Checkout Modal
+  const handleOpenCheckoutModal = (plan: CatalogPlanItem) => {
     if (onPlanSelected) {
       onPlanSelected(plan);
       return;
     }
+    setCheckoutModalPlan(plan);
+    setCheckoutCoupon(null);
+  };
 
+  // Revalidate coupon on duration change in checkout modal
+  const handleDurationChangeInCheckout = async (plan: CatalogPlanItem, newDuration: string) => {
+    setSelectedDurations((prev) => ({ ...prev, [plan.id]: newDuration }));
+
+    if (checkoutCoupon) {
+      const durObj = plan.durations?.find((d: any) => d.duration_type === newDuration);
+      const newPrice = durObj ? Number(durObj.discount_price) : Number(plan.price);
+      try {
+        const res = await fetch("/api/subscription/validate-coupon", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            planId: plan.id,
+            code: checkoutCoupon.code,
+            couponCode: checkoutCoupon.code,
+          }),
+        });
+        const json = await res.json();
+        const resData = json.data || json;
+        if (!res.ok || !resData?.valid) {
+          setCheckoutCoupon(null);
+          toast.error("The applied coupon is not valid for this billing duration and has been removed.");
+        } else {
+          const newDiscount = Number(resData.pricing?.discount || resData.discount || 0);
+          setCheckoutCoupon({
+            code: checkoutCoupon.code,
+            discount: newDiscount,
+            originalPrice: newPrice,
+            finalTotal: Math.max(0, newPrice - newDiscount),
+          });
+        }
+      } catch {
+        setCheckoutCoupon(null);
+      }
+    }
+  };
+
+  // Server-Authoritative Razorpay Checkout Execution Handler
+  const handleExecuteCheckout = async (plan: CatalogPlanItem, couponCode?: string) => {
     const duration =
       selectedDurations[plan.id] ||
       (Array.isArray(plan.durations) && plan.durations.length > 0
@@ -222,6 +268,7 @@ export default function UserSubscriptionPortal({
       const res = await SubscriptionService.createCheckoutOrder({
         planId: plan.id,
         durationType: duration,
+        couponCode: couponCode || undefined,
       });
 
       if (!res.success) {
@@ -236,6 +283,8 @@ export default function UserSubscriptionPortal({
         toast.success(res.message || "Subscription activated successfully!");
         await fetchSubscriptionData();
         setActiveTab("overview");
+        setCheckoutModalPlan(null);
+        setCheckoutCoupon(null);
         setIsCheckoutLoading(false);
         setCheckoutPlanId(null);
         return;
@@ -282,6 +331,8 @@ export default function UserSubscriptionPortal({
               toast.success("🎉 Payment verified! Subscription successfully activated.");
               await fetchSubscriptionData();
               setActiveTab("overview");
+              setCheckoutModalPlan(null);
+              setCheckoutCoupon(null);
             } else {
               toast.error(verifyRes.message || "Payment verification failed.");
             }
@@ -1093,7 +1144,7 @@ export default function UserSubscriptionPortal({
                       <button
                         type="button"
                         disabled={isCheckoutLoading && checkoutPlanId === plan.id}
-                        onClick={() => handleInitiateCheckout(plan)}
+                        onClick={() => handleOpenCheckoutModal(plan)}
                         className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                           isRecommended
                             ? "bg-primary hover:bg-primary/90 text-white"
@@ -1534,6 +1585,189 @@ export default function UserSubscriptionPortal({
           </div>
         </div>
       )}
+
+      {/* ── CHECKOUT CONFIRMATION & PUBLIC COUPON DISCOVERY MODAL ─────── */}
+      {checkoutModalPlan && (() => {
+        const hasDurations = Array.isArray(checkoutModalPlan.durations) && checkoutModalPlan.durations.length > 0;
+        const currentDuration =
+          selectedDurations[checkoutModalPlan.id] ||
+          (hasDurations ? checkoutModalPlan.durations[0].duration_type : "1m");
+        const durationObj = hasDurations
+          ? checkoutModalPlan.durations.find((d: any) => d.duration_type === currentDuration) || checkoutModalPlan.durations[0]
+          : null;
+        const basePrice = durationObj
+          ? Number(durationObj.discount_price)
+          : Number(checkoutModalPlan.price);
+        const originalPrice = durationObj
+          ? Number(durationObj.original_price)
+          : null;
+        const couponDiscount = checkoutCoupon ? Number(checkoutCoupon.discount) : 0;
+        const payableAmount = Math.max(0, basePrice - couponDiscount);
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="checkout-modal-title"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md overflow-y-auto"
+          >
+            <div className="bg-[#0b1320] border border-slate-800 rounded-3xl w-full max-w-2xl p-6 shadow-2xl relative text-left my-8 text-slate-200">
+              {/* Close Button */}
+              <button
+                type="button"
+                onClick={() => !isCheckoutLoading && setCheckoutModalPlan(null)}
+                disabled={isCheckoutLoading}
+                aria-label="Close checkout"
+                className="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer font-extrabold w-7 h-7 flex items-center justify-center rounded-full bg-slate-800 disabled:opacity-50"
+              >
+                ✕
+              </button>
+
+              {/* Header */}
+              <div className="flex items-center gap-3 mb-6 border-b border-slate-800/80 pb-4">
+                <div className="p-2.5 bg-indigo-500/10 text-indigo-400 rounded-xl shrink-0">
+                  <CreditCard size={20} />
+                </div>
+                <div>
+                  <h3 id="checkout-modal-title" className="text-base font-extrabold text-white">
+                    Subscription Checkout
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Review your subscription details, apply discounts, and complete payment.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                {/* Left Side: Plan & Duration & Coupon */}
+                <div className="space-y-4">
+                  <div className="p-4 bg-[#111a24]/50 border border-slate-800/60 rounded-2xl space-y-3">
+                    <div>
+                      <h4 className="text-sm font-black text-white">{checkoutModalPlan.name}</h4>
+                      <p className="text-[11px] text-slate-400 mt-0.5 line-clamp-2">
+                        {checkoutModalPlan.description || "Full program access & assessment privileges."}
+                      </p>
+                    </div>
+
+                    {/* Duration selector if multiple exist */}
+                    {hasDurations && checkoutModalPlan.durations.length > 1 && (
+                      <div className="space-y-1.5 pt-2 border-t border-slate-800/60">
+                        <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">
+                          Billing Duration:
+                        </span>
+                        <div className="grid grid-cols-4 gap-1 p-1 bg-slate-950 rounded-xl border border-slate-800">
+                          {checkoutModalPlan.durations.map((dur: any) => {
+                            const isSelected = currentDuration === dur.duration_type;
+                            return (
+                              <button
+                                key={dur.duration_type}
+                                type="button"
+                                disabled={isCheckoutLoading}
+                                onClick={() => handleDurationChangeInCheckout(checkoutModalPlan, dur.duration_type)}
+                                className={`py-1 text-[10px] font-bold rounded-lg transition-all text-center cursor-pointer ${
+                                  isSelected
+                                    ? "bg-indigo-650 text-white shadow-xs"
+                                    : "text-slate-400 hover:text-white"
+                                }`}
+                              >
+                                {dur.duration_type.toUpperCase()}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Coupon Section */}
+                  <CheckoutCouponSection
+                    planId={checkoutModalPlan.id}
+                    planPrice={basePrice}
+                    appliedCoupon={checkoutCoupon}
+                    onApplySuccess={(applied) => setCheckoutCoupon(applied)}
+                    onRemoveCoupon={() => {
+                      setCheckoutCoupon(null);
+                      toast.success("Coupon removed.");
+                    }}
+                    disabled={isCheckoutLoading}
+                  />
+                </div>
+
+                {/* Right Side: Price Summary & Pay CTA */}
+                <div className="space-y-4 flex flex-col justify-between">
+                  <div className="p-4 bg-[#111a24]/50 border border-slate-800/60 rounded-2xl space-y-3">
+                    <h4 className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">
+                      Price Breakdown
+                    </h4>
+
+                    <div className="space-y-2 text-xs">
+                      <div className="flex justify-between text-slate-300">
+                        <span>Plan Price:</span>
+                        <span className="font-mono font-bold text-white">₹{basePrice.toFixed(2)}</span>
+                      </div>
+
+                      {originalPrice && originalPrice > basePrice && (
+                        <div className="flex justify-between text-slate-400 text-[11px]">
+                          <span>Original Retail Value:</span>
+                          <span className="font-mono line-through">₹{originalPrice.toFixed(2)}</span>
+                        </div>
+                      )}
+
+                      {couponDiscount > 0 && (
+                        <div className="flex justify-between text-emerald-450 font-bold">
+                          <span>Coupon Discount Applied:</span>
+                          <span className="font-mono">−₹{couponDiscount.toFixed(2)}</span>
+                        </div>
+                      )}
+
+                      <div className="border-t border-slate-800/80 pt-2 flex justify-between items-baseline font-black">
+                        <span className="text-white text-xs">Total Payable:</span>
+                        <span className="text-lg font-mono text-indigo-400">
+                          ₹{payableAmount.toFixed(2)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="p-2.5 rounded-xl bg-indigo-500/5 border border-indigo-500/10 text-[10px] text-slate-400 flex items-center gap-2">
+                      <ShieldCheck size={14} className="text-emerald-450 shrink-0" />
+                      <span>Encrypted 256-bit secure checkout processed via Razorpay.</span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 pt-2">
+                    <button
+                      type="button"
+                      disabled={isCheckoutLoading}
+                      onClick={() => handleExecuteCheckout(checkoutModalPlan, checkoutCoupon?.code)}
+                      className="w-full py-3 px-4 bg-indigo-650 hover:bg-indigo-600 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all shadow-md cursor-pointer flex items-center justify-center gap-2"
+                    >
+                      {isCheckoutLoading ? (
+                        <>
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          <span>Initiating Gateway...</span>
+                        </>
+                      ) : payableAmount === 0 ? (
+                        <span>Activate Subscription (₹0 Free)</span>
+                      ) : (
+                        <span>Proceed to Payment (₹{payableAmount.toFixed(2)})</span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => !isCheckoutLoading && setCheckoutModalPlan(null)}
+                      disabled={isCheckoutLoading}
+                      className="w-full py-2 text-center text-xs font-bold text-slate-400 hover:text-white transition-colors cursor-pointer"
+                    >
+                      Cancel & Return to Plans
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

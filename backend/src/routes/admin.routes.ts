@@ -61,6 +61,7 @@ adminRouter.get("/content/schools/:id", AdminController.getSchoolDetails);
 adminRouter.put("/content/schools/:id", AdminController.updateSchool);
 
 // Coupons
+adminRouter.post("/coupons/generate-code", AdminController.generateCouponCode);
 adminRouter.get("/coupons", AdminController.getCoupons);
 adminRouter.post("/coupons", AdminController.createCoupon);
 adminRouter.get("/coupons/metadata", AdminController.getCouponMetadata);

@@ -686,11 +686,26 @@ export class AdminController {
 
   // ── Coupons ──
 
+  static async generateCouponCode(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { prefix, length } = req.body || {};
+      const code = await CouponService.generateUniqueCouponCode({ prefix, length });
+      sendSuccess(res, { code }, "Unique coupon code generated successfully");
+    } catch (err: any) {
+      logger.error("[AdminController.generateCouponCode] Error:", err.message || err);
+      const statusCode = err.name === "CouponValidationError" ? 400 : 500;
+      sendError(res, err.message || "Failed to generate coupon code", statusCode);
+    }
+  }
+
   static async getCoupons(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const search = (req.query.search as string) || "";
       const status = (req.query.status as string) || "all";
       const discountType = (req.query.discount_type as string) || "all";
+      const visibility = (req.query.visibility as string) || undefined;
+      const campaignName = (req.query.campaign_name as string) || undefined;
+      const partnerAssignment = (req.query.partner_assignment as string) || undefined;
       const page = parseInt((req.query.page as string) || "1", 10);
       const limit = parseInt((req.query.limit as string) || "10", 10);
 
@@ -698,6 +713,9 @@ export class AdminController {
         search,
         status,
         discount_type: discountType,
+        visibility,
+        campaign_name: campaignName,
+        partner_assignment: partnerAssignment,
         page,
         limit,
       });
@@ -721,11 +739,13 @@ export class AdminController {
 
   static async createCoupon(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
-      const coupon = await CouponService.createCoupon(req.user!.id, req.body);
-      sendSuccess(res, { coupon }, "Coupon created successfully");
+      const couponId = await CouponService.createCoupon(req.user!.id, req.body);
+      const coupon = await CouponService.getCouponById(couponId);
+      sendSuccess(res, { coupon, id: couponId }, "Coupon created successfully");
     } catch (err: any) {
       logger.error("[AdminController.createCoupon] Error:", err.message || err);
-      sendError(res, err.message || "Failed to create coupon", 500);
+      const statusCode = err.name === "CouponValidationError" ? 400 : 500;
+      sendError(res, err.message || "Failed to create coupon", statusCode);
     }
   }
 

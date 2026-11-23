@@ -1,5 +1,8 @@
 // src/services/coupon.service.ts
+import crypto from "crypto";
 import { prisma } from "../config/prisma";
+import { query } from "../config/db";
+import { logger } from "../utils/logger";
 import { discount_type_enum, coupon_status_enum } from "@prisma/client";
 
 export class CouponHistoricalIntegrityError extends Error {
@@ -9,8 +12,27 @@ export class CouponHistoricalIntegrityError extends Error {
   }
 }
 
+export class CouponValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CouponValidationError";
+  }
+}
+
+export class CouponGenerationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CouponGenerationError";
+  }
+}
+
+export const UNAMBIGUOUS_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+
 export interface CouponData {
-  code: string;
+  code?: string;
+  autoGenerateCode?: boolean;
+  codePrefix?: string;
+  codeLength?: number;
   discount_type: "percentage" | "fixed";
   discount_value: number;
   max_discount?: number | null;
@@ -19,7 +41,7 @@ export interface CouponData {
   per_user_limit?: number | null;
   starts_at: string;
   ends_at: string;
-  status: "active" | "paused" | "expired" | "scheduled" | "draft";
+  status?: "active" | "paused" | "expired" | "scheduled" | "draft";
   internal_notes?: string | null;
   allowed_plans?: string[]; // plan IDs (UUIDs)
   portal_roles?: string[];
@@ -47,14 +69,231 @@ export class CouponService {
   }
 
   /**
-   * Fetch list of coupons with server-side pagination, search, and tab filters via Prisma.
+   * Cryptographically secure, collision-safe, unambiguous coupon code generator.
+   */
+  static async generateUniqueCouponCode(options?: {
+    prefix?: string;
+    length?: number;
+    maxRetries?: number;
+  }): Promise<string> {
+    const defaultLength = 8;
+    const minLength = 4;
+    const maxLength = 24;
+
+    const prefix = (options?.prefix || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+    const length = options?.length !== undefined ? Number(options.length) : defaultLength;
+
+    if (isNaN(length) || length < minLength || length > maxLength) {
+      throw new CouponValidationError(
+        `Generated code random length must be between ${minLength} and ${maxLength} characters.`
+      );
+    }
+
+    if (prefix.length + length > 50) {
+      throw new CouponValidationError(
+        "Total coupon code length (prefix + random characters) cannot exceed 50 characters."
+      );
+    }
+
+    const maxRetries = options?.maxRetries || 5;
+    const alphabetLength = UNAMBIGUOUS_ALPHABET.length;
+
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      const randomBytes = crypto.randomBytes(length * 2);
+      let randomChars = "";
+      let byteIndex = 0;
+
+      while (randomChars.length < length && byteIndex < randomBytes.length) {
+        const byte = randomBytes[byteIndex++];
+        const maxValidByte = 256 - (256 % alphabetLength);
+        if (byte < maxValidByte) {
+          randomChars += UNAMBIGUOUS_ALPHABET[byte % alphabetLength];
+        }
+      }
+
+      while (randomChars.length < length) {
+        const extraByte = crypto.randomBytes(1)[0];
+        const maxValidByte = 256 - (256 % alphabetLength);
+        if (extraByte < maxValidByte) {
+          randomChars += UNAMBIGUOUS_ALPHABET[extraByte % alphabetLength];
+        }
+      }
+
+      const candidateCode = prefix ? `${prefix}${randomChars}` : randomChars;
+
+      const existing = await prisma.coupons.findFirst({
+        where: { code: candidateCode },
+        select: { id: true },
+      });
+
+      if (!existing) {
+        return candidateCode;
+      }
+
+      logger.warn(
+        `[CouponService.generateUniqueCouponCode] Collision detected for code: ${candidateCode}. Attempt ${attempt}/${maxRetries}.`
+      );
+    }
+
+    throw new CouponGenerationError(
+      `Failed to generate unique coupon code after ${maxRetries} collision retry attempts.`
+    );
+  }
+
+  /**
+   * Evaluates whether a coupon is effectively usable in a given purchase or discovery context.
+   */
+  static isCouponEffectivelyUsable(
+    coupon: any,
+    context?: {
+      now?: Date;
+      userId?: string;
+      planId?: string;
+      userRole?: string;
+      orderAmount?: number;
+    }
+  ): { usable: boolean; reason?: string } {
+    if (!coupon) {
+      return { usable: false, reason: "COUPON_NOT_FOUND" };
+    }
+
+    if (coupon.is_deleted) {
+      return { usable: false, reason: "COUPON_DELETED" };
+    }
+
+    if (coupon.status !== coupon_status_enum.active && coupon.status !== "active") {
+      return { usable: false, reason: "COUPON_INACTIVE" };
+    }
+
+    const now = context?.now || new Date();
+    if (coupon.starts_at && new Date(coupon.starts_at) > now) {
+      return { usable: false, reason: "COUPON_NOT_STARTED" };
+    }
+
+    if (coupon.ends_at && new Date(coupon.ends_at) < now) {
+      return { usable: false, reason: "COUPON_EXPIRED" };
+    }
+
+    if (coupon.usage_limit !== null && coupon.usage_limit !== undefined && coupon.times_redeemed >= coupon.usage_limit) {
+      return { usable: false, reason: "USAGE_LIMIT_EXCEEDED" };
+    }
+
+    if (context?.orderAmount !== undefined && coupon.minimum_order_value) {
+      if (Number(context.orderAmount) < Number(coupon.minimum_order_value)) {
+        return { usable: false, reason: "MINIMUM_ORDER_NOT_MET" };
+      }
+    }
+
+    if (context?.planId) {
+      const allowedPlans =
+        coupon.allowed_plans ||
+        (coupon.coupon_plans ? coupon.coupon_plans.map((p: any) => p.plan_id) : []);
+      const excludedPlans =
+        coupon.excluded_plans ||
+        (coupon.coupon_excluded_plans ? coupon.coupon_excluded_plans.map((p: any) => p.plan_id) : []);
+
+      if (excludedPlans.length > 0 && excludedPlans.includes(context.planId)) {
+        return { usable: false, reason: "PLAN_EXCLUDED" };
+      }
+
+      if (allowedPlans.length > 0 && !allowedPlans.includes(context.planId)) {
+        return { usable: false, reason: "PLAN_RESTRICTED" };
+      }
+    }
+
+    if (context?.userRole) {
+      const roles =
+        coupon.portal_roles ||
+        (coupon.coupon_portal_mapping ? coupon.coupon_portal_mapping.map((r: any) => r.portal_role) : []);
+      if (roles.length > 0) {
+        const hasRole = roles.some((r: string) => r.toLowerCase() === context.userRole!.toLowerCase());
+        if (!hasRole) {
+          return { usable: false, reason: "ROLE_RESTRICTED" };
+        }
+      }
+    }
+
+    return { usable: true };
+  }
+
+  /**
+   * Fetch active, non-expired, non-exhausted public coupons for checkout discovery.
+   * Zero sensitive fields are returned.
+   */
+  static async getPublicCoupons(params?: { planId?: string; userRole?: string }) {
+    const now = new Date();
+    const where: any = {
+      is_deleted: false,
+      is_public: true,
+      status: coupon_status_enum.active,
+      starts_at: { lte: now },
+      ends_at: { gte: now },
+    };
+
+    const publicCoupons = (await prisma.coupons.findMany({
+      where,
+      include: {
+        coupon_plans: { select: { plan_id: true } },
+        coupon_excluded_plans: { select: { plan_id: true } },
+        coupon_portal_mapping: { select: { portal_role: true } },
+      },
+      orderBy: { created_at: "desc" },
+    })) as any[];
+
+    const eligible = publicCoupons.filter((c) => {
+      // 1. Check exhaustion
+      if (c.usage_limit !== null && c.times_redeemed >= c.usage_limit) {
+        return false;
+      }
+
+      // 2. Plan filter (if planId provided)
+      if (params?.planId) {
+        const allowedPlans = c.coupon_plans.map((p) => p.plan_id);
+        const excludedPlans = c.coupon_excluded_plans.map((p) => p.plan_id);
+
+        if (allowedPlans.length > 0 && !allowedPlans.includes(params.planId)) {
+          return false;
+        }
+        if (excludedPlans.length > 0 && excludedPlans.includes(params.planId)) {
+          return false;
+        }
+      }
+
+      // 3. User role filter (if userRole provided)
+      if (params?.userRole) {
+        const allowedRoles = c.coupon_portal_mapping.map((m) => m.portal_role.toLowerCase());
+        if (allowedRoles.length > 0 && !allowedRoles.includes(params.userRole.toLowerCase())) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+
+    return eligible.map((c) => ({
+      code: c.code,
+      discount_type: c.discount_type,
+      discount_value: Number(c.discount_value),
+      max_discount: c.max_discount ? Number(c.max_discount) : null,
+      minimum_order_value: c.minimum_order_value ? Number(c.minimum_order_value) : null,
+      display_title: (c as any).display_title || null,
+      display_description: (c as any).display_description || null,
+      campaign_name: (c as any).campaign_name || null,
+      ends_at: c.ends_at,
+    }));
+  }
+
+  /**
+   * Fetch list of coupons with server-side pagination, search, visibility, partner, and tab filters via Prisma.
    */
   static async getCouponsList(params: {
     search?: string;
     status?: string;
     discount_type?: string;
     is_public?: boolean;
+    visibility?: "all" | "public" | "private" | string;
     campaign_name?: string;
+    partner_assignment?: "all" | "assigned" | "unassigned" | string;
     page?: number;
     limit?: number;
     sortBy?: string;
@@ -68,9 +307,27 @@ export class CouponService {
       is_deleted: false,
     };
 
+    const now = new Date();
+
+    // ── Status Filters ──
     if (params.status && params.status !== "all") {
       if (params.status === "archived") {
         where.status = coupon_status_enum.paused;
+      } else if (params.status === "scheduled") {
+        where.starts_at = { gt: now };
+        where.status = { not: coupon_status_enum.expired };
+      } else if (params.status === "expired") {
+        where.OR = [{ status: coupon_status_enum.expired }, { ends_at: { lt: now } }];
+      } else if (params.status === "exhausted") {
+        try {
+          const exRes = await query(
+            `SELECT id FROM public.coupons WHERE usage_limit IS NOT NULL AND times_redeemed >= usage_limit AND is_deleted = false`
+          );
+          const exhaustedIds = exRes.rows.map((r) => r.id);
+          where.id = { in: exhaustedIds };
+        } catch {
+          where.status = coupon_status_enum.expired;
+        }
       } else {
         where.status = params.status as coupon_status_enum;
       }
@@ -80,12 +337,58 @@ export class CouponService {
       where.discount_type = params.discount_type as discount_type_enum;
     }
 
+    // ── Visibility Filters ──
     if (params.is_public !== undefined) {
       where.is_public = params.is_public;
+    } else if (params.visibility === "public") {
+      where.is_public = true;
+    } else if (params.visibility === "private") {
+      where.is_public = false;
     }
 
-    if (params.campaign_name) {
-      where.campaign_name = params.campaign_name.trim();
+    // ── Campaign Filter ──
+    if (params.campaign_name && params.campaign_name.trim()) {
+      where.campaign_name = { equals: params.campaign_name.trim(), mode: "insensitive" };
+    }
+
+    // ── Check Partner Table Availability ──
+    let partnerTableExists = false;
+    try {
+      const res = await query(
+        `SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'partner_coupons'`
+      );
+      partnerTableExists = (res.rowCount || 0) > 0;
+    } catch {
+      partnerTableExists = false;
+    }
+
+    // ── Partner Assignment Filter ──
+    if (params.partner_assignment && params.partner_assignment !== "all") {
+      if (!partnerTableExists) {
+        if (params.partner_assignment === "assigned" || params.partner_assignment.length > 20) {
+          where.id = { in: [] }; // None exist
+        }
+      } else {
+        if (params.partner_assignment === "assigned") {
+          const pcRes = await query(`SELECT coupon_id FROM public.partner_coupons`);
+          const assignedIds = pcRes.rows.map((r) => r.coupon_id);
+          where.id = { in: assignedIds };
+        } else if (params.partner_assignment === "unassigned") {
+          const pcRes = await query(`SELECT coupon_id FROM public.partner_coupons`);
+          const assignedIds = pcRes.rows.map((r) => r.coupon_id);
+          if (assignedIds.length > 0) {
+            where.id = { notIn: assignedIds };
+          }
+        } else {
+          // Specific partner ID filter
+          const pcRes = await query(
+            `SELECT coupon_id FROM public.partner_coupons WHERE partner_id = $1`,
+            [params.partner_assignment]
+          );
+          const assignedIds = pcRes.rows.map((r) => r.coupon_id);
+          where.id = { in: assignedIds };
+        }
+      }
     }
 
     if (params.search) {
@@ -113,22 +416,59 @@ export class CouponService {
       prisma.coupons.count({ where }),
     ]);
 
-    const formattedList = coupons.map((c) => ({
-      ...c,
-      discount_value: Number(c.discount_value),
-      max_discount: c.max_discount ? Number(c.max_discount) : null,
-      minimum_order_value: c.minimum_order_value ? Number(c.minimum_order_value) : null,
-      is_public: Boolean((c as any).is_public ?? false),
-      campaign_name: (c as any).campaign_name || null,
-      display_title: (c as any).display_title || null,
-      display_description: (c as any).display_description || null,
-      allowed_plans: c.coupon_plans.map((p) => p.plan_id),
-      portal_roles: c.coupon_portal_mapping.map((r) => r.portal_role),
-      education_groups: c.coupon_education_groups.map((e) => e.education_group),
-      user_categories: c.coupon_user_categories.map((cat) => cat.user_category),
-      excluded_plans: c.coupon_excluded_plans.map((ep) => ep.plan_id),
-      excluded_coupons: c.coupon_excluded_coupons.map((ec) => ec.excluded_coupon_code),
-    }));
+    // Populate partner details if partner_coupons table exists
+    const partnerMap = new Map<string, { id: string; partner_code: string; display_name: string }>();
+    if (partnerTableExists && coupons.length > 0) {
+      try {
+        const couponIds = coupons.map((c) => c.id);
+        const pRes = await query(
+          `SELECT pc.coupon_id, p.id as partner_id, p.partner_code, p.display_name
+           FROM public.partner_coupons pc
+           JOIN public.partners p ON p.id = pc.partner_id
+           WHERE pc.coupon_id = ANY($1)`,
+          [couponIds]
+        );
+        for (const row of pRes.rows) {
+          partnerMap.set(row.coupon_id, {
+            id: row.partner_id,
+            partner_code: row.partner_code,
+            display_name: row.display_name,
+          });
+        }
+      } catch (err: any) {
+        logger.warn("[CouponService.getCouponsList] Failed to resolve partner mappings:", err.message);
+      }
+    }
+
+    const formattedList = coupons.map((c) => {
+      const isScheduled = c.status !== coupon_status_enum.expired && now < c.starts_at;
+      const isExpired = c.status === coupon_status_enum.expired || now > c.ends_at;
+      const isExhausted = c.usage_limit !== null && c.times_redeemed >= c.usage_limit;
+      const isEffectivelyActive =
+        c.status === coupon_status_enum.active && !isScheduled && !isExpired && !isExhausted;
+
+      return {
+        ...c,
+        discount_value: Number(c.discount_value),
+        max_discount: c.max_discount ? Number(c.max_discount) : null,
+        minimum_order_value: c.minimum_order_value ? Number(c.minimum_order_value) : null,
+        is_public: Boolean((c as any).is_public ?? false),
+        campaign_name: (c as any).campaign_name || null,
+        display_title: (c as any).display_title || null,
+        display_description: (c as any).display_description || null,
+        partner: partnerMap.get(c.id) || null,
+        is_scheduled: isScheduled,
+        is_expired: isExpired,
+        is_exhausted: isExhausted,
+        is_effectively_active: isEffectivelyActive,
+        allowed_plans: c.coupon_plans.map((p) => p.plan_id),
+        portal_roles: c.coupon_portal_mapping.map((r) => r.portal_role),
+        education_groups: c.coupon_education_groups.map((e) => e.education_group),
+        user_categories: c.coupon_user_categories.map((cat) => cat.user_category),
+        excluded_plans: c.coupon_excluded_plans.map((ep) => ep.plan_id),
+        excluded_coupons: c.coupon_excluded_coupons.map((ec) => ec.excluded_coupon_code),
+      };
+    });
 
     return {
       list: formattedList,
@@ -139,7 +479,7 @@ export class CouponService {
   }
 
   /**
-   * Fetch individual coupon details with all target mappings via Prisma.
+   * Fetch individual coupon details with all target mappings and partner assignment via Prisma.
    */
   static async getCouponById(id: string) {
     const coupon = await prisma.coupons.findFirst({
@@ -156,6 +496,33 @@ export class CouponService {
 
     if (!coupon) return null;
 
+    let partner = null;
+    try {
+      const pRes = await query(
+        `SELECT p.id, p.partner_code, p.display_name
+         FROM public.partner_coupons pc
+         JOIN public.partners p ON p.id = pc.partner_id
+         WHERE pc.coupon_id = $1`,
+        [id]
+      );
+      if (pRes.rows.length > 0) {
+        partner = {
+          id: pRes.rows[0].id,
+          partner_code: pRes.rows[0].partner_code,
+          display_name: pRes.rows[0].display_name,
+        };
+      }
+    } catch {
+      // Table may not exist yet in unmigrated environment
+    }
+
+    const now = new Date();
+    const isScheduled = coupon.status !== coupon_status_enum.expired && now < coupon.starts_at;
+    const isExpired = coupon.status === coupon_status_enum.expired || now > coupon.ends_at;
+    const isExhausted = coupon.usage_limit !== null && coupon.times_redeemed >= coupon.usage_limit;
+    const isEffectivelyActive =
+      coupon.status === coupon_status_enum.active && !isScheduled && !isExpired && !isExhausted;
+
     return {
       ...coupon,
       discount_value: Number(coupon.discount_value),
@@ -165,6 +532,11 @@ export class CouponService {
       campaign_name: (coupon as any).campaign_name || null,
       display_title: (coupon as any).display_title || null,
       display_description: (coupon as any).display_description || null,
+      partner,
+      is_scheduled: isScheduled,
+      is_expired: isExpired,
+      is_exhausted: isExhausted,
+      is_effectively_active: isEffectivelyActive,
       allowed_plans: coupon.coupon_plans.map((p) => p.plan_id),
       portal_roles: coupon.coupon_portal_mapping.map((r) => r.portal_role),
       education_groups: coupon.coupon_education_groups.map((e) => e.education_group),
@@ -178,9 +550,44 @@ export class CouponService {
    * Create a new coupon with safe relational mappings inside Prisma transaction.
    */
   static async createCoupon(userId: string, data: CouponData): Promise<string> {
+    if (data.discount_value === undefined || data.discount_value === null || Number(data.discount_value) <= 0) {
+      throw new CouponValidationError("Discount value must be greater than zero.");
+    }
+
+    if (data.discount_type === "percentage" && Number(data.discount_value) > 100) {
+      throw new CouponValidationError("Percentage discount cannot exceed 100%.");
+    }
+
+    if (data.starts_at && data.ends_at && new Date(data.starts_at) >= new Date(data.ends_at)) {
+      throw new CouponValidationError("Start date must be strictly before end date.");
+    }
+
+    let finalCode = "";
+    if (data.autoGenerateCode) {
+      finalCode = await CouponService.generateUniqueCouponCode({
+        prefix: data.codePrefix,
+        length: data.codeLength,
+      });
+    } else {
+      if (!data.code || !data.code.trim()) {
+        throw new CouponValidationError("Coupon code is required when auto-generation is disabled.");
+      }
+      finalCode = data.code.trim().toUpperCase();
+      if (finalCode.length < 3 || finalCode.length > 50) {
+        throw new CouponValidationError("Coupon code length must be between 3 and 50 characters.");
+      }
+      const existing = await prisma.coupons.findFirst({
+        where: { code: finalCode, is_deleted: false },
+        select: { id: true },
+      });
+      if (existing) {
+        throw new CouponValidationError(`Coupon code '${finalCode}' already exists.`);
+      }
+    }
+
     return prisma.$transaction(async (tx) => {
       const createData: any = {
-        code: data.code.toUpperCase().trim(),
+        code: finalCode,
         discount_type: data.discount_type as discount_type_enum,
         discount_value: data.discount_value,
         max_discount: data.max_discount || null,
@@ -193,9 +600,9 @@ export class CouponService {
         internal_notes: data.internal_notes || null,
         created_by: userId,
         is_public: Boolean(data.is_public ?? false),
-        campaign_name: data.campaign_name || null,
-        display_title: data.display_title || null,
-        display_description: data.display_description || null,
+        campaign_name: data.campaign_name ? data.campaign_name.trim() : null,
+        display_title: data.display_title ? data.display_title.trim() : null,
+        display_description: data.display_description ? data.display_description.trim() : null,
       };
 
       const coupon = await tx.coupons.create({
