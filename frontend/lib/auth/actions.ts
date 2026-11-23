@@ -32,6 +32,7 @@ export interface CompleteRegistrationData {
   agreedToTerms: boolean;
   agreedToPrivacy: boolean;
   agreedToRefund: boolean;
+  referralCode?: string;
 }
 
 // Backward compatibility interfaces
@@ -438,6 +439,7 @@ export async function upsertUserProfile(data: SignupData): Promise<AuthResult> {
         agreedToTerms: data.agreedToTerms,
         agreedToPrivacy: data.agreedToPrivacy,
         agreedToRefund: data.agreedToRefund,
+        referralCode: ("referralCode" in data && data.referralCode) ? data.referralCode : undefined,
       }),
       cache: "no-store",
     });

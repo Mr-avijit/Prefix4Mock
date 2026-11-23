@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   Share2,
   Copy,
@@ -13,9 +13,13 @@ import {
   Info,
   ShieldCheck,
   Send,
+  Link as LinkIcon,
+  ExternalLink,
+  Users,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { PartnerProfileData, PartnerCouponData } from "./types";
+import { FrontendReferralService, ReferralIdentityResponse } from "@/lib/services/referral.service";
 
 interface PartnerReferralsTabProps {
   partner: PartnerProfileData | null;
@@ -38,6 +42,62 @@ export default function PartnerReferralsTab({
     coupons[0]?.coupon_id || coupons[0]?.id || ""
   );
 
+  const [referralIdentity, setReferralIdentity] = useState<ReferralIdentityResponse | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedTemplate, setCopiedTemplate] = useState<string | null>(null);
+
+  // Fallback referral code and link derived from partner profile
+  const partnerCodeCanonical = partner?.partnerCode
+    ? `REF-${partner.partnerCode.toUpperCase().replace(/[^A-Z0-9]/g, "")}`
+    : "REF-PARTNER";
+
+  const origin = typeof window !== "undefined" ? window.location.origin : "https://prefix4mock.com";
+  const defaultReferralLink = `${origin}/join?ref=${partnerCodeCanonical}`;
+
+  const activeReferralCode = referralIdentity?.referralCode?.code || partnerCodeCanonical;
+  const activeReferralLink = referralIdentity?.referralLink || defaultReferralLink;
+
+  useEffect(() => {
+    FrontendReferralService.getMyReferralIdentity()
+      .then((data) => {
+        if (data) setReferralIdentity(data);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleCopyReferralLink = async () => {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(activeReferralLink);
+      } else {
+        const textArea = document.createElement("textarea");
+        textArea.value = activeReferralLink;
+        textArea.style.position = "fixed";
+        textArea.style.left = "-999999px";
+        document.body.appendChild(textArea);
+        textArea.focus();
+        textArea.select();
+        document.execCommand("copy");
+        textArea.remove();
+      }
+      setCopiedLink(true);
+      toast.success("Referral link copied to clipboard!");
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      toast.error("Failed to copy referral link.");
+    }
+  };
+
+  const handleShareWhatsApp = () => {
+    const text = `🎓 Prepare for NEET UG with Prefix4Mock! Join using my partner invitation link: ${activeReferralLink}`;
+    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, "_blank");
+  };
+
+  const handleShareTelegram = () => {
+    const text = `🎓 Prepare for NEET UG with Prefix4Mock! Join using my partner invitation link:`;
+    window.open(`https://t.me/share/url?url=${encodeURIComponent(activeReferralLink)}&text=${encodeURIComponent(text)}`, "_blank");
+  };
+
   const selectedCoupon =
     coupons.find((c) => (c.coupon_id || c.id) === selectedCouponId) || coupons[0] || null;
 
@@ -53,8 +113,6 @@ export default function PartnerReferralsTab({
   // Pre-formatted messages
   const shortMessage = `🎓 Prepare smarter with Prefix4Mock! Use my partner coupon code *${code}* during checkout to get ${discountLabel} on mock test packages.`;
   const detailedMessage = `Hi there!\n\nI'm partnering with Prefix4Mock to help you prepare effectively for your competitive exams.\n\nUse promotional code **${code}** at checkout to unlock ${discountLabel} across all eligible test series and practice modules.\n\nHappy practicing and best of luck!`;
-
-  const [copiedTemplate, setCopiedTemplate] = useState<string | null>(null);
 
   const handleCopyText = async (text: string, templateKey: string) => {
     try {
@@ -81,7 +139,81 @@ export default function PartnerReferralsTab({
 
   return (
     <div className="space-y-6">
-      {/* Referral Tools Overview Banner */}
+      {/* 1. Dedicated Partner Referral Link Card (Phase 11) */}
+      <div className="p-6 rounded-2xl bg-gradient-to-r from-purple-900/10 via-indigo-900/5 to-transparent border border-purple-500/25 shadow-sm space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-purple-500/15 text-purple-600 dark:text-purple-400 border border-purple-500/30">
+              <LinkIcon className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-foreground flex items-center gap-2">
+                <span>Partner Referral Invitation Link</span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                  <ShieldCheck className="w-3 h-3" />
+                  <span>Tracking Active</span>
+                </span>
+              </h2>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Students who sign up through your referral link are automatically attributed to your partner profile.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleShareWhatsApp}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 rounded-xl transition-colors border border-emerald-500/20"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>WhatsApp</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleShareTelegram}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-sky-700 dark:text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 rounded-xl transition-colors border border-sky-500/20"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Telegram</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Copyable Link Bar */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-2 rounded-xl bg-background border border-border">
+          <div className="flex-1 px-3 py-1 text-xs font-mono text-muted-foreground truncate select-all">
+            {activeReferralLink}
+          </div>
+          <button
+            type="button"
+            onClick={handleCopyReferralLink}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-purple-600 hover:bg-purple-700 rounded-lg transition-all shadow-sm cursor-pointer shrink-0"
+          >
+            {copiedLink ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-emerald-300" />
+                <span>Link Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copy Link</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {/* Attribution Decoupling Explainer */}
+        <div className="flex items-start gap-2.5 p-3 rounded-xl bg-purple-500/5 border border-purple-500/15 text-xs text-muted-foreground">
+          <Info className="w-4 h-4 text-purple-600 shrink-0 mt-0.5" />
+          <p className="leading-relaxed">
+            <strong className="text-foreground">Independent Tracking:</strong> Referral links track student registration regardless of coupon usage. A candidate who joins via your link remains attributed to your profile even if they purchase a subscription later without entering a coupon code.
+          </p>
+        </div>
+      </div>
+
+      {/* 2. Coupon Promotional Sharing Toolkit */}
       <div className="p-6 rounded-2xl bg-gradient-to-r from-purple-500/10 via-indigo-500/5 to-transparent border border-purple-500/20 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <div className="p-3.5 rounded-2xl bg-purple-500/15 text-purple-600 dark:text-purple-400 border border-purple-500/30">
@@ -89,10 +221,10 @@ export default function PartnerReferralsTab({
           </div>
           <div>
             <h2 className="text-base font-bold text-foreground">
-              Promotional Sharing Toolkit
+              Coupon Promotional Sharing Toolkit
             </h2>
             <p className="text-xs text-muted-foreground mt-0.5 max-w-xl">
-              Equip your prospective students and candidates with verified promotional messages. Candidates redeem these codes directly during platform enrollment.
+              Equip your prospective students with verified promotional messages. Candidates redeem these codes directly during checkout.
             </p>
           </div>
         </div>
@@ -221,7 +353,7 @@ export default function PartnerReferralsTab({
           <div className="p-4 rounded-xl bg-purple-500/5 border border-purple-500/20 flex items-start gap-3">
             <Info className="w-4 h-4 text-purple-600 shrink-0 mt-0.5" />
             <div className="text-xs text-muted-foreground leading-relaxed">
-              <strong className="text-foreground">Referral Attribution Policy:</strong> Coupon discount application is fully operational for students at checkout. Real-time affiliate earnings tracking, conversion statistics, and automated order reconciliation will be enabled when platform revenue attribution is deployed in the live environment.
+              <strong className="text-foreground">Referral &amp; Revenue Attribution Policy:</strong> Referral capture and signup tracking are fully operational. Financial revenue calculations, partner commission ledger credits, and withdrawal disbursements are safely deferred to Phase 12+ per system architecture.
             </div>
           </div>
         </>

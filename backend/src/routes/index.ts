@@ -25,6 +25,7 @@ import { roadmapRouter } from "./roadmap.routes";
 import { adminRoadmapRouter } from "./admin-roadmap.routes";
 import { adminPartnerRouter } from "./admin-partner.routes";
 import { partnerRouter } from "./partner.routes";
+import { referralRouter } from "./referral.routes";
 
 export const apiRouter = Router();
 
@@ -34,6 +35,7 @@ apiRouter.use("/student", studentRouter);
 apiRouter.use("/aspirant", aspirantRouter);
 apiRouter.use("/expert", expertRouter);
 apiRouter.use("/partner", partnerRouter);
+apiRouter.use("/referrals", referralRouter);
 apiRouter.use("/admin/subscriptions", adminSubscriptionRouter);
 apiRouter.use("/admin/library", adminLibraryRouter);
 apiRouter.use("/admin/wallet", adminWalletRouter);

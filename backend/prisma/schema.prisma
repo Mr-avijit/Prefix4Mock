@@ -2966,6 +2966,9 @@ model public_users {
   partner_earnings_buyer                                                      partner_earnings[]              @relation("partner_earnings_buyer")
   partner_payouts_processed                                                   partner_payouts[]               @relation("partner_payouts_processed")
   partner_coupons_assigned                                                    partner_coupons[]               @relation("partner_coupons_assigned")
+  referral_codes_owned                                                        referral_codes[]                @relation("referral_code_owner")
+  referral_visits_converted                                                   referral_visits[]               @relation("referral_visit_user")
+  referral_attribution_received                                               referral_attributions?          @relation("referral_attribution_user")
 
   @@index([account_status], map: "idx_users_account_status")
   @@index([created_at(sort: Desc)], map: "idx_users_created_at")
@@ -3737,6 +3740,8 @@ model partners {
   partner_coupons      partner_coupons[]
   partner_earnings     partner_earnings[]
   partner_payouts      partner_payouts[]
+  referral_codes       referral_codes[]
+  referral_attributions referral_attributions[]
 
   @@index([status], map: "idx_partners_status")
   @@index([user_id], map: "idx_partners_user")
@@ -3813,6 +3818,74 @@ model partner_earnings {
   @@index([payment_id], map: "idx_partner_earnings_payment")
   @@index([user_id], map: "idx_partner_earnings_user")
   @@index([payout_id], map: "idx_partner_earnings_payout")
+  @@schema("public")
+}
+
+model referral_codes {
+  id                    String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code                  String                  @unique(map: "uq_referral_codes_code") @db.VarChar(50)
+  referrer_type         String                  @default("partner") @db.VarChar(32)
+  referrer_id           String                  @db.Uuid
+  partner_id            String?                 @db.Uuid
+  owner_user_id         String?                 @db.Uuid
+  status                String                  @default("active") @db.VarChar(32)
+  click_count           Int                     @default(0)
+  signup_count          Int                     @default(0)
+  metadata              Json                    @default("{}")
+  created_at            DateTime                @default(now()) @db.Timestamptz(6)
+  updated_at            DateTime                @default(now()) @db.Timestamptz(6)
+  partner               partners?               @relation(fields: [partner_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  owner                 public_users?           @relation("referral_code_owner", fields: [owner_user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  referral_visits       referral_visits[]
+  referral_attributions referral_attributions[]
+
+  @@index([code], map: "idx_referral_codes_code")
+  @@index([partner_id], map: "idx_referral_codes_partner_id")
+  @@index([owner_user_id], map: "idx_referral_codes_owner_user")
+  @@schema("public")
+}
+
+model referral_visits {
+  id                  String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  referral_code_id    String         @db.Uuid
+  referral_code       String         @db.VarChar(50)
+  visitor_session_id  String         @db.VarChar(64)
+  landing_path        String         @default("/") @db.VarChar(255)
+  ip_hash             String?        @db.VarChar(64)
+  user_agent_category String?        @default("desktop") @db.VarChar(32)
+  converted_to_signup Boolean        @default(false)
+  referred_user_id    String?        @db.Uuid
+  created_at          DateTime       @default(now()) @db.Timestamptz(6)
+  referral_codes      referral_codes @relation(fields: [referral_code_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  referred_user       public_users?  @relation("referral_visit_user", fields: [referred_user_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([referral_code_id, created_at], map: "idx_referral_visits_code")
+  @@index([visitor_session_id], map: "idx_referral_visits_session")
+  @@schema("public")
+}
+
+model referral_attributions {
+  id                   String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  referred_user_id     String         @unique(map: "uq_referral_attributions_user") @db.Uuid
+  referral_code_id     String         @db.Uuid
+  referral_code        String         @db.VarChar(50)
+  referrer_type        String         @default("partner") @db.VarChar(32)
+  referrer_id          String         @db.Uuid
+  partner_id           String?        @db.Uuid
+  attribution_status   String         @default("attributed") @db.VarChar(32)
+  capture_channel      String         @default("landing_cookie") @db.VarChar(64)
+  attribution_metadata Json           @default("{}")
+  captured_at          DateTime       @default(now()) @db.Timestamptz(6)
+  attributed_at        DateTime       @default(now()) @db.Timestamptz(6)
+  created_at           DateTime       @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime       @default(now()) @db.Timestamptz(6)
+  referred_user        public_users   @relation("referral_attribution_user", fields: [referred_user_id], references: [id], onUpdate: NoAction)
+  referral_codes       referral_codes @relation(fields: [referral_code_id], references: [id], onUpdate: NoAction)
+  partner              partners?      @relation(fields: [partner_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([partner_id], map: "idx_referral_attributions_partner")
+  @@index([referrer_id, referrer_type], map: "idx_referral_attributions_referrer")
+  @@index([referral_code_id], map: "idx_referral_attributions_code")
   @@schema("public")
 }
 

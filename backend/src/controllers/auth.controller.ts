@@ -9,6 +9,7 @@ import { GoogleAuthService } from "../services/google-auth.service";
 import { SessionService } from "../services/session.service";
 import { OtpService } from "../services/otp.service";
 import { PartnerService } from "../services/partner.service";
+import { ReferralService } from "../services/referral.service";
 import { sendSuccess, sendError } from "../utils/response";
 import { logger } from "../utils/logger";
 import { AuthenticatedRequest, AuthenticatedUser, UserRole } from "../types";
@@ -1059,6 +1060,25 @@ export class AuthController {
       EmailService.sendSignupSuccessEmail(req.user.id, req.user.email, displayName).catch((err) => {
         logger.error("[completeRegistration] Signup success email error:", err.message || err);
       });
+
+      // Record referral attribution if referral code is present (non-blocking)
+      const referralCode = (req.body.referralCode || req.body.referral_code || req.cookies?.prefix4mock_referral || "").trim();
+      if (referralCode) {
+        try {
+          await ReferralService.recordSignupAttribution({
+            referredUserId: req.user.id,
+            referralCode,
+            visitorSessionId: req.cookies?.prefix4mock_referral_session,
+            captureChannel: req.body.referralCode ? "registration_param" : "landing_cookie",
+            metadata: {
+              role: roleCode,
+              registrationPath: "/api/auth/register/complete",
+            },
+          });
+        } catch (refErr: any) {
+          logger.warn("[completeRegistration] Referral attribution skipped:", refErr.message || refErr);
+        }
+      }
 
       sendSuccess(
         res,
