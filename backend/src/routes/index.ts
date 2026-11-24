@@ -24,6 +24,7 @@ import adminWalletRouter from "./admin-wallet.routes";
 import { roadmapRouter } from "./roadmap.routes";
 import { adminRoadmapRouter } from "./admin-roadmap.routes";
 import { adminPartnerRouter } from "./admin-partner.routes";
+import { adminFinancialControlRouter } from "./admin-financial-control.routes";
 import { partnerRouter } from "./partner.routes";
 import { referralRouter } from "./referral.routes";
 
@@ -42,6 +43,7 @@ apiRouter.use("/admin/wallet", adminWalletRouter);
 apiRouter.use("/admin/wallets", adminWalletRouter);
 apiRouter.use("/admin/roadmaps", adminRoadmapRouter);
 apiRouter.use("/admin/partners", adminPartnerRouter);
+apiRouter.use("/admin/financial-controls", adminFinancialControlRouter);
 apiRouter.use("/admin", adminRouter);
 apiRouter.use("/subscription", subscriptionRouter);
 apiRouter.use("/library", libraryRouter);

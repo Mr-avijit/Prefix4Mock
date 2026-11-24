@@ -2,11 +2,12 @@
 
 import React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Ticket, CreditCard, FileText, ArrowLeft, Wallet, Compass, Handshake } from "lucide-react";
+import { Ticket, CreditCard, FileText, ArrowLeft, Wallet, Compass, Handshake, Coins } from "lucide-react";
 import GradientCard from "@/components/ui/gradient-card";
 import AdminSubscriptionDashboard from "@/components/admin/subscriptions/AdminSubscriptionDashboard";
 import AdminWalletView from "@/components/admin/wallet/AdminWalletView";
 import PartnerManagementClient from "@/components/admin/partners/PartnerManagementClient";
+import AdminFinancialControlCenter from "@/components/admin/financial-controls/AdminFinancialControlCenter";
 
 export default function AdminMoreClient() {
   const router = useRouter();
@@ -91,6 +92,32 @@ export default function AdminMoreClient() {
     );
   }
 
+  if (currentTab === "financial-controls") {
+    return (
+      <div className="space-y-6">
+        {/* Navigation Breadcrumb & Back Action */}
+        <div className="flex items-center justify-between pb-4 border-b border-border">
+          <button
+            type="button"
+            onClick={() => router.push("/admin/more")}
+            className="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-bold text-muted-foreground hover:text-foreground bg-secondary/80 hover:bg-secondary rounded-xl transition-all border border-border cursor-pointer shadow-xs"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>← Back to More Modules</span>
+          </button>
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-black uppercase tracking-wider bg-purple-500/10 text-purple-600 dark:text-purple-400 px-2.5 py-1 rounded-full border border-purple-500/20">
+              Financial Controls & Ledger Audit Center
+            </span>
+          </div>
+        </div>
+
+        {/* Embedded Financial Controls & Ledger Center */}
+        <AdminFinancialControlCenter onBack={() => router.push("/admin/more")} />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Cards Grid */}
@@ -158,6 +185,17 @@ export default function AdminMoreClient() {
           badge="Admin Tool"
           badgeColor="purple"
           icon={Handshake}
+          colorTheme="purple"
+        />
+
+        {/* Card 7: Financial Controls & Ledger Audit */}
+        <GradientCard
+          title="Financial Controls & Ledger"
+          description="Audit payment attributions, append-only ledger events, refund reversals, and simulate commission policies."
+          href="/admin/more?tab=financial-controls"
+          badge="Audit Tool"
+          badgeColor="purple"
+          icon={Coins}
           colorTheme="purple"
         />
       </div>

@@ -2,6 +2,9 @@
 import { getAdminClient } from '../config/supabase';
 import { getRazorpayClient } from '../config/razorpay';
 import { CouponService } from './coupon.service';
+import { PaymentAttributionService } from './payment-attribution.service';
+import { RefundReversalService } from './refund-reversal.service';
+import { MathGuard } from './mathguard.service';
 import crypto from 'crypto';
 
 export interface PlanDuration {
@@ -1153,6 +1156,27 @@ export class SubscriptionService {
       }
     }
     const invoiceMs = Date.now() - invoiceStart;
+
+    // 5b. Partner Revenue Attribution & Commission Evaluation (Phase 14 - Completely non-blocking safe execution)
+    try {
+      const grossPaise = MathGuard.toPaise(Number(pRecord.amount));
+      const discountPaise = metadata.discount ? MathGuard.toPaise(Number(metadata.discount)) : 0n;
+      const couponCode = metadata.coupon_code || null;
+      const purchaseType = (metadata.purchase_type as 'new' | 'renewal' | 'upgrade') || (pRecord.renewal_number && pRecord.renewal_number > 0 ? 'renewal' : 'new');
+
+      await PaymentAttributionService.processPaymentAttribution({
+        paymentId: pRecord.id,
+        userId: userId,
+        subscriptionId: sub.id,
+        grossAmountPaise: grossPaise,
+        discountPaise: discountPaise,
+        couponCode: couponCode,
+        purchaseType: purchaseType,
+        paymentMetadata: metadata
+      });
+    } catch (attrErr: any) {
+      console.error('[confirmPaymentAndActivate] Partner payment attribution error (non-blocking):', attrErr?.message || attrErr);
+    }
 
     // 6. Audit logging (Asynchronous background path)
     supabase.from('subscription_audit_logs').insert({
@@ -2476,6 +2500,21 @@ export class SubscriptionService {
               action: 'webhook_refund_processed',
               details: `Webhook refund.processed for Payment ${payment.id}: Refund ${rzpRefundId}, Amount ₹${amount}. Full refund: ${isFullRefund}.`
             });
+
+            // Partner Revenue Attribution & Commission Reversal (Phase 15 - Completely non-blocking safe execution)
+            try {
+              const refundAmountPaise = MathGuard.toPaise(amount);
+              await RefundReversalService.processRefundReversal({
+                paymentId: payment.id,
+                razorpayRefundId: rzpRefundId,
+                refundAmountPaise: refundAmountPaise,
+                isFullRefund: isFullRefund,
+                refundId: existingRefund?.id || null,
+                reason: entity.notes?.reason || 'Razorpay webhook refund.processed'
+              });
+            } catch (reversalErr: any) {
+              console.error('[refund.processed webhook] Partner commission reversal error (non-blocking):', reversalErr?.message || reversalErr);
+            }
           }
           break;
         }

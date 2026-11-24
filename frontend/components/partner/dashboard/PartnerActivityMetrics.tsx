@@ -11,6 +11,7 @@ import {
   Clock,
   Layers,
   Info,
+  Coins,
 } from "lucide-react";
 import { PartnerProfileData, PartnerCouponData } from "./types";
 
@@ -99,6 +100,49 @@ export default function PartnerActivityMetrics({
         <div className="text-xs text-muted-foreground leading-relaxed">
           <strong className="text-foreground">Performance Analytics Roadmap:</strong> Partner coupon tracking, referral conversion graphs, and revenue ledger analytics will become active once Migration 0063 is deployed. Real-time redemptions and commission calculations remain inactive in this phase.
         </div>
+      </div>
+
+      {/* Phase 15 Read-Only Financial Ledger Snapshot */}
+      <div className="p-4 rounded-xl border border-purple-500/20 bg-purple-500/5 space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Coins className="w-4 h-4 text-purple-600 dark:text-purple-400" />
+            <span className="text-xs font-bold text-foreground">Financial Ledger & Revenue Share Snapshot</span>
+          </div>
+          <span className="text-[10px] bg-rose-500/10 text-rose-600 dark:text-rose-400 font-bold px-2 py-0.5 rounded-full border border-rose-500/20 uppercase tracking-wider">
+            Policy Unapproved
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="p-3 rounded-lg bg-card border border-border">
+            <span className="text-[10px] font-semibold text-muted-foreground uppercase">Potential Earnings</span>
+            <div className="text-lg font-black text-foreground mt-1">₹0.00</div>
+            <span className="text-[9px] text-muted-foreground">Simulated / Audit Only</span>
+          </div>
+
+          <div className="p-3 rounded-lg bg-card border border-border">
+            <span className="text-[10px] font-semibold text-muted-foreground uppercase">Active Pending</span>
+            <div className="text-lg font-black text-foreground mt-1">₹0.00</div>
+            <span className="text-[9px] text-muted-foreground">14-day hold period</span>
+          </div>
+
+          <div className="p-3 rounded-lg bg-card border border-border">
+            <span className="text-[10px] font-semibold text-emerald-600 uppercase">Available Balance</span>
+            <div className="text-lg font-black text-emerald-600 mt-1">₹0.00</div>
+            <span className="text-[9px] text-muted-foreground">Withdrawable liability</span>
+          </div>
+
+          <div className="p-3 rounded-lg bg-card border border-border">
+            <span className="text-[10px] font-semibold text-muted-foreground uppercase">Reversed Holds</span>
+            <div className="text-lg font-black text-rose-600 mt-1">₹0.00</div>
+            <span className="text-[9px] text-muted-foreground">Refund clawback holds</span>
+          </div>
+        </div>
+
+        <p className="text-[11px] text-muted-foreground">
+          <strong className="text-foreground">Notice:</strong> Financial policies remain unapproved. All potential commission values are for forecasting and preview only. No funds can be withdrawn or disbursed until formal policy approval is granted.
+        </p>
       </div>
     </div>
   );

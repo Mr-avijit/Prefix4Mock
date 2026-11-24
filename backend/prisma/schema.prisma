@@ -1146,6 +1146,7 @@ model coupons {
   coupon_usages           coupon_usages[]
   coupon_user_categories  coupon_user_categories[]
   partner_coupons         partner_coupons?
+  partner_payment_attributions partner_payment_attributions[]
   users                   public_users?             @relation(fields: [created_by], references: [id], onUpdate: NoAction)
 
   @@index([is_public, status, starts_at, ends_at], map: "idx_coupons_public_active")
@@ -1854,6 +1855,7 @@ model payment_refunds {
   updated_at          DateTime      @default(now()) @db.Timestamptz(6)
   users               public_users? @relation(fields: [created_by], references: [id], onUpdate: NoAction)
   payments            payments      @relation(fields: [payment_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  partner_commission_reversals partner_commission_reversals[]
 
   @@schema("public")
 }
@@ -1881,6 +1883,9 @@ model payments {
   coupon_usages            coupon_usages[]
   payment_refunds          payment_refunds[]
   partner_earnings         partner_earnings?
+  partner_payment_attributions partner_payment_attributions?
+  partner_commission_reversals partner_commission_reversals[]
+  financial_discrepancies  financial_discrepancies[]
   razorpay_subscriptions   razorpay_subscriptions? @relation(fields: [razorpay_subscription_id], references: [razorpay_subscription_id], onUpdate: NoAction)
   user_subscriptions       user_subscriptions?     @relation(fields: [subscription_id], references: [id], onUpdate: NoAction)
   users                    public_users            @relation(fields: [user_id], references: [id], onUpdate: NoAction)
@@ -2969,6 +2974,15 @@ model public_users {
   referral_codes_owned                                                        referral_codes[]                @relation("referral_code_owner")
   referral_visits_converted                                                   referral_visits[]               @relation("referral_visit_user")
   referral_attribution_received                                               referral_attributions?          @relation("referral_attribution_user")
+  partner_payment_attributions_user                                           partner_payment_attributions[]  @relation("partner_payment_attr_user")
+  partner_earning_events_actor                                                partner_earning_events[]        @relation("partner_earning_events_actor")
+  attribution_outbox                                                          attribution_outbox?
+  financial_reconciliation_runs_triggered                                     financial_reconciliation_runs[] @relation("recon_run_user")
+  financial_discrepancies_reviewed                                            financial_discrepancies[]       @relation("discrepancy_reviewer")
+  financial_policy_versions_created                                           financial_policy_versions[]     @relation("policy_ver_creator")
+  financial_policy_versions_reviewed                                          financial_policy_versions[]     @relation("policy_ver_reviewer")
+  financial_policy_governance_events                                          financial_policy_governance_events[] @relation("gov_events_actor")
+  financial_policy_version_endorsements                                       financial_policy_version_endorsements[] @relation("policy_endorsement_reviewer")
 
   @@index([account_status], map: "idx_users_account_status")
   @@index([created_at(sort: Desc)], map: "idx_users_created_at")
@@ -3742,6 +3756,10 @@ model partners {
   partner_payouts      partner_payouts[]
   referral_codes       referral_codes[]
   referral_attributions referral_attributions[]
+  partner_payment_attributions partner_payment_attributions[]
+  partner_earning_events       partner_earning_events[]
+  partner_commission_reversals partner_commission_reversals[]
+  financial_discrepancies      financial_discrepancies[]
 
   @@index([status], map: "idx_partners_status")
   @@index([user_id], map: "idx_partners_user")
@@ -3813,6 +3831,9 @@ model partner_earnings {
   payments                 payments         @relation(fields: [payment_id], references: [id], onUpdate: NoAction)
   buyer                    public_users     @relation("partner_earnings_buyer", fields: [user_id], references: [id], onUpdate: NoAction)
   partner_payouts          partner_payouts? @relation(fields: [payout_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  partner_earning_events   partner_earning_events[]
+  partner_commission_reversals partner_commission_reversals[]
+  financial_discrepancies  financial_discrepancies[]
 
   @@index([partner_id, status], map: "idx_partner_earnings_partner_status")
   @@index([payment_id], map: "idx_partner_earnings_payment")
@@ -3838,6 +3859,7 @@ model referral_codes {
   owner                 public_users?           @relation("referral_code_owner", fields: [owner_user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   referral_visits       referral_visits[]
   referral_attributions referral_attributions[]
+  partner_payment_attributions partner_payment_attributions[]
 
   @@index([code], map: "idx_referral_codes_code")
   @@index([partner_id], map: "idx_referral_codes_partner_id")
@@ -3886,6 +3908,274 @@ model referral_attributions {
   @@index([partner_id], map: "idx_referral_attributions_partner")
   @@index([referrer_id, referrer_type], map: "idx_referral_attributions_referrer")
   @@index([referral_code_id], map: "idx_referral_attributions_code")
+  @@schema("public")
+}
+
+model partner_payment_attributions {
+  id                         String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  payment_id                 String          @unique(map: "uq_partner_payment_attributions_payment") @db.Uuid
+  user_id                    String          @db.Uuid
+  partner_id                 String?         @db.Uuid
+  attribution_source         String          @default("organic") @db.VarChar(32)
+  attribution_reference_id   String?         @db.VarChar(128)
+  policy_version             String          @default("v1_net_rev_14d") @db.VarChar(32)
+  policy_approval_status     String          @default("unapproved") @db.VarChar(32)
+  coupon_id                  String?         @db.Uuid
+  referral_code_id           String?         @db.Uuid
+  partner_share_percentage   Decimal         @default(0.00) @db.Decimal(5, 2)
+  gross_order_paise          BigInt          @default(0)
+  discount_paise             BigInt          @default(0)
+  gst_paise                  BigInt          @default(0)
+  net_revenue_paise          BigInt          @default(0)
+  is_renewal                 Boolean         @default(false)
+  decision_reason            String
+  attributed_at              DateTime        @default(now()) @db.Timestamptz(6)
+  created_at                 DateTime        @default(now()) @db.Timestamptz(6)
+  updated_at                 DateTime        @default(now()) @db.Timestamptz(6)
+  payments                   payments        @relation(fields: [payment_id], references: [id], onUpdate: NoAction)
+  user                       public_users    @relation("partner_payment_attr_user", fields: [user_id], references: [id], onUpdate: NoAction)
+  partner                    partners?       @relation(fields: [partner_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  coupon                     coupons?        @relation(fields: [coupon_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  referral_code              referral_codes? @relation(fields: [referral_code_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([partner_id], map: "idx_partner_payment_attr_partner")
+  @@index([user_id], map: "idx_partner_payment_attr_user")
+  @@index([created_at(sort: Desc)], map: "idx_partner_payment_attr_created")
+  @@schema("public")
+}
+
+model partner_earning_events {
+  id                  String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  earning_id          String           @db.Uuid
+  partner_id          String           @db.Uuid
+  event_type          String           @db.VarChar(32)
+  amount_paise        BigInt
+  balance_bucket      String           @default("pending") @db.VarChar(16)
+  balance_after_paise BigInt
+  idempotency_key     String           @unique(map: "uq_partner_earning_events_idempotency") @db.VarChar(64)
+  reason              String
+  actor_id            String?          @db.Uuid
+  metadata            Json             @default("{}")
+  created_at          DateTime         @default(now()) @db.Timestamptz(6)
+  partner_earnings    partner_earnings @relation(fields: [earning_id], references: [id], onUpdate: NoAction)
+  partner             partners         @relation(fields: [partner_id], references: [id], onUpdate: NoAction)
+  actor               public_users?    @relation("partner_earning_events_actor", fields: [actor_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([earning_id], map: "idx_earning_events_earning")
+  @@index([partner_id, created_at(sort: Desc)], map: "idx_earning_events_partner")
+  @@index([idempotency_key], map: "idx_earning_events_idempotency")
+  @@schema("public")
+}
+
+model partner_commission_reversals {
+  id                        String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  earning_id                String           @db.Uuid
+  payment_id                String           @db.Uuid
+  refund_id                 String?          @db.Uuid
+  partner_id                String           @db.Uuid
+  reversal_type             String           @default("full_refund") @db.VarChar(32)
+  reversed_commission_paise BigInt
+  status                    String           @default("hold_reversed") @db.VarChar(32)
+  idempotency_key           String           @unique(map: "uq_partner_reversals_idempotency") @db.VarChar(64)
+  reason                    String
+  processed_at              DateTime         @default(now()) @db.Timestamptz(6)
+  created_at                DateTime         @default(now()) @db.Timestamptz(6)
+  partner_earnings          partner_earnings @relation(fields: [earning_id], references: [id], onUpdate: NoAction)
+  payments                  payments         @relation(fields: [payment_id], references: [id], onUpdate: NoAction)
+  payment_refunds           payment_refunds? @relation(fields: [refund_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  partners                  partners         @relation(fields: [partner_id], references: [id], onUpdate: NoAction)
+
+  @@index([earning_id], map: "idx_partner_reversals_earning")
+  @@index([payment_id], map: "idx_partner_reversals_payment")
+  @@index([partner_id], map: "idx_partner_reversals_partner")
+  @@schema("public")
+}
+
+model attribution_outbox {
+  id                 String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id            String       @unique(map: "uq_attribution_outbox_user") @db.Uuid
+  referral_code      String       @db.VarChar(50)
+  visitor_session_id String?      @db.VarChar(64)
+  capture_channel    String       @default("registration_param") @db.VarChar(64)
+  metadata           Json         @default("{}")
+  status             String       @default("pending") @db.VarChar(32)
+  attempts           Int          @default(0)
+  last_error         String?
+  processed_at       DateTime?    @db.Timestamptz(6)
+  created_at         DateTime     @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime     @default(now()) @db.Timestamptz(6)
+  users              public_users @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([status, created_at], map: "idx_attribution_outbox_status_pending")
+  @@schema("public")
+}
+
+model financial_reconciliation_runs {
+  id                    String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  run_type              String                   @default("full") @db.VarChar(32)
+  scope_filter          Json                     @default("{}")
+  status                String                   @default("processing") @db.VarChar(32)
+  payments_checked      Int                      @default(0)
+  attributions_checked  Int                      @default(0)
+  earnings_checked      Int                      @default(0)
+  events_checked        Int                      @default(0)
+  refunds_checked       Int                      @default(0)
+  partners_checked      Int                      @default(0)
+  discrepancies_count   Int                      @default(0)
+  critical_count        Int                      @default(0)
+  warning_count         Int                      @default(0)
+  info_count            Int                      @default(0)
+  duration_ms           Int                      @default(0)
+  summary_metadata      Json                     @default("{}")
+  error_message         String?
+  triggered_by          String?                  @db.Uuid
+  started_at            DateTime                 @default(now()) @db.Timestamptz(6)
+  completed_at          DateTime?                @db.Timestamptz(6)
+  created_at            DateTime                 @default(now()) @db.Timestamptz(6)
+  user                  public_users?            @relation("recon_run_user", fields: [triggered_by], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  discrepancies         financial_discrepancies[]
+
+  @@index([status, started_at(sort: Desc)], map: "idx_recon_runs_status")
+  @@index([run_type, started_at(sort: Desc)], map: "idx_recon_runs_type")
+  @@schema("public")
+}
+
+model financial_discrepancies {
+  id                 String                        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  run_id             String                        @db.Uuid
+  category           String                        @db.VarChar(64)
+  severity           String                        @default("warning") @db.VarChar(16)
+  entity_type        String                        @db.VarChar(32)
+  entity_id          String                        @db.VarChar(128)
+  partner_id         String?                       @db.Uuid
+  payment_id         String?                       @db.Uuid
+  earning_id         String?                       @db.Uuid
+  refund_id          String?                       @db.Uuid
+  expected_value     String?
+  actual_value       String?
+  difference_paise   BigInt                        @default(0)
+  reason_code        String                        @db.VarChar(64)
+  diagnostic_details Json                          @default("{}")
+  resolution_status  String                        @default("open") @db.VarChar(32)
+  review_notes       String?
+  reviewed_by        String?                       @db.Uuid
+  reviewed_at        DateTime?                     @db.Timestamptz(6)
+  created_at         DateTime                      @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime                      @default(now()) @db.Timestamptz(6)
+  run                financial_reconciliation_runs @relation(fields: [run_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  partners           partners?                     @relation(fields: [partner_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  payments           payments?                     @relation(fields: [payment_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  partner_earnings   partner_earnings?             @relation(fields: [earning_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  reviewer           public_users?                 @relation("discrepancy_reviewer", fields: [reviewed_by], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([run_id], map: "idx_discrepancies_run")
+  @@index([category, severity], map: "idx_discrepancies_category")
+  @@index([resolution_status], map: "idx_discrepancies_status")
+  @@index([partner_id], map: "idx_discrepancies_partner")
+  @@index([payment_id], map: "idx_discrepancies_payment")
+  @@schema("public")
+}
+
+model financial_policy_registry {
+  id                         String                               @id @db.VarChar(32)
+  policy_key                 String                               @unique(map: "uq_financial_policy_key") @db.VarChar(64)
+  title                      String                               @db.VarChar(150)
+  category                   String                               @db.VarChar(64)
+  category_label             String                               @db.VarChar(100)
+  description                String
+  current_configured_value   String
+  recommended_value          String
+  risk                       String                               @default("medium") @db.VarChar(16)
+  required_reviewer_roles    Json                                 @default("[]")
+  required_approval_count    Int                                  @default(1)
+  parent_policy_ids          Json                                 @default("[]")
+  child_policy_ids           Json                                 @default("[]")
+  requires_external_validation Boolean                            @default(false)
+  external_validation_type   String?                              @db.VarChar(64)
+  current_version            Int                                  @default(1)
+  status                     String                               @default("pending_review") @db.VarChar(32)
+  effective_date             DateTime?                            @db.Timestamptz(6)
+  created_at                 DateTime                             @default(now()) @db.Timestamptz(6)
+  updated_at                 DateTime                             @default(now()) @db.Timestamptz(6)
+  versions                   financial_policy_versions[]
+  governance_events          financial_policy_governance_events[]
+
+  @@index([status], map: "idx_policy_reg_status")
+  @@index([category], map: "idx_policy_reg_category")
+  @@index([risk], map: "idx_policy_reg_risk")
+  @@schema("public")
+}
+
+model financial_policy_versions {
+  id                String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  policy_id         String                    @db.VarChar(32)
+  version_number    Int
+  configured_value  String
+  rationale         String
+  parameters        Json                      @default("{}")
+  version_hash      String?                   @db.VarChar(64)
+  status            String                    @default("draft") @db.VarChar(32)
+  created_by        String?                   @db.Uuid
+  created_at        DateTime                  @default(now()) @db.Timestamptz(6)
+  submitted_at      DateTime?                 @db.Timestamptz(6)
+  reviewed_at       DateTime?                 @db.Timestamptz(6)
+  reviewed_by       String?                   @db.Uuid
+  reviewer_role     String?                   @db.VarChar(64)
+  review_notes      String?
+  rejection_reason  String?
+  superseded_at     DateTime?                 @db.Timestamptz(6)
+  checklist_results Json                      @default("{}")
+  endorsements      financial_policy_version_endorsements[]
+  policy            financial_policy_registry @relation(fields: [policy_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  creator           public_users?             @relation("policy_ver_creator", fields: [created_by], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  reviewer          public_users?             @relation("policy_ver_reviewer", fields: [reviewed_by], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@unique([policy_id, version_number], map: "uq_policy_version")
+  @@index([policy_id, version_number(sort: Desc)], map: "idx_policy_ver_policy_id")
+  @@index([status], map: "idx_policy_ver_status")
+  @@schema("public")
+}
+
+model financial_policy_governance_events {
+  id              String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  policy_id       String                    @db.VarChar(32)
+  version_number  Int
+  event_type      String                    @db.VarChar(64)
+  actor_id        String?                   @db.Uuid
+  actor_role      String                    @db.VarChar(64)
+  previous_status String                    @db.VarChar(32)
+  new_status      String                    @db.VarChar(32)
+  notes           String
+  metadata        Json                      @default("{}")
+  created_at      DateTime                  @default(now()) @db.Timestamptz(6)
+  policy          financial_policy_registry @relation(fields: [policy_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  actor           public_users?             @relation("gov_events_actor", fields: [actor_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([policy_id, created_at(sort: Desc)], map: "idx_gov_events_policy")
+  @@index([event_type, created_at(sort: Desc)], map: "idx_gov_events_type")
+  @@schema("public")
+}
+
+model financial_policy_version_endorsements {
+  id                      String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  policy_id               String                    @db.VarChar(32)
+  version_number          Int
+  reviewer_id             String?                   @db.Uuid
+  reviewer_role           String                    @db.VarChar(64)
+  decision                String                    @default("endorsed") @db.VarChar(32)
+  notes                   String
+  checklist_confirmations Json                      @default("{}")
+  evidence                Json                      @default("{}")
+  policy_version_hash     String?                   @db.VarChar(64)
+  is_valid                Boolean                   @default(true)
+  invalidation_reason     String?
+  created_at              DateTime                  @default(now()) @db.Timestamptz(6)
+  version                 financial_policy_versions @relation(fields: [policy_id, version_number], references: [policy_id, version_number], onDelete: Cascade, onUpdate: NoAction)
+  reviewer                public_users?             @relation("policy_endorsement_reviewer", fields: [reviewer_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@unique([policy_id, version_number, reviewer_id], map: "uq_policy_ver_reviewer")
+  @@index([policy_id, version_number], map: "idx_endorsement_policy_ver")
+  @@index([reviewer_id], map: "idx_endorsement_reviewer")
   @@schema("public")
 }
 
