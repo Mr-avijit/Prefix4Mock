@@ -10,6 +10,7 @@ subscriptionRouter.get("/coupons/public", optionalAuth, SubscriptionController.g
 subscriptionRouter.get("/usage-history", requireAuth, SubscriptionController.getUsageHistory);
 subscriptionRouter.get("/entitlement", requireAuth, SubscriptionController.getEntitlementStatus);
 subscriptionRouter.get("/eligibility", requireAuth, SubscriptionController.checkEligibility);
+subscriptionRouter.get("/minor-eligibility", requireAuth, SubscriptionController.getMinorEligibility);
 subscriptionRouter.post("/create-order", requireAuth, SubscriptionController.createOrder);
 subscriptionRouter.post("/create-checkout", requireAuth, SubscriptionController.createCheckout);
 subscriptionRouter.post("/verify-payment", requireAuth, SubscriptionController.verifyPayment);

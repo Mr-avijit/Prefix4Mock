@@ -11,6 +11,8 @@ import { SchoolService } from "../services/school.service";
 import { CouponService } from "../services/coupon.service";
 import { SubscriptionService } from "../services/subscription.service";
 import { AdminUsersService } from "../services/admin-users.service";
+import { GuardianVerificationService } from "../services/guardian-verification.service";
+import { SessionService } from "../services/session.service";
 import { StorageService } from "../services/storage.service";
 import { r2Client, R2_BUCKET } from "../config/r2";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
@@ -1727,7 +1729,7 @@ export class AdminController {
       // If user has an expert profile, update verification status too
       if (action === "approve") {
         await query(
-          `UPDATE public.expert_profiles SET verification_status = 'approved', updated_at = NOW() WHERE user_id = $1`,
+          `UPDATE public.expert_profiles SET verification_status = 'verified', updated_at = NOW() WHERE user_id = $1`,
           [id]
         );
       } else {
@@ -1824,6 +1826,17 @@ export class AdminController {
     }
   }
 
+  static async getUserGuardianStatus(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { id } = req.params;
+      const status = await GuardianVerificationService.getWorkflowStatus(id);
+      sendSuccess(res, status, "User guardian workflow status retrieved successfully.");
+    } catch (err: any) {
+      logger.error("[AdminController.getUserGuardianStatus] Error:", err.message || err);
+      sendError(res, "Failed to retrieve user guardian status.", 500);
+    }
+  }
+
   static async createUser(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const body = req.body;
@@ -1874,6 +1887,63 @@ export class AdminController {
     } catch (err: any) {
       logger.error("[AdminController.deleteUser] Error:", err.message || err);
       sendError(res, err.message || "Failed to delete user", 400);
+    }
+  }
+
+  static async getUserSessions(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { id } = req.params;
+      const user = await AdminUsersService.getUserById(id);
+      if (!user) {
+        sendError(res, "User not found", 404);
+        return;
+      }
+      const includeHistorical = req.query.include_historical !== "false";
+      const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+
+      const sessions = await SessionService.getUserSessions(id, undefined, {
+        includeHistorical,
+        limit,
+      });
+
+      const devices = sessions.filter((s) => s.status === "ACTIVE" && !s.isRevoked);
+
+      sendSuccess(
+        res,
+        {
+          userId: id,
+          sessions,
+          devices,
+          loginHistory: sessions,
+        },
+        "User sessions retrieved successfully"
+      );
+    } catch (err: any) {
+      logger.error("[AdminController.getUserSessions] Error:", err.message || err);
+      sendError(res, err.message || "Failed to get user sessions", 500);
+    }
+  }
+
+  static async revokeUserSessions(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { id } = req.params;
+      const { sessionId } = req.body || {};
+      const user = await AdminUsersService.getUserById(id);
+      if (!user) {
+        sendError(res, "User not found", 404);
+        return;
+      }
+
+      if (sessionId) {
+        await SessionService.revokeSession(sessionId, "ADMIN_REVOKED");
+      } else {
+        await SessionService.revokeAllUserSessions(id, "ADMIN_REVOKED");
+      }
+
+      sendSuccess(res, { success: true }, "User session(s) revoked successfully");
+    } catch (err: any) {
+      logger.error("[AdminController.revokeUserSessions] Error:", err.message || err);
+      sendError(res, err.message || "Failed to revoke user sessions", 500);
     }
   }
 }

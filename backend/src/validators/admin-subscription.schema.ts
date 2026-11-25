@@ -52,6 +52,23 @@ export const DeactivateTrialPolicySchema = z.object({
 export type DeactivateTrialPolicyInput = z.infer<typeof DeactivateTrialPolicySchema>;
 
 // =============================================================================
+// MODULE G: MINOR SUBSCRIPTION & GUARDIAN POLICY SCHEMAS (Phase 7)
+// =============================================================================
+
+export const UpdateMinorSubscriptionPolicySchema = z.object({
+  is_enforced: z.boolean().optional(),
+  require_consent_for_checkout: z.boolean().optional(),
+  require_consent_for_trial: z.boolean().optional(),
+  require_consent_for_assessment: z.boolean().optional(),
+  allow_age_unknown_checkout: z.boolean().optional(),
+  allow_age_unknown_trial: z.boolean().optional(),
+  allow_age_unknown_assessment: z.boolean().optional(),
+  description: z.string().max(1000).optional(),
+});
+
+export type UpdateMinorSubscriptionPolicyInput = z.infer<typeof UpdateMinorSubscriptionPolicySchema>;
+
+// =============================================================================
 // MODULE C: ASSESSMENT FREQUENCY LIMIT SCHEMAS
 // =============================================================================
 

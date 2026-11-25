@@ -11,6 +11,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import TrialExpiryModal from "@/components/subscription/TrialExpiryModal";
 
 interface DashboardShellProps {
   role: "student" | "aspirant" | "expert" | "admin";
@@ -20,8 +21,43 @@ interface DashboardShellProps {
 export default function DashboardShell({ role, children }: DashboardShellProps) {
   const [sidebarState, setSidebarState] = useState<"expanded" | "collapsed">("expanded");
   const [isMobileOpen, setIsMobileOpen] = useState(false);
+  const [showTrialExpiryModal, setShowTrialExpiryModal] = useState(false);
+  const [isQuotaLocked, setIsQuotaLocked] = useState(false);
   const pathname = usePathname();
   const menuItems = getNavigationConfig(role);
+
+  // Check trial expiration state for students and aspirants
+  useEffect(() => {
+    if (role !== "student" && role !== "aspirant") return;
+
+    try {
+      if (typeof window !== "undefined") {
+        const isDismissed = sessionStorage.getItem("prefix4mock_trial_expiry_dismissed");
+        if (isDismissed) return;
+      }
+    } catch (_) {}
+
+    fetch("/api/subscription/details")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((resData) => {
+        if (!resData || !resData.data) return;
+        const details = resData.data;
+        const isTimeExpired =
+          details.lifecycleStatus === "trial_expired" ||
+          details.trial?.isTimeExpired ||
+          details.entitlement?.rejectionReasonCode === "TRIAL_TIME_EXPIRED";
+        const isQuotaExhausted =
+          details.lifecycleStatus === "trial_exhausted" ||
+          details.trial?.isQuotaLocked ||
+          details.entitlement?.rejectionReasonCode === "TRIAL_QUOTA_LOCKED";
+
+        if (isTimeExpired || isQuotaExhausted) {
+          setIsQuotaLocked(isQuotaExhausted && !isTimeExpired);
+          setShowTrialExpiryModal(true);
+        }
+      })
+      .catch(() => {});
+  }, [role]);
 
   // Load sidebar collapse preference safely after mounting
   useEffect(() => {
@@ -210,6 +246,14 @@ export default function DashboardShell({ role, children }: DashboardShellProps) 
           </div>
         )}
       </AnimatePresence>
+
+      {/* Trial Expiry / Quota Lock Notification Modal */}
+      <TrialExpiryModal
+        isOpen={showTrialExpiryModal}
+        onClose={() => setShowTrialExpiryModal(false)}
+        role={role}
+        isQuotaLocked={isQuotaLocked}
+      />
     </div>
   );
 }

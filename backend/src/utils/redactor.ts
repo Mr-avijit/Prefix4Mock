@@ -4,9 +4,9 @@
  * from log outputs, audit trails, and error payloads.
  */
 
-const SENSITIVE_KEY_REGEX = /^(email|phone|mobile|password|pass|app_password|secret|app_session_secret|jwt_access_secret|jwt_refresh_pepper|otp_hmac_secret|token|access_token|refresh_token|session_token|authorization|cookie|cookies|otp|otp_code|code|otp_hash|salt|pepper|dob|date_of_birth|dateofbirth|address|address_line|addressline|pincode|postal_code|postalcode|uploadurl|presignedurl|upload_url|presigned_url|secretaccesskey|accesskeyid)$/i;
+const SENSITIVE_KEY_REGEX = /^(email|phone|mobile|password|pass|app_password|secret|app_session_secret|jwt_access_secret|jwt_refresh_pepper|otp_hmac_secret|token|access_token|refresh_token|session_token|authorization|cookie|cookies|otp|otp_code|code|otp_hash|salt|pepper|dob|date_of_birth|dateofbirth|address|address_line|addressline|pincode|postal_code|postalcode|uploadurl|presignedurl|upload_url|presigned_url|secretaccesskey|accesskeyid|guardian_email|guardian_phone|guardian_name|guardian_contact|contact_target|contact_phone|contact_email)$/i;
 
-const PARTIAL_SENSITIVE_KEY_REGEX = /(password|secret|auth_token|access_token|refresh_token|session_secret|otp_hash|presigned|uploadurl)/i;
+const PARTIAL_SENSITIVE_KEY_REGEX = /(password|secret|auth_token|access_token|refresh_token|session_secret|otp_hash|presigned|uploadurl|guardian_email|guardian_phone)/i;
 
 /**
  * Masks an email address: e.g. 'john.doe@example.com' -> 'jo***@example.com'
@@ -105,9 +105,9 @@ export function redactSensitiveData(data: any, seen = new WeakSet()): any {
     const redactedObj: Record<string, any> = {};
     for (const [key, val] of Object.entries(data)) {
       if (SENSITIVE_KEY_REGEX.test(key) || PARTIAL_SENSITIVE_KEY_REGEX.test(key)) {
-        if (key.toLowerCase().includes("email")) {
+        if (key.toLowerCase().includes("email") || (typeof val === "string" && key.toLowerCase().includes("contact") && val.includes("@"))) {
           redactedObj[key] = typeof val === "string" ? maskEmail(val) : "[REDACTED_EMAIL]";
-        } else if (key.toLowerCase().includes("phone") || key.toLowerCase().includes("mobile")) {
+        } else if (key.toLowerCase().includes("phone") || key.toLowerCase().includes("mobile") || (typeof val === "string" && key.toLowerCase().includes("contact") && !val.includes("@"))) {
           redactedObj[key] = typeof val === "string" ? maskPhone(val) : "[REDACTED_PHONE]";
         } else if (key.toLowerCase().includes("uploadurl") || key.toLowerCase().includes("presigned")) {
           redactedObj[key] = typeof val === "string" ? (val.split("?")[0] + "?[REDACTED_QUERY]") : "[REDACTED_PRESIGNED_URL]";

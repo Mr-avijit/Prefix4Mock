@@ -34,7 +34,25 @@ export async function POST(request: NextRequest) {
     });
 
     const data = await res.json().catch(() => ({}));
-    return NextResponse.json(data?.data || data, { status: res.status });
+    if (!res.ok) {
+      return NextResponse.json(
+        { success: false, error: data?.error || data?.message || "Failed to upload avatar" },
+        { status: res.status }
+      );
+    }
+
+    const backendData = data?.data || data;
+    const resolvedUrl = backendData?.avatar_url || backendData?.avatarUrl || data?.avatar_url || data?.avatarUrl;
+
+    return NextResponse.json(
+      {
+        success: true,
+        avatar_url: resolvedUrl,
+        avatarUrl: resolvedUrl,
+        data: backendData,
+      },
+      { status: res.status }
+    );
   } catch (err: any) {
     return NextResponse.json({ error: err.message || "Failed to upload avatar" }, { status: 500 });
   }

@@ -1886,6 +1886,7 @@ model payments {
   partner_payment_attributions partner_payment_attributions?
   partner_commission_reversals partner_commission_reversals[]
   financial_discrepancies  financial_discrepancies[]
+  payment_state_transitions payment_state_transitions[]
   razorpay_subscriptions   razorpay_subscriptions? @relation(fields: [razorpay_subscription_id], references: [razorpay_subscription_id], onUpdate: NoAction)
   user_subscriptions       user_subscriptions?     @relation(fields: [subscription_id], references: [id], onUpdate: NoAction)
   users                    public_users            @relation(fields: [user_id], references: [id], onUpdate: NoAction)
@@ -2886,6 +2887,7 @@ model public_users {
   announcements                                                               announcements[]
   api_rate_limits                                                             api_rate_limits[]
   aspirant_profiles                                                           aspirant_profiles?
+  guardian_relationship                                                       guardian_relationships?
   audit_logs                                                                  audit_logs[]
   auth_security_events                                                        auth_security_events[]
   billing_addresses                                                           billing_addresses[]
@@ -4178,4 +4180,204 @@ model financial_policy_version_endorsements {
   @@index([reviewer_id], map: "idx_endorsement_reviewer")
   @@schema("public")
 }
+
+model guardian_relationships {
+  id                  String                        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  minor_user_id       String                        @unique @db.Uuid
+  guardian_name       String                        @db.VarChar(150)
+  relationship        String                        @db.VarChar(50)
+  contact_email       String?                       @db.VarChar(320)
+  contact_phone       String?                       @db.VarChar(30)
+  verification_status String                        @default("NOT_STARTED") @db.VarChar(50)
+  verified_at         DateTime?                     @db.Timestamptz(6)
+  created_at          DateTime                      @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime                      @default(now()) @db.Timestamptz(6)
+  verifications       guardian_verifications[]
+  consents            guardian_consents[]
+  consent_tokens      guardian_consent_tokens[]
+  audit_logs          guardian_consent_audit_logs[]
+  minor_user          public_users                  @relation(fields: [minor_user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([minor_user_id], map: "idx_guardian_relationships_minor")
+  @@index([verification_status], map: "idx_guardian_relationships_status")
+  @@schema("public")
+}
+
+model guardian_verifications {
+  id                  String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  relationship_id     String                 @db.Uuid
+  minor_user_id       String                 @db.Uuid
+  contact_target      String                 @db.VarChar(320)
+  contact_type        String                 @db.VarChar(20)
+  otp_hash            String                 @db.VarChar(64)
+  salt                String                 @db.VarChar(32)
+  expires_at          DateTime               @db.Timestamptz(6)
+  attempt_count       Int                    @default(0)
+  max_attempts        Int                    @default(5)
+  resend_available_at DateTime               @db.Timestamptz(6)
+  consumed_at         DateTime?              @db.Timestamptz(6)
+  invalidated_at      DateTime?              @db.Timestamptz(6)
+  ip_hash             String?                @db.VarChar(64)
+  user_agent_hash     String?                @db.VarChar(64)
+  created_at          DateTime               @default(now()) @db.Timestamptz(6)
+  relationship        guardian_relationships @relation(fields: [relationship_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  consents            guardian_consents[]
+
+  @@index([relationship_id], map: "idx_guardian_verifications_rel")
+  @@index([minor_user_id], map: "idx_guardian_verifications_minor")
+  @@index([expires_at], map: "idx_guardian_verifications_expiry")
+  @@schema("public")
+}
+
+model guardian_consents {
+  id                String                        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  relationship_id   String                        @db.Uuid
+  minor_user_id     String                        @db.Uuid
+  policy_version    String                        @db.VarChar(50)
+  consent_status    String                        @db.VarChar(50)
+  consent_action    String                        @db.VarChar(50)
+  granted_at        DateTime?                     @db.Timestamptz(6)
+  revoked_at        DateTime?                     @db.Timestamptz(6)
+  revocation_reason String?                       @db.VarChar(255)
+  verification_id   String?                       @db.Uuid
+  consent_token_id  String?                       @db.Uuid
+  ip_hash           String?                       @db.VarChar(64)
+  user_agent_hash   String?                       @db.VarChar(64)
+  evidence_metadata Json                          @default("{}")
+  created_at        DateTime                      @default(now()) @db.Timestamptz(6)
+  updated_at        DateTime                      @default(now()) @db.Timestamptz(6)
+  relationship      guardian_relationships        @relation(fields: [relationship_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  verification      guardian_verifications?       @relation(fields: [verification_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  consent_token     guardian_consent_tokens?      @relation(fields: [consent_token_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  audit_logs        guardian_consent_audit_logs[]
+
+  @@index([minor_user_id], map: "idx_guardian_consents_minor")
+  @@index([relationship_id], map: "idx_guardian_consents_rel")
+  @@index([consent_status], map: "idx_guardian_consents_status")
+  @@schema("public")
+}
+
+model guardian_consent_tokens {
+  id              String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  relationship_id String                 @db.Uuid
+  minor_user_id   String                 @db.Uuid
+  token_hash      String                 @unique @db.VarChar(64)
+  policy_version  String                 @db.VarChar(50)
+  expires_at      DateTime               @db.Timestamptz(6)
+  consumed_at     DateTime?              @db.Timestamptz(6)
+  invalidated_at  DateTime?              @db.Timestamptz(6)
+  consumed_action String?                @db.VarChar(50)
+  ip_hash         String?                @db.VarChar(64)
+  user_agent_hash String?                @db.VarChar(64)
+  created_at      DateTime               @default(now()) @db.Timestamptz(6)
+  relationship    guardian_relationships @relation(fields: [relationship_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  consents        guardian_consents[]
+
+  @@index([token_hash], map: "idx_guardian_consent_tokens_hash")
+  @@index([minor_user_id], map: "idx_guardian_consent_tokens_minor")
+  @@index([relationship_id], map: "idx_guardian_consent_tokens_rel")
+  @@index([expires_at], map: "idx_guardian_consent_tokens_expiry")
+  @@schema("public")
+}
+
+model guardian_consent_audit_logs {
+  id              String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  minor_user_id   String                  @db.Uuid
+  relationship_id String?                 @db.Uuid
+  consent_id      String?                 @db.Uuid
+  action          String                  @db.VarChar(100)
+  actor_user_id   String                  @db.Uuid
+  actor_role      String                  @db.VarChar(50)
+  ip_hash         String?                 @db.VarChar(64)
+  details         Json                    @default("{}")
+  created_at      DateTime                @default(now()) @db.Timestamptz(6)
+  relationship    guardian_relationships? @relation(fields: [relationship_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  consent         guardian_consents?      @relation(fields: [consent_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([minor_user_id], map: "idx_guardian_audit_minor")
+  @@index([action], map: "idx_guardian_audit_action")
+  @@index([created_at(sort: Desc)], map: "idx_guardian_audit_created")
+  @@schema("public")
+}
+
+// =============================================================================
+// PHASE 7: MINOR SUBSCRIPTION & ENTITLEMENT ENFORCEMENT POLICY
+// =============================================================================
+
+model minor_subscription_policies {
+  id                             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  policy_code                    String   @unique @default("DEFAULT_MINOR_POLICY") @db.VarChar(64)
+  policy_version                 String   @default("POL-GUARDIAN-CONSENT-2026.1") @db.VarChar(64)
+  is_enforced                    Boolean  @default(true)
+  require_consent_for_checkout   Boolean  @default(true)
+  require_consent_for_trial      Boolean  @default(false)
+  require_consent_for_assessment Boolean  @default(false)
+  allow_age_unknown_checkout     Boolean  @default(false)
+  allow_age_unknown_trial        Boolean  @default(true)
+  allow_age_unknown_assessment   Boolean  @default(true)
+  description                    String?  @db.Text
+  updated_by                     String?  @db.Uuid
+  created_at                     DateTime @default(now()) @db.Timestamptz(6)
+  updated_at                     DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([policy_code], map: "idx_minor_subscription_policies_code")
+  @@schema("public")
+}
+
+// =============================================================================
+// PHASE 8: PAYMENT INTEGRATION READINESS & IDEMPOTENCY
+// =============================================================================
+
+model payment_idempotency_keys {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  idempotency_key  String   @unique @db.VarChar(255)
+  resource_type    String   @db.VarChar(64)
+  resource_id      String?  @db.VarChar(255)
+  request_hash     String   @db.VarChar(128)
+  response_payload Json?
+  status           String   @default("IN_PROGRESS") @db.VarChar(32)
+  created_at       DateTime @default(now()) @db.Timestamptz(6)
+  expires_at       DateTime @db.Timestamptz(6)
+
+  @@index([idempotency_key], map: "idx_payment_idempotency_key")
+  @@index([resource_type, resource_id], map: "idx_payment_idempotency_resource")
+  @@index([expires_at], map: "idx_payment_idempotency_expires")
+  @@schema("public")
+}
+
+model payment_state_transitions {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  payment_id  String   @db.Uuid
+  from_status String   @db.VarChar(64)
+  to_status   String   @db.VarChar(64)
+  actor_type  String   @default("SYSTEM") @db.VarChar(64)
+  actor_id    String?  @db.VarChar(255)
+  reason      String?  @db.Text
+  metadata    Json?
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  payments    payments @relation(fields: [payment_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([payment_id], map: "idx_payment_transitions_payment_id")
+  @@index([created_at], map: "idx_payment_transitions_created_at")
+  @@schema("public")
+}
+
+model payment_reconciliation_findings {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  discrepancy_type String    @db.VarChar(64)
+  order_id         String?   @db.VarChar(255)
+  payment_id       String?   @db.VarChar(255)
+  expected_state   String?   @db.VarChar(64)
+  actual_state     String?   @db.VarChar(64)
+  details          Json?
+  detected_at      DateTime  @default(now()) @db.Timestamptz(6)
+  resolved_at      DateTime? @db.Timestamptz(6)
+
+  @@index([discrepancy_type], map: "idx_reconciliation_findings_type")
+  @@index([order_id], map: "idx_reconciliation_findings_order")
+  @@index([detected_at], map: "idx_reconciliation_findings_detected")
+  @@schema("public")
+}
+
+
 

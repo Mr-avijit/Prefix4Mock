@@ -69,7 +69,7 @@ export default function AuthenticationMethodCard({
                   Connected
                 </span>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 break-all">
                 {isGoogle
                   ? `Google OAuth sign-in connected to ${email}`
                   : `Passwordless OTP verification sent to ${email}`}

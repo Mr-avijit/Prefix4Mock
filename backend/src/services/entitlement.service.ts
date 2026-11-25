@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { getPrismaClient } from "../config/prisma";
 import { logger } from "../utils/logger";
+import { MinorSubscriptionEligibilityService } from "./minor-subscription-eligibility.service";
 
 // =============================================================================
 // EXPERT PERMISSION VALIDATION CONTRACT
@@ -46,6 +47,8 @@ export type RejectionReasonCode =
   | "TRIAL_DISABLED"
   | "TRIAL_TIME_EXPIRED"
   | "TRIAL_QUOTA_LOCKED"
+  | "ACCOUNT_SUSPENDED"
+  | "ACCOUNT_BLOCKED"
   | "EXPERT_SUBSCRIPTION_REQUIRED"
   | "EXPERT_LIMIT_EXCEEDED"
   | "HOURLY_ATTEMPT_LIMIT_EXCEEDED"
@@ -53,7 +56,13 @@ export type RejectionReasonCode =
   | "WEEKLY_ATTEMPT_LIMIT_EXCEEDED"
   | "MONTHLY_ATTEMPT_LIMIT_EXCEEDED"
   | "ASSESSMENT_RATE_LIMIT_NOT_CONFIGURED"
-  | "ASSESSMENT_RATE_LIMIT_DISABLED";
+  | "ASSESSMENT_RATE_LIMIT_DISABLED"
+  | "GRACE_PERIOD_EXPIRED"
+  | "GUARDIAN_CONSENT_REQUIRED"
+  | "GUARDIAN_CONSENT_DECLINED"
+  | "GUARDIAN_CONSENT_REVOKED"
+  | "GUARDIAN_CONSENT_PENDING"
+  | "DOB_REQUIRED";
 
 export interface ActiveSubscriptionDetails {
   subscriptionId: string;
@@ -66,6 +75,10 @@ export interface ActiveSubscriptionDetails {
   status: string;
   permissions: Record<string, any>;
   expertPermissions?: ExpertPlanPermissions | null;
+  isGracePeriod?: boolean;
+  gracePeriodEnd?: string | null;
+  graceRemainingMs?: number | null;
+  warningMessage?: string | null;
 }
 
 export interface UserTrialDetails {
@@ -89,14 +102,18 @@ export interface UserTrialDetails {
 export interface EntitlementResolutionResult {
   isAuthorized: boolean;
   accessType: "PAID_SUBSCRIPTION" | "ACTIVE_TRIAL" | "NONE";
-  role: "student" | "aspirant" | "expert";
+  role: "student" | "aspirant" | "expert" | "admin";
   userId: string;
   activeSubscription?: ActiveSubscriptionDetails;
   trial?: UserTrialDetails;
   canAttemptMock: boolean;
   canAttemptQuiz: boolean;
+  canAttemptAssessment?: boolean;
+  isLocked?: boolean;
+  lockedReason?: string | null;
   rejectionReasonCode?: RejectionReasonCode;
   rejectionMessage?: string;
+  minorEligibility?: any;
 }
 
 // =============================================================================
@@ -120,8 +137,21 @@ export class EntitlementService {
     sessionType?: "mock" | "quiz"
   ): Promise<EntitlementResolutionResult> {
     const prisma = getPrismaClient();
-    const role = (rawRole || "").toLowerCase().trim() as "student" | "aspirant" | "expert";
+    const role = (rawRole || "").toLowerCase().trim() as "student" | "aspirant" | "expert" | "admin";
     const now = new Date();
+
+    // 0. Admin Exemption: Administrators have unrestricted platform access
+    if (role === "admin") {
+      return {
+        isAuthorized: true,
+        accessType: "PAID_SUBSCRIPTION",
+        role: "admin",
+        userId,
+        canAttemptMock: true,
+        canAttemptQuiz: true,
+        canAttemptAssessment: true,
+      };
+    }
 
     if (!["student", "aspirant", "expert"].includes(role)) {
       return {
@@ -131,20 +161,92 @@ export class EntitlementService {
         userId,
         canAttemptMock: false,
         canAttemptQuiz: false,
+        canAttemptAssessment: false,
         rejectionReasonCode: "UNAUTHORIZED_ROLE",
         rejectionMessage: `Role '${rawRole}' is not recognized for entitlement resolution.`,
       };
     }
 
+    // 0.1 Account Status Verification: Blocked/Suspended/Deleted users have zero access
+    try {
+      const userRec = await prisma.public_users.findUnique({
+        where: { id: userId },
+        select: { id: true, account_status: true },
+      });
+
+      if (!userRec) {
+        return {
+          isAuthorized: false,
+          accessType: "NONE",
+          role,
+          userId,
+          canAttemptMock: false,
+          canAttemptQuiz: false,
+          canAttemptAssessment: false,
+          rejectionReasonCode: "NO_ACTIVE_ENTITLEMENT",
+          rejectionMessage: "User account not found.",
+        };
+      }
+
+      const accStatus = userRec.account_status?.toLowerCase();
+      if (accStatus === "suspended" || accStatus === "blocked" || accStatus === "rejected" || accStatus === "deleted") {
+        return {
+          isAuthorized: false,
+          accessType: "NONE",
+          role,
+          userId,
+          canAttemptMock: false,
+          canAttemptQuiz: false,
+          canAttemptAssessment: false,
+          isLocked: true,
+          lockedReason: `account_${accStatus}`,
+          rejectionReasonCode: (accStatus === "blocked" ? "ACCOUNT_BLOCKED" : "ACCOUNT_SUSPENDED") as any,
+          rejectionMessage: `Your account is ${accStatus}. Access to assessments is prohibited.`,
+        };
+      }
+    } catch (dbErr: any) {
+      logger.warn(`[EntitlementService] Notice verifying account status for ${userId}: ${dbErr?.message || dbErr}`);
+    }
+
+    // 0.2 Phase 7: Server-Authoritative Minor Subscription & Assessment Eligibility
+    let minorEligibility: any = null;
+    try {
+      minorEligibility = await MinorSubscriptionEligibilityService.evaluateUserEligibility({
+        userId,
+        role,
+        action: sessionType === "quiz" ? "assessment" : mockId ? "assessment" : "entitlement",
+      });
+
+      // If policy requires consent for assessment and user is a minor without required authorization:
+      if (minorEligibility.ageClassification === "MINOR" && !minorEligibility.canAttemptAssessment) {
+        return {
+          isAuthorized: false,
+          accessType: "NONE",
+          role,
+          userId,
+          canAttemptMock: false,
+          canAttemptQuiz: false,
+          canAttemptAssessment: false,
+          isLocked: true,
+          lockedReason: minorEligibility.restrictionCode,
+          rejectionReasonCode: (minorEligibility.restrictionCode as any) || "GUARDIAN_CONSENT_REQUIRED",
+          rejectionMessage:
+            minorEligibility.restrictionMessage || "Guardian consent is required to access assessments.",
+          minorEligibility,
+        };
+      }
+    } catch (eligErr: any) {
+      logger.warn(`[EntitlementService] Notice evaluating minor eligibility for ${userId}: ${eligErr?.message || eligErr}`);
+    }
+
     // -------------------------------------------------------------------------
-    // PRIORITY 1: Check Active Paid Subscriptions
+    // PRIORITY 1: Check Active & Grace Period Paid Subscriptions
     // -------------------------------------------------------------------------
-    const activeSub = await prisma.user_subscriptions.findFirst({
+    const candidateSubs = await prisma.user_subscriptions.findMany({
       where: {
         user_id: userId,
         status: { in: ["active", "grace_period", "cancel_at_period_end"] },
         starts_at: { lte: now },
-        ends_at: { gt: now },
       },
       include: {
         subscription_plans: true,
@@ -153,6 +255,46 @@ export class EntitlementService {
         ends_at: "desc",
       },
     });
+
+    // Check for standard active subscription (not in grace period)
+    const standardActiveSub = candidateSubs.find(
+      (s) => (s.status === "active" || s.status === "cancel_at_period_end") && new Date(s.ends_at) > now
+    );
+
+    // Check for grace period subscription
+    const graceSub = candidateSubs.find((s) => s.status === "grace_period");
+    let isGraceActive = false;
+    let isGraceExpired = false;
+
+    if (graceSub) {
+      const graceEnd = graceSub.grace_period_end
+        ? new Date(graceSub.grace_period_end)
+        : new Date(new Date(graceSub.ends_at).getTime() + 24 * 60 * 60 * 1000);
+      if (graceEnd > now) {
+        isGraceActive = true;
+      } else {
+        isGraceExpired = true;
+      }
+    }
+
+    const activeSub = standardActiveSub || (isGraceActive ? graceSub : null);
+
+    // If grace period has explicitly expired and no other active subscription covers the user:
+    if (!activeSub && isGraceExpired && graceSub) {
+      return {
+        isAuthorized: false,
+        accessType: "NONE",
+        role,
+        userId,
+        canAttemptMock: false,
+        canAttemptQuiz: false,
+        canAttemptAssessment: false,
+        isLocked: true,
+        lockedReason: "grace_period_expired",
+        rejectionReasonCode: "GRACE_PERIOD_EXPIRED",
+        rejectionMessage: "Subscription Payment Required: Your 24-hour billing grace period has expired. Please complete your payment to restore access.",
+      };
+    }
 
     if (activeSub && activeSub.subscription_plans) {
       const plan = activeSub.subscription_plans;
@@ -201,6 +343,12 @@ export class EntitlementService {
         }
       }
 
+      const isGrace = activeSub.status === "grace_period";
+      const graceEnd = activeSub.grace_period_end
+        ? new Date(activeSub.grace_period_end)
+        : (isGrace ? new Date(new Date(activeSub.ends_at).getTime() + 24 * 60 * 60 * 1000) : null);
+      const graceRemainingMs = graceEnd && isGrace ? Math.max(0, graceEnd.getTime() - now.getTime()) : null;
+
       return {
         isAuthorized: true,
         accessType: "PAID_SUBSCRIPTION",
@@ -208,6 +356,9 @@ export class EntitlementService {
         userId,
         canAttemptMock: true,
         canAttemptQuiz: true,
+        canAttemptAssessment: true,
+        isLocked: false,
+        lockedReason: null,
         activeSubscription: {
           subscriptionId: activeSub.id,
           planId: plan.id,
@@ -219,6 +370,12 @@ export class EntitlementService {
           status: activeSub.status,
           permissions: (plan.permissions as Record<string, any>) || {},
           expertPermissions,
+          isGracePeriod: isGrace,
+          gracePeriodEnd: graceEnd ? graceEnd.toISOString() : null,
+          graceRemainingMs,
+          warningMessage: isGrace
+            ? "Payment Failed — Your Access Is Temporarily Active. Please complete payment before your 24-hour grace period expires."
+            : null,
         },
       };
     }
@@ -322,6 +479,9 @@ export class EntitlementService {
         userId,
         canAttemptMock: false,
         canAttemptQuiz: false,
+        canAttemptAssessment: false,
+        isLocked: true,
+        lockedReason: "time_expired",
         rejectionReasonCode: "TRIAL_TIME_EXPIRED",
         rejectionMessage: "Your free trial period has expired. Please upgrade to a paid subscription to continue practicing.",
         trial: {
@@ -355,6 +515,9 @@ export class EntitlementService {
         userId,
         canAttemptMock: false,
         canAttemptQuiz: false,
+        canAttemptAssessment: false,
+        isLocked: true,
+        lockedReason: "quota_exhausted",
         rejectionReasonCode: "TRIAL_QUOTA_LOCKED",
         rejectionMessage: "Your trial quota has been exhausted. Under trial policy, completing all mock or quiz attempts locks the trial. Please upgrade to a paid plan.",
         trial: {
@@ -390,6 +553,9 @@ export class EntitlementService {
         userId,
         canAttemptMock: false,
         canAttemptQuiz,
+        canAttemptAssessment: canAttemptQuiz,
+        isLocked: true,
+        lockedReason: "mock_quota_exhausted",
         rejectionReasonCode: "TRIAL_QUOTA_LOCKED",
         rejectionMessage: "You have exhausted your trial Mock quota.",
       };
@@ -403,6 +569,9 @@ export class EntitlementService {
         userId,
         canAttemptMock,
         canAttemptQuiz: false,
+        canAttemptAssessment: canAttemptMock,
+        isLocked: true,
+        lockedReason: "quiz_quota_exhausted",
         rejectionReasonCode: "TRIAL_QUOTA_LOCKED",
         rejectionMessage: "You have exhausted your trial Quiz quota.",
       };
@@ -415,6 +584,9 @@ export class EntitlementService {
       userId,
       canAttemptMock,
       canAttemptQuiz,
+      canAttemptAssessment: canAttemptMock || canAttemptQuiz,
+      isLocked: false,
+      lockedReason: null,
       trial: {
         trialId: userTrial.id,
         policyRevisionId: revision.id,
@@ -432,6 +604,221 @@ export class EntitlementService {
         isTimeExpired: false,
         lockedReason: null,
       },
+    };
+  }
+
+  /**
+   * Authoritative replacement for legacy getSubscriptionEntitlement.
+   * Derives entitlement strictly from resolveEntitlement and DB state without hardcoded 14-day calculations.
+   */
+  static async getAuthoritativeSubscriptionEntitlement(userId: string): Promise<{
+    state: "FREE" | "FREE_TRIAL" | "ACTIVE" | "CANCELLED" | "SUSPENDED" | "EXPIRED" | "PENDING" | "PAYMENT_FAILED" | "GRACE_PERIOD";
+    hasPremiumAccess: boolean;
+    canPurchase: boolean;
+    canUpgrade: boolean;
+    canRenew: boolean;
+    remainingDays: number;
+    startsAt: string | null;
+    endsAt: string | null;
+    plan: any | null;
+    cancellationScheduled: boolean;
+    suspended: boolean;
+    trial: boolean;
+    trialDaysRemaining: number;
+    isLocked?: boolean;
+    lockedReason?: string | null;
+    gracePeriodEnd?: string | null;
+    warningMessage?: string | null;
+  }> {
+    const prisma = getPrismaClient();
+    const now = new Date();
+
+    // 1. Resolve role from user_roles
+    const roleRecord = await prisma.user_roles.findFirst({
+      where: { user_id: userId },
+      orderBy: { is_primary: "desc" },
+      include: { roles: true },
+    }).catch(() => null);
+    const role = (roleRecord?.roles?.code || "student").toLowerCase() as "student" | "aspirant" | "expert" | "admin";
+
+    // 2. Fetch authoritative entitlement
+    const entitlement = await this.resolveEntitlement(userId, role);
+
+    // 3. Fetch current user subscription if any
+    const currentSub = await prisma.user_subscriptions.findFirst({
+      where: { user_id: userId },
+      include: { subscription_plans: true },
+      orderBy: { created_at: "desc" },
+    }).catch(() => null);
+
+    if (entitlement.accessType === "PAID_SUBSCRIPTION" && entitlement.activeSubscription) {
+      const endsAtDate = new Date(entitlement.activeSubscription.endsAt);
+      const remainingDays = Math.max(0, Math.ceil((endsAtDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
+      const cancellationScheduled = entitlement.activeSubscription.status === "cancel_at_period_end";
+      const isGrace = Boolean(entitlement.activeSubscription.isGracePeriod);
+
+      return {
+        state: isGrace ? "GRACE_PERIOD" : "ACTIVE",
+        hasPremiumAccess: true,
+        canPurchase: isGrace,
+        canUpgrade: true,
+        canRenew: isGrace || remainingDays <= 30,
+        remainingDays,
+        startsAt: entitlement.activeSubscription.startsAt,
+        endsAt: entitlement.activeSubscription.endsAt,
+        plan: currentSub?.subscription_plans || null,
+        cancellationScheduled,
+        suspended: false,
+        trial: false,
+        trialDaysRemaining: 0,
+        isLocked: false,
+        lockedReason: null,
+        gracePeriodEnd: entitlement.activeSubscription.gracePeriodEnd || null,
+        warningMessage: entitlement.activeSubscription.warningMessage || null,
+      };
+    }
+
+    if (entitlement.rejectionReasonCode === "GRACE_PERIOD_EXPIRED") {
+      return {
+        state: "PAYMENT_FAILED",
+        hasPremiumAccess: false,
+        canPurchase: true,
+        canUpgrade: false,
+        canRenew: true,
+        remainingDays: 0,
+        startsAt: currentSub?.starts_at?.toISOString() || null,
+        endsAt: currentSub?.ends_at?.toISOString() || null,
+        plan: currentSub?.subscription_plans || null,
+        cancellationScheduled: false,
+        suspended: false,
+        trial: false,
+        trialDaysRemaining: 0,
+        isLocked: true,
+        lockedReason: "grace_period_expired",
+      };
+    }
+
+    if (currentSub?.status === "suspended") {
+      return {
+        state: "SUSPENDED",
+        hasPremiumAccess: false,
+        canPurchase: false,
+        canUpgrade: false,
+        canRenew: false,
+        remainingDays: 0,
+        startsAt: currentSub.starts_at?.toISOString() || null,
+        endsAt: currentSub.ends_at?.toISOString() || null,
+        plan: currentSub.subscription_plans || null,
+        cancellationScheduled: false,
+        suspended: true,
+        trial: false,
+        trialDaysRemaining: 0,
+        isLocked: true,
+        lockedReason: "subscription_suspended",
+      };
+    }
+
+    // Trial resolution
+    if (entitlement.trial) {
+      const trial = entitlement.trial;
+      if (trial.status === "expired" || trial.isTimeExpired) {
+        return {
+          state: "EXPIRED",
+          hasPremiumAccess: false,
+          canPurchase: true,
+          canUpgrade: false,
+          canRenew: false,
+          remainingDays: 0,
+          startsAt: trial.startedAt,
+          endsAt: trial.expiresAt,
+          plan: null,
+          cancellationScheduled: false,
+          suspended: false,
+          trial: true,
+          trialDaysRemaining: 0,
+          isLocked: true,
+          lockedReason: trial.lockedReason || "time_expired",
+        };
+      }
+
+      if (trial.status === "locked" || trial.isQuotaLocked) {
+        return {
+          state: "EXPIRED",
+          hasPremiumAccess: false,
+          canPurchase: true,
+          canUpgrade: false,
+          canRenew: false,
+          remainingDays: 0,
+          startsAt: trial.startedAt,
+          endsAt: trial.expiresAt,
+          plan: null,
+          cancellationScheduled: false,
+          suspended: false,
+          trial: true,
+          trialDaysRemaining: 0,
+          isLocked: true,
+          lockedReason: trial.lockedReason || "quota_exhausted",
+        };
+      }
+
+      if (trial.status === "active" && trial.expiresAt) {
+        const trialEnd = new Date(trial.expiresAt);
+        const trialDaysRemaining = Math.max(0, Math.ceil((trialEnd.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
+        return {
+          state: "FREE_TRIAL",
+          hasPremiumAccess: true,
+          canPurchase: true,
+          canUpgrade: false,
+          canRenew: false,
+          remainingDays: trialDaysRemaining,
+          startsAt: trial.startedAt,
+          endsAt: trial.expiresAt,
+          plan: null,
+          cancellationScheduled: false,
+          suspended: false,
+          trial: true,
+          trialDaysRemaining,
+          isLocked: false,
+          lockedReason: null,
+        };
+      }
+
+      // not_started trial
+      return {
+        state: "FREE",
+        hasPremiumAccess: false,
+        canPurchase: true,
+        canUpgrade: false,
+        canRenew: false,
+        remainingDays: 0,
+        startsAt: null,
+        endsAt: null,
+        plan: null,
+        cancellationScheduled: false,
+        suspended: false,
+        trial: false,
+        trialDaysRemaining: 0,
+        isLocked: false,
+        lockedReason: null,
+      };
+    }
+
+    return {
+      state: "FREE",
+      hasPremiumAccess: false,
+      canPurchase: true,
+      canUpgrade: false,
+      canRenew: false,
+      remainingDays: 0,
+      startsAt: null,
+      endsAt: null,
+      plan: null,
+      cancellationScheduled: false,
+      suspended: false,
+      trial: false,
+      trialDaysRemaining: 0,
+      isLocked: !entitlement.isAuthorized,
+      lockedReason: entitlement.rejectionReasonCode || null,
     };
   }
 }

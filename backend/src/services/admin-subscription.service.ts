@@ -8,8 +8,10 @@ import {
   CreateSubscriptionPlanInput,
   UpdateSubscriptionPlanInput,
   PlanLibraryAccessSchema,
+  UpdateMinorSubscriptionPolicyInput,
 } from "../validators/admin-subscription.schema";
-import { ExpertPlanPermissionsSchema } from "./entitlement.service";
+import { ExpertPlanPermissionsSchema, EntitlementService } from "./entitlement.service";
+import { MinorSubscriptionEligibilityService } from "./minor-subscription-eligibility.service";
 
 export interface AdminAuditLogParams {
   actorUserId: string;
@@ -919,6 +921,160 @@ export class AdminSubscriptionService {
       topics,
       resources,
     };
+  }
+
+  // ===========================================================================
+  // MODULE J: USER SUBSCRIPTION LIFECYCLE & BILLING VISIBILITY (PHASE 4)
+  // ===========================================================================
+
+  static async getUserSubscriptionLifecycle(userId: string) {
+    const prisma = getPrismaClient();
+    const now = new Date();
+
+    const [user, roleRecord, sub, payments, auditLogs] = await Promise.all([
+      prisma.public_users.findUnique({
+        where: { id: userId },
+        select: { id: true, email: true, phone: true, account_status: true, created_at: true },
+      }),
+      prisma.user_roles.findFirst({
+        where: { user_id: userId },
+        orderBy: { is_primary: "desc" },
+        include: { roles: true },
+      }),
+      prisma.user_subscriptions.findFirst({
+        where: { user_id: userId },
+        include: { subscription_plans: true },
+        orderBy: { created_at: "desc" },
+      }),
+      prisma.payments.findMany({
+        where: { user_id: userId },
+        orderBy: { created_at: "desc" },
+        take: 20,
+      }),
+      prisma.subscription_audit_logs.findMany({
+        where: { user_id: userId },
+        orderBy: { created_at: "desc" },
+        take: 20,
+      }),
+    ]);
+
+    if (!user) {
+      throw new Error(`User not found: ${userId}`);
+    }
+
+    const role = (roleRecord?.roles?.code || "student").toLowerCase() as "student" | "aspirant" | "expert";
+    const entitlement = await EntitlementService.resolveEntitlement(userId, role);
+    const minorEligibility = (entitlement as any).minorEligibility || await MinorSubscriptionEligibilityService.evaluateUserEligibility({
+      userId,
+      role,
+    });
+
+    const isGraceActive = Boolean(
+      sub?.status === "grace_period" &&
+      sub.grace_period_end &&
+      new Date(sub.grace_period_end).getTime() > now.getTime()
+    );
+
+    const isGraceExpired = Boolean(
+      sub?.status === "grace_period" &&
+      sub.grace_period_end &&
+      new Date(sub.grace_period_end).getTime() <= now.getTime()
+    );
+
+    const lastPayment = payments[0] || null;
+    const retryCount = (lastPayment?.metadata && typeof lastPayment.metadata === "object")
+      ? Number((lastPayment.metadata as any).retry_count) || 0
+      : 0;
+
+    return {
+      userId: user.id,
+      email: user.email,
+      role,
+      accountStatus: user.account_status,
+      hasActiveEntitlement: entitlement.isAuthorized,
+      entitlementAccessType: entitlement.accessType,
+      subscription: sub
+        ? {
+            id: sub.id,
+            planId: sub.plan_id,
+            planName: sub.subscription_plans?.name || "Unknown Plan",
+            planCode: sub.subscription_plans?.code || null,
+            status: sub.status,
+            paymentStatus: sub.payment_status || "pending",
+            startsAt: sub.starts_at.toISOString(),
+            endsAt: sub.ends_at.toISOString(),
+            gracePeriodEnd: sub.grace_period_end ? sub.grace_period_end.toISOString() : null,
+            isGraceActive,
+            isGraceExpired,
+            autoRenew: sub.auto_renew,
+            price: sub.price ? Number(sub.price) : 0,
+            durationType: sub.duration_type,
+          }
+        : null,
+      paymentFailure: (sub?.status === "grace_period" || sub?.payment_status === "failed")
+        ? {
+            isFailed: true,
+            reason: (lastPayment?.metadata as any)?.failure_reason || "Payment declined by gateway",
+            failedAt: (lastPayment?.metadata as any)?.failed_at || lastPayment?.created_at?.toISOString() || null,
+            retryCount,
+          }
+        : null,
+      recoveryState: {
+        isRecovered: Boolean(sub?.status === "active" && sub?.payment_status === "paid" && lastPayment?.status === "paid"),
+        lastPaidAt: lastPayment?.paid_at?.toISOString() || null,
+      },
+      recentPayments: payments.map((p) => ({
+        id: p.id,
+        amount: Number(p.amount),
+        currency: p.currency,
+        status: p.status,
+        gateway: p.gateway,
+        gatewayOrderId: p.gateway_order_id,
+        gatewayPaymentId: p.gateway_payment_id,
+        paymentMethod: p.payment_method,
+        createdAt: p.created_at.toISOString(),
+        paidAt: p.paid_at ? p.paid_at.toISOString() : null,
+      })),
+      recentAuditLogs: auditLogs.map((l) => ({
+        id: l.id,
+        action: l.action,
+        details: l.details,
+        createdAt: l.created_at.toISOString(),
+      })),
+      minorEligibility,
+    };
+  }
+
+  // ===========================================================================
+  // MODULE G: MINOR SUBSCRIPTION & GUARDIAN POLICY (Phase 7)
+  // ===========================================================================
+
+  static async getMinorPolicy() {
+    return MinorSubscriptionEligibilityService.getPolicy();
+  }
+
+  static async updateMinorPolicy(
+    input: UpdateMinorSubscriptionPolicyInput,
+    adminUserId: string,
+    metadata?: { ipAddress?: string; userAgent?: string; reason?: string }
+  ) {
+    const beforePolicy = await MinorSubscriptionEligibilityService.getPolicy();
+    const updatedPolicy = await MinorSubscriptionEligibilityService.updatePolicy(input, adminUserId);
+
+    const prisma = getPrismaClient();
+    await this.recordAuditLog(prisma, {
+      actorUserId: adminUserId,
+      action: "UPDATE_MINOR_SUBSCRIPTION_POLICY",
+      resourceType: "minor_subscription_policies",
+      resourceId: null,
+      beforeData: beforePolicy,
+      afterData: updatedPolicy,
+      reason: metadata?.reason || "Admin updated minor subscription eligibility policy",
+      ipAddress: metadata?.ipAddress,
+      userAgent: metadata?.userAgent,
+    });
+
+    return updatedPolicy;
   }
 }
 

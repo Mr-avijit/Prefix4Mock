@@ -619,6 +619,15 @@ export default function UserSubscriptionPortal({
           {/* ACTIVE PAID SUBSCRIPTION DETAILS & AUTO-RENEWAL MANAGEMENT */}
           {details?.isPaidActive && details?.userSub && (
             <div className="p-6 rounded-2xl bg-card border border-border shadow-xs space-y-4">
+              {details.grace?.isActive && (
+                <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-300 flex items-start gap-3">
+                  <AlertTriangle className="w-5 h-5 shrink-0 text-amber-500 mt-0.5" />
+                  <div className="text-xs space-y-1">
+                    <p className="font-bold">Billing Grace Period Active ({details.grace.remainingHours}h remaining)</p>
+                    <p className="text-muted-foreground">{details.grace.warningMessage}</p>
+                  </div>
+                </div>
+              )}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center font-black">

@@ -10,6 +10,7 @@ import { SessionService } from "../services/session.service";
 import { OtpService } from "../services/otp.service";
 import { PartnerService } from "../services/partner.service";
 import { ReferralService } from "../services/referral.service";
+import { AgeClassificationService } from "../services/age-classification.service";
 import { sendSuccess, sendError } from "../utils/response";
 import { logger } from "../utils/logger";
 import { AuthenticatedRequest, AuthenticatedUser, UserRole } from "../types";
@@ -198,6 +199,12 @@ export class AuthController {
 
         if (userRows.length > 0) {
           const u = userRows[0];
+          const blockedStatuses = ["suspended", "blocked", "rejected", "deleted"];
+          if (u.account_status && blockedStatuses.includes(u.account_status.toLowerCase())) {
+            sendError(res, "Account is suspended or blocked. Please contact support.", 403);
+            return;
+          }
+
           const sessionUser: AuthenticatedUser = {
             id: u.id,
             email: u.email,
@@ -259,6 +266,12 @@ export class AuthController {
       }
 
       const userRow = rpcRows[0];
+
+      const blockedStatuses = ["suspended", "blocked", "rejected", "deleted"];
+      if (userRow.out_account_status && blockedStatuses.includes(userRow.out_account_status.toLowerCase())) {
+        sendError(res, "Account is suspended or blocked. Please contact support.", 403);
+        return;
+      }
 
       // 3. Issue application session
       const sessionUser: AuthenticatedUser = {
@@ -844,11 +857,53 @@ export class AuthController {
         return;
       }
 
-      const sessions = await SessionService.getUserSessions(req.user.id, req.sessionId);
-      sendSuccess(res, { sessions }, "Active sessions retrieved.");
+      const includeHistorical = req.query.include_historical !== "false";
+      const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+
+      const sessions = await SessionService.getUserSessions(req.user.id, req.sessionId, {
+        includeHistorical,
+        limit,
+      });
+
+      const devices = sessions.filter((s) => s.status === "ACTIVE" && !s.isRevoked);
+
+      sendSuccess(
+        res,
+        {
+          sessions,
+          devices,
+          loginHistory: sessions,
+        },
+        "Sessions retrieved successfully."
+      );
     } catch (err: any) {
       logger.error("[listSessions] Error:", err.message || err);
       sendError(res, "Failed to list sessions.", 500);
+    }
+  }
+
+  /**
+   * DELETE /api/auth/sessions/other
+   * Atomically revokes all active sessions for the authenticated user EXCEPT the current session.
+   * Safe against cross-user IDOR because it filters strictly by req.user.id.
+   */
+  static async revokeOtherSessions(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized.", 401);
+        return;
+      }
+
+      await SessionService.revokeAllUserSessions(
+        req.user.id,
+        req.sessionId,
+        "user_revoked_other_sessions"
+      );
+
+      sendSuccess(res, null, "All other sessions revoked successfully.");
+    } catch (err: any) {
+      logger.error("[revokeOtherSessions] Error:", err.message || err);
+      sendError(res, "Failed to revoke other sessions.", 500);
     }
   }
 
@@ -1015,6 +1070,17 @@ export class AuthController {
 
       const roleCode = role === "expert" ? "expert" : role === "aspirant" ? "aspirant" : "student";
 
+      // Validate Date of Birth if provided (Phase 5)
+      let formattedDob: string | null = null;
+      if (dob !== undefined && dob !== null && dob !== "") {
+        const dobValidation = AgeClassificationService.validateDateOfBirth(dob);
+        if (!dobValidation.isValid) {
+          sendError(res, dobValidation.error || "Invalid date of birth provided.", 400);
+          return;
+        }
+        formattedDob = dobValidation.formattedDate;
+      }
+
       // Execute hardened public.create_platform_account atomically via pg.Pool
       const { rows } = await query<{ result: any }>(
         `SELECT public.create_platform_account($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) AS result`,
@@ -1027,7 +1093,7 @@ export class AuthController {
           lastName,
           displayName,
           gender || null,
-          dob || null,
+          formattedDob || null,
           JSON.stringify(addressData),
           addressData.district || null,
           addressData.state || null,
@@ -1080,6 +1146,8 @@ export class AuthController {
         }
       }
 
+      const ageMetadata = AgeClassificationService.calculateAge(formattedDob);
+
       sendSuccess(
         res,
         {
@@ -1089,6 +1157,8 @@ export class AuthController {
             token: sessionResult.accessToken,
             expiresAt: sessionResult.expiresAt,
           },
+          ageMetadata,
+          age_metadata: ageMetadata,
         },
         "Registration submitted successfully. Pending administrative review."
       );

@@ -206,6 +206,14 @@ export default function EditStudentProfileModal({
       return;
     }
 
+    if (dob) {
+      const today = new Date().toISOString().split("T")[0];
+      if (dob > today) {
+        toast.error("Date of birth cannot be in the future");
+        return;
+      }
+    }
+
     setIsSaving(true);
     try {
       const res = await fetch("/api/profile", {
@@ -383,6 +391,7 @@ export default function EditStudentProfileModal({
                   <input
                     type="date"
                     value={dob}
+                    max={new Date().toISOString().split("T")[0]}
                     onChange={(e) => setDob(e.target.value)}
                     className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-semibold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-indigo-500 transition-colors"
                   />

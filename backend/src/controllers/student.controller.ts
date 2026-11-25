@@ -2,6 +2,8 @@ import { Response } from "express";
 import { query } from "../config/db";
 import { getAdminClient } from "../config/supabase";
 import { SubscriptionService } from "../services/subscription.service";
+import { EntitlementService } from "../services/entitlement.service";
+import { QuotaManager } from "../services/quota-manager.service";
 import { QuizKeyService } from "../services/quiz-key.service";
 import { AuthenticatedRequest } from "../types";
 import { sendSuccess, sendError } from "../utils/response";
@@ -822,6 +824,27 @@ export class StudentController {
         return;
       }
 
+      if (userRole !== "admin") {
+        const entitlement = await EntitlementService.resolveEntitlement(
+          req.user.id,
+          userRole,
+          mockId,
+          (mock.session_type as "mock" | "quiz") || "mock"
+        );
+
+        if (!entitlement.isAuthorized) {
+          res.status(402).json({
+            success: false,
+            error: entitlement.rejectionMessage || "Active subscription or valid trial required to register.",
+            code: entitlement.rejectionReasonCode,
+            isLocked: true,
+            trialExpired: entitlement.rejectionReasonCode === "TRIAL_TIME_EXPIRED",
+            quotaExhausted: entitlement.rejectionReasonCode === "TRIAL_QUOTA_LOCKED",
+          });
+          return;
+        }
+      }
+
       if (!["scheduled", "live"].includes(mock.status)) {
         sendError(res, "Registration is not available for this session status", 400);
         return;
@@ -962,16 +985,34 @@ export class StudentController {
         }
       }
 
-      // 3. Subscription check: Only required for private / premium sessions
-      if (mock.visibility === "private") {
-        let entitlement = null;
-        try {
-          entitlement = await SubscriptionService.getSubscriptionEntitlement(req.user.id);
-        } catch (e: any) {
-          logger.error("[startMock] Entitlement check failed:", e.message);
-        }
-        if (!entitlement || !entitlement.hasPremiumAccess) {
-          sendError(res, "You must have an active subscription or free trial to attempt mock exams.", 402);
+      // 3. Authoritative Entitlement Check (Trial & Subscription)
+      if (userRole !== "admin") {
+        const entitlement = await EntitlementService.resolveEntitlement(
+          req.user.id,
+          userRole,
+          mockId,
+          (mock.session_type as "mock" | "quiz") || "mock"
+        );
+        if (!entitlement.isAuthorized) {
+          const isMinorRestriction =
+            entitlement.rejectionReasonCode === "GUARDIAN_CONSENT_REQUIRED" ||
+            entitlement.rejectionReasonCode === "GUARDIAN_CONSENT_DECLINED" ||
+            entitlement.rejectionReasonCode === "GUARDIAN_CONSENT_REVOKED" ||
+            entitlement.rejectionReasonCode === "GUARDIAN_CONSENT_PENDING" ||
+            entitlement.rejectionReasonCode === "DOB_REQUIRED";
+
+          const statusCode = isMinorRestriction ? 403 : 402;
+          res.status(statusCode).json({
+            success: false,
+            error: entitlement.rejectionMessage || "You must have an active subscription or free trial to attempt mock exams.",
+            code: entitlement.rejectionReasonCode,
+            isLocked: true,
+            lockReason: entitlement.lockedReason || entitlement.rejectionReasonCode,
+            trialExpired: entitlement.rejectionReasonCode === "TRIAL_TIME_EXPIRED",
+            quotaExhausted: entitlement.rejectionReasonCode === "TRIAL_QUOTA_LOCKED",
+            ageClassification: (entitlement as any).minorEligibility?.ageClassification,
+            guardianWorkflowStatus: (entitlement as any).minorEligibility?.guardianWorkflowStatus,
+          });
           return;
         }
       }
@@ -1024,6 +1065,21 @@ export class StudentController {
       if (insertErr || !newSession) {
         sendError(res, "Failed to initialize test session", 500);
         return;
+      }
+
+      // Record assessment attempt and deduct trial quota if on trial
+      if (userRole !== "admin") {
+        try {
+          await QuotaManager.startAssessmentAttempt(
+            req.user.id,
+            userRole,
+            mockId,
+            (mock.session_type as "mock" | "quiz") || "mock",
+            { sessionId: newSession.id }
+          );
+        } catch (quotaErr: any) {
+          logger.warn(`[startMock] Quota attempt recording error: ${quotaErr.message}`);
+        }
       }
 
       sendSuccess(res, { session: newSession }, "Session started successfully");
@@ -2044,15 +2100,36 @@ export class StudentController {
       }
       const adminClient = getAdminClient();
 
-      let entitlement = null;
-      try {
-        entitlement = await SubscriptionService.getSubscriptionEntitlement(req.user.id);
-      } catch (e: any) {
-        logger.error("[createOpenMockSession] Entitlement error:", e.message);
-      }
-      if (!entitlement || !entitlement.hasPremiumAccess) {
-        sendError(res, "You must have an active subscription or free trial to attempt mock exams.", 402);
-        return;
+      const userRole = (req.user?.role as any) || "student";
+      if (userRole !== "admin") {
+        const entitlement = await EntitlementService.resolveEntitlement(
+          req.user.id,
+          userRole,
+          undefined,
+          "mock"
+        );
+        if (!entitlement.isAuthorized) {
+          const isMinorRestriction =
+            entitlement.rejectionReasonCode === "GUARDIAN_CONSENT_REQUIRED" ||
+            entitlement.rejectionReasonCode === "GUARDIAN_CONSENT_DECLINED" ||
+            entitlement.rejectionReasonCode === "GUARDIAN_CONSENT_REVOKED" ||
+            entitlement.rejectionReasonCode === "GUARDIAN_CONSENT_PENDING" ||
+            entitlement.rejectionReasonCode === "DOB_REQUIRED";
+
+          const statusCode = isMinorRestriction ? 403 : 402;
+          res.status(statusCode).json({
+            success: false,
+            error: entitlement.rejectionMessage || "You must have an active subscription or free trial to attempt mock exams.",
+            code: entitlement.rejectionReasonCode,
+            isLocked: true,
+            lockReason: entitlement.lockedReason || entitlement.rejectionReasonCode,
+            trialExpired: entitlement.rejectionReasonCode === "TRIAL_TIME_EXPIRED",
+            quotaExhausted: entitlement.rejectionReasonCode === "TRIAL_QUOTA_LOCKED",
+            ageClassification: (entitlement as any).minorEligibility?.ageClassification,
+            guardianWorkflowStatus: (entitlement as any).minorEligibility?.guardianWorkflowStatus,
+          });
+          return;
+        }
       }
 
       // Check duplicate
@@ -2173,6 +2250,38 @@ export class StudentController {
         return;
       }
 
+      const userRole = (req.user?.role as any) || "student";
+      if (userRole !== "admin") {
+        const entitlement = await EntitlementService.resolveEntitlement(
+          req.user.id,
+          userRole,
+          undefined,
+          "mock"
+        );
+        if (!entitlement.isAuthorized) {
+          const isMinorRestriction =
+            entitlement.rejectionReasonCode === "GUARDIAN_CONSENT_REQUIRED" ||
+            entitlement.rejectionReasonCode === "GUARDIAN_CONSENT_DECLINED" ||
+            entitlement.rejectionReasonCode === "GUARDIAN_CONSENT_REVOKED" ||
+            entitlement.rejectionReasonCode === "GUARDIAN_CONSENT_PENDING" ||
+            entitlement.rejectionReasonCode === "DOB_REQUIRED";
+
+          const statusCode = isMinorRestriction ? 403 : 402;
+          res.status(statusCode).json({
+            success: false,
+            error: entitlement.rejectionMessage || "You must have an active subscription or free trial to attempt mock exams.",
+            code: entitlement.rejectionReasonCode,
+            isLocked: true,
+            lockReason: entitlement.lockedReason || entitlement.rejectionReasonCode,
+            trialExpired: entitlement.rejectionReasonCode === "TRIAL_TIME_EXPIRED",
+            quotaExhausted: entitlement.rejectionReasonCode === "TRIAL_QUOTA_LOCKED",
+            ageClassification: (entitlement as any).minorEligibility?.ageClassification,
+            guardianWorkflowStatus: (entitlement as any).minorEligibility?.guardianWorkflowStatus,
+          });
+          return;
+        }
+      }
+
       // Fetch config
       const { data: configSetting } = await adminClient
         .from("system_settings")
@@ -2221,6 +2330,20 @@ export class StudentController {
         question_ids: qIds,
         wizard_status: "completed",
       }).eq("id", sessionId);
+
+      if (userRole !== "admin") {
+        try {
+          await QuotaManager.startAssessmentAttempt(
+            req.user.id,
+            userRole,
+            null,
+            "mock",
+            { sessionId }
+          );
+        } catch (quotaErr: any) {
+          logger.warn(`[startOpenMock] Quota attempt recording error: ${quotaErr.message}`);
+        }
+      }
 
       const sanitizedQuestions = questions.map((q) => ({
         id: q.id,

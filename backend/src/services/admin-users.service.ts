@@ -1,6 +1,8 @@
 import crypto from "crypto";
 import { getDbPool, query } from "../config/db";
 import { EmailService } from "./email.service";
+import { AgeClassificationService } from "./age-classification.service";
+import { GuardianVerificationService } from "./guardian-verification.service";
 import { logger } from "../utils/logger";
 
 export interface UserListFilters {
@@ -82,6 +84,8 @@ export interface AdminUserDetails {
   updated_at: string;
   roles: Array<{ id: string; code: string; name: string; is_primary: boolean }>;
   primary_role: string;
+  guardian_workflow?: any;
+  guardianWorkflow?: any;
   profile: {
     first_name: string;
     last_name: string;
@@ -89,6 +93,8 @@ export interface AdminUserDetails {
     avatar_url: string | null;
     gender: string | null;
     date_of_birth: string | null;
+    age_metadata?: any;
+    ageMetadata?: any;
     bio: string | null;
     country: string;
     state: string | null;
@@ -601,7 +607,21 @@ export class AdminUsersService {
         display_name: r.display_name || `${r.first_name || ""} ${r.last_name || ""}`.trim() || r.email.split("@")[0],
         avatar_url: r.avatar_url || null,
         gender: r.gender || null,
-        date_of_birth: r.date_of_birth ? new Date(r.date_of_birth).toISOString().split("T")[0] : null,
+        date_of_birth: AgeClassificationService.formatCalendarDate(r.date_of_birth),
+        age_metadata: {
+          dobProvided: Boolean(r.date_of_birth),
+          ageClassification: AgeClassificationService.calculateAge(r.date_of_birth).classification,
+          age: AgeClassificationService.calculateAge(r.date_of_birth).age,
+          isAdult: AgeClassificationService.calculateAge(r.date_of_birth).isAdult,
+          isMinor: AgeClassificationService.calculateAge(r.date_of_birth).isMinor,
+        },
+        ageMetadata: {
+          dobProvided: Boolean(r.date_of_birth),
+          ageClassification: AgeClassificationService.calculateAge(r.date_of_birth).classification,
+          age: AgeClassificationService.calculateAge(r.date_of_birth).age,
+          isAdult: AgeClassificationService.calculateAge(r.date_of_birth).isAdult,
+          isMinor: AgeClassificationService.calculateAge(r.date_of_birth).isMinor,
+        },
         bio: r.bio || null,
         country: r.country || "India",
         state,
@@ -643,12 +663,14 @@ export class AdminUsersService {
         teaching_languages: Array.isArray(r.teaching_languages)
           ? r.teaching_languages
           : typeof r.teaching_languages === "string"
-          ? [r.teaching_languages]
-          : [],
+            ? [r.teaching_languages]
+            : [],
         experience_years: r.experience_years ? Number(r.experience_years) : null,
         verification_status: r.verification_status || "pending",
         verification_document_url: r.verification_document_url || null,
       } : null,
+      guardian_workflow: await GuardianVerificationService.getWorkflowStatus(userId, r.date_of_birth),
+      guardianWorkflow: await GuardianVerificationService.getWorkflowStatus(userId, r.date_of_birth),
     };
   }
 
@@ -712,6 +734,16 @@ export class AdminUsersService {
         addressLine: data.address_line || null,
       };
 
+      // Validate Date of Birth if provided (Phase 5)
+      let validatedDob: string | null = null;
+      if (data.date_of_birth !== undefined && data.date_of_birth !== null && data.date_of_birth !== "") {
+        const val = AgeClassificationService.validateDateOfBirth(data.date_of_birth);
+        if (!val.isValid) {
+          throw new Error(val.error || "Invalid date of birth");
+        }
+        validatedDob = val.formattedDate;
+      }
+
       await client.query(
         `INSERT INTO public.user_profiles (
           id, user_id, first_name, last_name, display_name, gender, 
@@ -728,7 +760,7 @@ export class AdminUsersService {
           data.last_name?.trim() || "",
           displayName,
           data.gender || null,
-          data.date_of_birth || null,
+          validatedDob,
           data.country || "India",
           data.state || null,
           data.city || null,
@@ -909,6 +941,20 @@ export class AdminUsersService {
 
       const displayName = data.display_name?.trim() || `${data.first_name || ""} ${data.last_name || ""}`.trim() || normalizedEmail.split("@")[0];
 
+      // Validate Date of Birth if provided (Phase 5)
+      let validatedUpdateDob: string | null | undefined = undefined;
+      if (data.date_of_birth !== undefined) {
+        if (data.date_of_birth === null || data.date_of_birth === "") {
+          validatedUpdateDob = null;
+        } else {
+          const val = AgeClassificationService.validateDateOfBirth(data.date_of_birth);
+          if (!val.isValid) {
+            throw new Error(val.error || "Invalid date of birth");
+          }
+          validatedUpdateDob = val.formattedDate;
+        }
+      }
+
       await client.query(
         `UPDATE public.user_profiles
          SET first_name = COALESCE($1, first_name),
@@ -930,7 +976,7 @@ export class AdminUsersService {
           data.last_name !== undefined ? data.last_name : null,
           displayName,
           data.gender !== undefined ? data.gender : null,
-          data.date_of_birth !== undefined ? data.date_of_birth : null,
+          validatedUpdateDob !== undefined ? validatedUpdateDob : null,
           data.avatar_url !== undefined ? data.avatar_url : null,
           data.bio !== undefined ? data.bio : null,
           data.country || "India",
@@ -1014,9 +1060,30 @@ export class AdminUsersService {
             data.specialization !== undefined ? data.specialization : null,
             data.teaching_languages ? JSON.stringify(data.teaching_languages) : null,
             data.experience_years !== undefined ? Number(data.experience_years) : 0,
-            data.verification_status !== undefined ? data.verification_status : "pending",
+            data.verification_status !== undefined
+              ? data.verification_status
+              : (nextStatus === "approved" || nextStatus === "active" ? "verified" : "pending"),
           ]
         );
+      }
+
+      // Synchronize expert_profiles if account status changed
+      if (nextStatus && data.verification_status === undefined) {
+        if (nextStatus === "approved" || nextStatus === "active") {
+          await client.query(
+            `UPDATE public.expert_profiles 
+             SET verification_status = 'verified', updated_at = NOW() 
+             WHERE user_id = $1`,
+            [userId]
+          );
+        } else if (nextStatus === "rejected" || nextStatus === "suspended" || nextStatus === "blocked") {
+          await client.query(
+            `UPDATE public.expert_profiles 
+             SET verification_status = 'rejected', updated_at = NOW() 
+             WHERE user_id = $1`,
+            [userId]
+          );
+        }
       }
 
       // If status changed to suspended or blocked, invalidate all active user sessions immediately
@@ -1112,6 +1179,23 @@ export class AdminUsersService {
         "UPDATE public.users SET account_status = $1, updated_at = NOW() WHERE id = $2",
         [status, userId]
       );
+
+      // Synchronize expert_profiles verification_status if an expert profile exists
+      if (status === "approved" || status === "active") {
+        await client.query(
+          `UPDATE public.expert_profiles 
+           SET verification_status = 'verified', updated_at = NOW() 
+           WHERE user_id = $1`,
+          [userId]
+        );
+      } else if (status === "rejected" || status === "suspended" || status === "blocked") {
+        await client.query(
+          `UPDATE public.expert_profiles 
+           SET verification_status = 'rejected', updated_at = NOW() 
+           WHERE user_id = $1`,
+          [userId]
+        );
+      }
 
       // Invalidate sessions immediately if suspended, blocked, or rejected
       if (status === "suspended" || status === "blocked" || status === "rejected") {

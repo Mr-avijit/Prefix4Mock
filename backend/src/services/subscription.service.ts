@@ -5,6 +5,11 @@ import { CouponService } from './coupon.service';
 import { PaymentAttributionService } from './payment-attribution.service';
 import { RefundReversalService } from './refund-reversal.service';
 import { MathGuard } from './mathguard.service';
+import { EntitlementService } from './entitlement.service';
+import { MinorSubscriptionEligibilityService } from './minor-subscription-eligibility.service';
+import { MockPaymentProvider } from './mock-payment-provider.service';
+import { PaymentLifecycleService } from './payment-lifecycle.service';
+import { PaymentIdempotencyService } from './payment-idempotency.service';
 import crypto from 'crypto';
 
 export interface PlanDuration {
@@ -45,6 +50,153 @@ export interface SubscriptionPlan {
 }
 
 export class SubscriptionService {
+  public static readonly BILLING_GRACE_PERIOD_HOURS = 24;
+  public static readonly BILLING_GRACE_PERIOD_MS = 24 * 60 * 60 * 1000;
+
+  /**
+   * Authoritative Payment Failure Handler.
+   * Starts a deterministic 24-hour billing grace period based on the original qualifying payment failure timestamp.
+   * Idempotent: Repeated webhooks, retries, background jobs, or frontend refreshes NEVER reset the grace period timer.
+   * Out-of-order safe: If payment has already been marked paid/captured, failure event is safely ignored.
+   */
+  static async handlePaymentFailure(params: {
+    gatewayOrderId?: string | null;
+    gatewayPaymentId?: string | null;
+    subscriptionId?: string | null;
+    userId?: string | null;
+    failureReason?: string | null;
+    errorCode?: string | null;
+    eventTimestamp?: string | number | Date | null;
+  }): Promise<{
+    success: boolean;
+    subscriptionId?: string;
+    gracePeriodStarted: boolean;
+    gracePeriodEnd?: string;
+    status: string;
+    reason?: string;
+  }> {
+    const supabase = getAdminClient();
+    const now = new Date();
+
+    // 1. Resolve payment record if gatewayOrderId or gatewayPaymentId is provided
+    let pRecord: any = null;
+    if (params.gatewayOrderId) {
+      const { data } = await supabase
+        .from('payments')
+        .select('*')
+        .eq('gateway_order_id', params.gatewayOrderId)
+        .maybeSingle();
+      pRecord = data;
+    } else if (params.gatewayPaymentId) {
+      const { data } = await supabase
+        .from('payments')
+        .select('*')
+        .eq('gateway_payment_id', params.gatewayPaymentId)
+        .maybeSingle();
+      pRecord = data;
+    }
+
+    // 2. Out-of-order check: If payment was already paid or captured, do NOT downgrade subscription!
+    if (pRecord && (pRecord.status === 'paid' || pRecord.status === 'captured')) {
+      return {
+        success: true,
+        subscriptionId: pRecord.subscription_id,
+        gracePeriodStarted: false,
+        status: 'ignored_already_paid',
+        reason: 'Payment was already confirmed as paid/captured. Failure event ignored to prevent race downgrade.',
+      };
+    }
+
+    // 3. Resolve target subscription
+    const targetSubId = pRecord?.subscription_id || params.subscriptionId;
+    let targetUserId = pRecord?.user_id || params.userId;
+
+    let sub: any = null;
+    if (targetSubId) {
+      const { data } = await supabase
+        .from('user_subscriptions')
+        .select('*, subscription_plans(*)')
+        .eq('id', targetSubId)
+        .maybeSingle();
+      sub = data;
+      if (sub && !targetUserId) {
+        targetUserId = sub.user_id;
+      }
+    }
+
+    // 4. Update payments table if record found
+    if (pRecord) {
+      const existingMeta = (pRecord.metadata && typeof pRecord.metadata === 'object') ? pRecord.metadata : {};
+      const retryCount = (Number(existingMeta.retry_count) || 0) + 1;
+      await supabase
+        .from('payments')
+        .update({
+          status: 'failed',
+          metadata: {
+            ...existingMeta,
+            failure_reason: params.failureReason || 'Payment declined by gateway',
+            error_code: params.errorCode || null,
+            failed_at: now.toISOString(),
+            retry_count: retryCount,
+            last_retry_at: now.toISOString(),
+          },
+          updated_at: now.toISOString(),
+        })
+        .eq('id', pRecord.id);
+    }
+
+    if (!sub) {
+      return {
+        success: true,
+        gracePeriodStarted: false,
+        status: 'payment_failed_no_subscription',
+        reason: 'Payment failure recorded, but no associated subscription found.',
+      };
+    }
+
+    // 5. Authoritative Failure Timestamp & 24-Hour Grace Period Calculation
+    const failureTime = params.eventTimestamp ? new Date(params.eventTimestamp) : now;
+    let gracePeriodEnd: Date;
+    let gracePeriodStarted = false;
+
+    // CRITICAL TIMESTAMP RULE: If subscription is ALREADY in grace_period and has a grace_period_end,
+    // NEVER extend or reset the timer!
+    if (sub.status === 'grace_period' && sub.grace_period_end) {
+      gracePeriodEnd = new Date(sub.grace_period_end);
+      gracePeriodStarted = false;
+    } else {
+      gracePeriodEnd = new Date(failureTime.getTime() + this.BILLING_GRACE_PERIOD_MS);
+      gracePeriodStarted = true;
+    }
+
+    // 6. Persist subscription grace state
+    await supabase
+      .from('user_subscriptions')
+      .update({
+        status: 'grace_period',
+        payment_status: 'failed',
+        grace_period_end: gracePeriodEnd.toISOString(),
+        updated_at: now.toISOString(),
+      })
+      .eq('id', sub.id);
+
+    // 7. Insert audit log
+    await supabase.from('subscription_audit_logs').insert({
+      user_id: targetUserId,
+      subscription_id: sub.id,
+      action: gracePeriodStarted ? 'billing_grace_period_started' : 'billing_grace_period_retained',
+      details: `Payment failure recorded. 24-hour grace period ${gracePeriodStarted ? 'started' : 'retained'}. Deadline: ${gracePeriodEnd.toISOString()}. Failure reason: ${params.failureReason || 'Declined'}.`,
+    });
+
+    return {
+      success: true,
+      subscriptionId: sub.id,
+      gracePeriodStarted,
+      gracePeriodEnd: gracePeriodEnd.toISOString(),
+      status: 'grace_period',
+    };
+  }
+
   /**
    * Fetch active subscription settings.
    */
@@ -93,171 +245,11 @@ export class SubscriptionService {
 
   /**
    * Get user's active subscription entitlement.
+   * Authoritatively delegates to EntitlementService to guarantee zero conflicting entitlement logic
+   * and eliminates legacy hardcoded 14-day calculations.
    */
-  static async getSubscriptionEntitlement(userId: string): Promise<{
-    state: 'FREE' | 'FREE_TRIAL' | 'ACTIVE' | 'CANCELLED' | 'SUSPENDED' | 'EXPIRED' | 'PENDING' | 'PAYMENT_FAILED';
-    hasPremiumAccess: boolean;
-    canPurchase: boolean;
-    canUpgrade: boolean;
-    canRenew: boolean;
-    remainingDays: number;
-    startsAt: string | null;
-    endsAt: string | null;
-    plan: any | null;
-    cancellationScheduled: boolean;
-    suspended: boolean;
-    trial: boolean;
-    trialDaysRemaining: number;
-  }> {
-    const db = getAdminClient();
-    const now = new Date();
-
-    // 1. Fetch user profile registration date
-    const { data: userRec } = await db
-      .from('users')
-      .select('created_at')
-      .eq('id', userId)
-      .single();
-
-    const userCreatedAt = userRec?.created_at ? new Date(userRec.created_at) : now;
-
-    // 2. Fetch user's subscriptions sorted by creation date (newest first)
-    const { data: subs } = await db
-      .from('user_subscriptions')
-      .select('*, plan:subscription_plans(*)')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false });
-
-    // 3. Define trial metadata
-    const trialDaysTotal = 14;
-    const trialEnd = new Date(userCreatedAt.getTime() + trialDaysTotal * 24 * 60 * 60 * 1000);
-    const trialDaysRemaining = Math.max(0, Math.ceil((trialEnd.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
-    const isTrialActive = trialDaysRemaining > 0;
-
-    // 4. Find key subscriptions
-    const activeSub = subs?.find(s => ['active', 'grace_period', 'renewal_pending', 'cancel_at_period_end'].includes(s.status));
-    const suspendedSub = subs?.find(s => s.status === 'suspended');
-    const cancelledSub = subs?.find(s => s.status === 'cancelled');
-    const expiredSub = subs?.find(s => s.status === 'expired');
-    const pendingSub = subs?.find(s => s.status === 'pending');
-
-    // Default FREE status payload
-    let state: 'FREE' | 'FREE_TRIAL' | 'ACTIVE' | 'CANCELLED' | 'SUSPENDED' | 'EXPIRED' | 'PENDING' | 'PAYMENT_FAILED' = 'FREE';
-    let hasPremiumAccess = false;
-    let canPurchase = true;
-    let canUpgrade = false;
-    let canRenew = false;
-    let remainingDays = 0;
-    let endsAt: string | null = null;
-    let startsAt: string | null = null;
-    let plan: any | null = null;
-    let cancellationScheduled = false;
-
-    if (activeSub) {
-      const ends = activeSub.ends_at ? new Date(activeSub.ends_at) : null;
-      if (ends && ends < now) {
-        // Naturally expired (prevent access leak if cron hasn't updated status to expired yet)
-        state = 'EXPIRED';
-        hasPremiumAccess = false;
-        canPurchase = true;
-        endsAt = activeSub.ends_at;
-        startsAt = activeSub.starts_at;
-        plan = activeSub.plan;
-      } else {
-        state = 'ACTIVE';
-        hasPremiumAccess = true;
-        canPurchase = false;
-        endsAt = activeSub.ends_at;
-        startsAt = activeSub.starts_at;
-        plan = activeSub.plan;
-        cancellationScheduled = !!(activeSub.cancel_at_period_end || activeSub.status === 'cancel_at_period_end');
-        
-        if (ends) {
-          remainingDays = Math.max(0, Math.ceil((ends.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
-        } else {
-          remainingDays = 99999; // Lifetime representation
-        }
-        
-        // Upgrade & Renewal options
-        canUpgrade = (activeSub.duration_type !== 'lifetime');
-        if (remainingDays <= 30 && activeSub.duration_type !== 'lifetime') {
-          canRenew = true;
-        }
-      }
-    } else if (suspendedSub) {
-      const ends = suspendedSub.ends_at ? new Date(suspendedSub.ends_at) : null;
-      if (ends && ends < now) {
-        // Suspended plan's original period has expired -> transition to expired
-        state = 'EXPIRED';
-        hasPremiumAccess = false;
-        canPurchase = true;
-        endsAt = suspendedSub.ends_at;
-        startsAt = suspendedSub.starts_at;
-        plan = suspendedSub.plan;
-      } else {
-        state = 'SUSPENDED';
-        hasPremiumAccess = false;
-        canPurchase = false; // Block duplicate checkout while suspended
-        endsAt = suspendedSub.ends_at;
-        startsAt = suspendedSub.starts_at;
-        plan = suspendedSub.plan;
-        if (ends) {
-          remainingDays = Math.max(0, Math.ceil((ends.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
-        }
-      }
-    } else if (cancelledSub) {
-      state = 'CANCELLED';
-      hasPremiumAccess = false;
-      canPurchase = true; // Can purchase after immediate cancellation
-      endsAt = cancelledSub.ends_at;
-      startsAt = cancelledSub.starts_at;
-      plan = cancelledSub.plan;
-    } else if (expiredSub) {
-      state = 'EXPIRED';
-      hasPremiumAccess = false;
-      canPurchase = true;
-      endsAt = expiredSub.ends_at;
-      startsAt = expiredSub.starts_at;
-      plan = expiredSub.plan;
-    } else if (pendingSub) {
-      state = 'PENDING';
-      hasPremiumAccess = false;
-      canPurchase = true;
-      endsAt = pendingSub.ends_at;
-      startsAt = pendingSub.starts_at;
-      plan = pendingSub.plan;
-    } else {
-      // Fallback to Free Trial if eligible
-      if (isTrialActive) {
-        state = 'FREE_TRIAL';
-        hasPremiumAccess = true;
-        canPurchase = true;
-        remainingDays = trialDaysRemaining;
-        endsAt = trialEnd.toISOString();
-        startsAt = userCreatedAt.toISOString();
-      } else {
-        state = 'EXPIRED'; // Trial expired
-        hasPremiumAccess = false;
-        canPurchase = true;
-        remainingDays = 0;
-      }
-    }
-
-    return {
-      state,
-      hasPremiumAccess,
-      canPurchase,
-      canUpgrade,
-      canRenew,
-      remainingDays,
-      startsAt,
-      endsAt,
-      plan,
-      cancellationScheduled,
-      suspended: state === 'SUSPENDED',
-      trial: state === 'FREE_TRIAL',
-      trialDaysRemaining
-    };
+  static async getSubscriptionEntitlement(userId: string) {
+    return EntitlementService.getAuthoritativeSubscriptionEntitlement(userId);
   }
 
   /**
@@ -353,9 +345,58 @@ export class SubscriptionService {
     couponCode?: string;
     autoRenew?: boolean;
     ipAddress?: string;
+    idempotencyKey?: string;
+    provider?: 'mock' | 'razorpay';
   }) {
     const supabase = getAdminClient();
-    const { userId, planId, durationType, couponCode, autoRenew = false, ipAddress } = params;
+    const { userId, planId, durationType, couponCode, autoRenew = false, ipAddress, idempotencyKey, provider } = params;
+
+    // 0. Phase 7: Server-Authoritative Minor Subscription & Guardian Consent Check
+    const eligibility = await MinorSubscriptionEligibilityService.evaluateCheckoutEligibility(userId);
+    if (!eligibility.canCheckout) {
+      return {
+        success: false,
+        code: eligibility.restrictionCode || 'GUARDIAN_CONSENT_REQUIRED',
+        message: eligibility.restrictionMessage || 'Guardian authorization is required before checkout.',
+        ageClassification: eligibility.ageClassification,
+        guardianWorkflowStatus: eligibility.guardianWorkflowStatus,
+      };
+    }
+
+    // 0.1 Phase 8: Idempotency Reservation
+    if (idempotencyKey) {
+      const idemp = await PaymentIdempotencyService.reserve({
+        key: idempotencyKey,
+        resourceType: 'checkout_order',
+        payload: {
+          userId,
+          planId,
+          durationType,
+          couponCode,
+          autoRenew
+        }
+      });
+
+      if (!idemp.canProceed) {
+        if (idemp.isDuplicate && idemp.cachedResponse) {
+          return idemp.cachedResponse;
+        }
+        if (idemp.isConcurrent) {
+          return {
+            success: false,
+            code: 'CONCURRENT_REQUEST_IN_PROGRESS',
+            message: 'A checkout order for this request is currently being generated.'
+          };
+        }
+        if (idemp.code === 'IDEMPOTENCY_KEY_MISMATCH') {
+          return {
+            success: false,
+            code: 'IDEMPOTENCY_KEY_MISMATCH',
+            message: 'Idempotency key was reused with different parameters.'
+          };
+        }
+      }
+    }
 
     // 1. Fetch Plan & Durations
     const { data: plan } = await supabase
@@ -762,6 +803,137 @@ export class SubscriptionService {
       }
     }
 
+    // Phase 8: Mock / Provider-Agnostic Order Flow
+    const shouldUseMock = provider === 'mock' ||
+      process.env.PAYMENT_SIMULATION_MODE === 'true' ||
+      !process.env.RAZORPAY_KEY_ID;
+
+    if (shouldUseMock) {
+      try {
+        const mockProvider = new MockPaymentProvider();
+        const amountPaise = Math.round(netPayable * 100);
+
+        const orderResult = await mockProvider.createOrder({
+          userId,
+          planId,
+          planName: plan.name,
+          durationType,
+          amountPaise,
+          currency: 'INR',
+          receipt: `ord_${Date.now()}`,
+          idempotencyKey
+        });
+
+        const startsAt = new Date();
+        let endsAt: Date;
+        if (durationType.toLowerCase() === 'lifetime') {
+          endsAt = new Date(startsAt.getTime() + 100 * 365 * 24 * 60 * 60 * 1000);
+        } else {
+          const daysMap: Record<string, number> = { '1m': 30, '3m': 90, '6m': 180, '12m': 365 };
+          const days = daysMap[durationType.toLowerCase()] || plan.duration_days || 30;
+          endsAt = new Date(startsAt.getTime() + days * 24 * 60 * 60 * 1000);
+        }
+
+        // Insert pending user subscription
+        const { data: newSub, error: subError } = await supabase
+          .from('user_subscriptions')
+          .insert({
+            user_id: userId,
+            plan_id: planId,
+            status: 'pending',
+            starts_at: startsAt.toISOString(),
+            ends_at: endsAt.toISOString(),
+            auto_renew: false,
+            duration_type: durationType,
+            price: netPayable,
+            payment_status: 'pending',
+            plan_duration_id: duration.id
+          })
+          .select()
+          .single();
+
+        if (subError) {
+          console.error('[SubscriptionService] Mock Order failed to insert user subscription:', subError);
+          return { success: false, message: 'Database error creating pending subscription: ' + subError.message, code: 'DATABASE_ERROR' };
+        }
+
+        // Create pending payment entry
+        const { data: pRecord, error: payError } = await supabase
+          .from('payments')
+          .insert({
+            user_id: userId,
+            subscription_id: newSub?.id,
+            gateway: 'mock',
+            gateway_order_id: orderResult.orderId,
+            gateway_payment_id: null,
+            amount: netPayable,
+            currency: 'INR',
+            status: 'created',
+            metadata: {
+              purchase_type: purchaseType,
+              coupon_code: couponCode,
+              coupon_id: couponId,
+              discount,
+              proration_credit: prorationCredit,
+              gst_amount: roundedGst,
+              base_amount: roundedBase,
+              is_mock: true
+            }
+          })
+          .select()
+          .single();
+
+        if (payError) {
+          console.error('[SubscriptionService] Mock Order failed to insert payment record:', payError);
+          return { success: false, message: 'Database error creating pending payment log: ' + payError.message, code: 'DATABASE_ERROR' };
+        }
+
+        // Log initial lifecycle transition CREATED -> PENDING
+        if (pRecord?.id) {
+          await PaymentLifecycleService.transition({
+            paymentId: pRecord.id,
+            fromStatus: 'CREATED',
+            toStatus: 'PENDING',
+            actorType: 'SYSTEM',
+            actorId: userId,
+            reason: 'Simulated checkout order created'
+          });
+        }
+
+        const checkoutResponse = {
+          success: true,
+          zeroAmount: false,
+          autoRenew: false,
+          provider: 'mock',
+          checkoutPayload: {
+            order_id: orderResult.orderId,
+            payment_record_id: pRecord?.id,
+            key_id: 'mock_key_prefix4mock_2026',
+            amount: amountPaise,
+            currency: 'INR',
+            plan_name: plan.name,
+            purchase_type: purchaseType
+          }
+        };
+
+        if (idempotencyKey) {
+          await PaymentIdempotencyService.resolve(idempotencyKey, checkoutResponse, orderResult.orderId);
+        }
+
+        return checkoutResponse;
+      } catch (err: any) {
+        console.error('[SubscriptionService] Mock order creation failed:', err.message);
+        if (idempotencyKey) {
+          await PaymentIdempotencyService.fail(idempotencyKey, { success: false, code: err.code || 'MOCK_ORDER_FAILED', message: err.message });
+        }
+        return {
+          success: false,
+          code: err.code || 'MOCK_ORDER_FAILED',
+          message: err.message || 'Failed to create mock order'
+        };
+      }
+    }
+
     // Mode A: One-Time Payment Flow (Standard Razorpay Order)
     try {
       const rzpOrder = await razorpay.orders.create({
@@ -890,8 +1062,11 @@ export class SubscriptionService {
       throw new Error('Either orderId or razorpaySubscriptionId is required for payment verification.');
     }
 
+    const isMockOrder = Boolean(orderId?.startsWith('mock_'));
+    const secret = isMockOrder ? MockPaymentProvider.getSimulatedSecret() : (process.env.RAZORPAY_KEY_SECRET || 'test_secret');
+
     const expectedSignature = crypto
-      .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET!)
+      .createHmac('sha256', secret)
       .update(textToHash)
       .digest('hex');
 
@@ -917,6 +1092,16 @@ export class SubscriptionService {
     if (pRecord.user_id !== userId) {
       throw new Error('Forbidden. Access denied.');
     }
+
+    // Phase 8: Authoritative State Transition to CAPTURED
+    await PaymentLifecycleService.transition({
+      paymentId: pRecord.id,
+      fromStatus: (pRecord.status || 'pending').toUpperCase() as any,
+      toStatus: 'CAPTURED',
+      actorType: 'USER',
+      actorId: userId,
+      reason: isMockOrder ? 'Client mock payment verification' : 'Client gateway payment verification'
+    });
 
     // Idempotency: If already paid/captured, return success immediately
     if (pRecord.status === 'paid' || pRecord.status === 'captured') {
@@ -1075,7 +1260,8 @@ export class SubscriptionService {
       endsAt = new Date(startsAt.getTime() + days * 24 * 60 * 60 * 1000);
     }
 
-    // Update Subscription Status to active
+    // Update Subscription Status to active (clearing any grace period or failure locks)
+    const wasInGraceOrFailed = sub.status === 'grace_period' || sub.payment_status === 'failed';
     await supabase
       .from('user_subscriptions')
       .update({
@@ -1083,9 +1269,19 @@ export class SubscriptionService {
         starts_at: startsAt.toISOString(),
         ends_at: endsAt.toISOString(),
         payment_status: 'paid',
+        grace_period_end: null,
         updated_at: now.toISOString()
       })
       .eq('id', sub.id);
+
+    if (wasInGraceOrFailed) {
+      await supabase.from('subscription_audit_logs').insert({
+        user_id: userId,
+        subscription_id: sub.id,
+        action: 'subscription_recovered',
+        details: `Subscription successfully recovered from payment failure/grace period via payment ${paymentId}. Entitlements restored.`
+      });
+    }
 
     // If Mode B recurring subscription, update the Razorpay subscriptions table mapping
     const rzpSubId = metadata.razorpay_subscription_id;
@@ -1968,60 +2164,65 @@ export class SubscriptionService {
         case 'payment.failed': {
           const entity = payload.payload.payment.entity;
           const rzpOrderId = entity.order_id as string;
+          const rzpPaymentId = entity.id as string;
+          const failureReason = entity.error_description || entity.error_reason || 'Payment declined by gateway';
+          const errorCode = entity.error_code || null;
+          const eventTimestamp = entity.created_at ? new Date(entity.created_at * 1000) : new Date();
+
           if (rzpOrderId) {
-            const { data: pRecord } = await supabase
-              .from('payments')
-              .select('*')
-              .eq('gateway_order_id', rzpOrderId)
-              .maybeSingle();
+            const failureResult = await this.handlePaymentFailure({
+              gatewayOrderId: rzpOrderId,
+              gatewayPaymentId: rzpPaymentId,
+              failureReason,
+              errorCode,
+              eventTimestamp,
+            });
 
-            if (pRecord && pRecord.status !== 'paid' && pRecord.status !== 'captured') {
-              await supabase
+            if (failureResult.status !== 'ignored_already_paid') {
+              const { data: pRecord } = await supabase
                 .from('payments')
-                .update({ status: 'failed', updated_at: new Date().toISOString() })
-                .eq('id', pRecord.id);
-
-              await supabase
-                .from('user_subscriptions')
-                .update({ status: 'failed', payment_status: 'failed', updated_at: new Date().toISOString() })
-                .eq('id', pRecord.subscription_id);
+                .select('*')
+                .eq('gateway_order_id', rzpOrderId)
+                .maybeSingle();
 
               // Dispatch payment failure email (safe try-catch)
-              try {
-                const { data: userData } = await supabase
-                  .from('users')
-                  .select('email')
-                  .eq('id', pRecord.user_id)
-                  .maybeSingle();
+              if (pRecord) {
+                try {
+                  const { data: userData } = await supabase
+                    .from('users')
+                    .select('email')
+                    .eq('id', pRecord.user_id)
+                    .maybeSingle();
 
-                const { data: profileData } = await supabase
-                  .from('user_profiles')
-                  .select('first_name, last_name')
-                  .eq('user_id', pRecord.user_id)
-                  .maybeSingle();
+                  const { data: profileData } = await supabase
+                    .from('user_profiles')
+                    .select('first_name, last_name')
+                    .eq('user_id', pRecord.user_id)
+                    .maybeSingle();
 
-                const { data: subInfo } = await supabase
-                  .from('user_subscriptions')
-                  .select('duration_type, subscription_plans(name)')
-                  .eq('id', pRecord.subscription_id)
-                  .single();
+                  const { data: subInfo } = await supabase
+                    .from('user_subscriptions')
+                    .select('duration_type, subscription_plans(name)')
+                    .eq('id', pRecord.subscription_id)
+                    .single();
 
-                const userEmail = userData?.email || '';
-                const userName = profileData ? `${profileData.first_name || ''} ${profileData.last_name || ''}`.trim() : 'Valued Student';
-                const settings = await this.getSettings();
+                  const userEmail = userData?.email || '';
+                  const userName = profileData ? `${profileData.first_name || ''} ${profileData.last_name || ''}`.trim() : 'Valued Student';
+                  const settings = await this.getSettings();
 
-                const { EmailService } = require('./email.service');
-                await EmailService.sendSubscriptionFailureEmail(pRecord.user_id, userEmail, userName, {
-                  planName: (subInfo as any)?.subscription_plans?.name || 'Subscription Plan',
-                  duration: subInfo?.duration_type === 'lifetime' ? 'Lifetime' : `${(subInfo?.duration_type || '').replace('m', '')} Month(s)`,
-                  amountAttempted: String(pRecord.amount),
-                  failureStatus: entity.error_description || 'Payment declined by card gateway',
-                  orderId: pRecord.gateway_order_id || rzpOrderId,
-                  dateStr: new Date().toLocaleString('en-IN'),
-                  supportEmail: settings.support_email || 'support@prefix.com'
-                });
-              } catch (emailErr: any) {
-                console.error('[payment.failed webhook] Failed to send failure email:', emailErr.message);
+                  const { EmailService } = require('./email.service');
+                  await EmailService.sendSubscriptionFailureEmail(pRecord.user_id, userEmail, userName, {
+                    planName: (subInfo as any)?.subscription_plans?.name || 'Subscription Plan',
+                    duration: subInfo?.duration_type === 'lifetime' ? 'Lifetime' : `${(subInfo?.duration_type || '').replace('m', '')} Month(s)`,
+                    amountAttempted: String(pRecord.amount),
+                    failureStatus: entity.error_description || 'Payment declined by card gateway',
+                    orderId: pRecord.gateway_order_id || rzpOrderId,
+                    dateStr: new Date().toLocaleString('en-IN'),
+                    supportEmail: settings.support_email || 'support@prefix.com'
+                  });
+                } catch (emailErr: any) {
+                  console.error('[payment.failed webhook] Failed to send failure email:', emailErr.message);
+                }
               }
             }
           }
@@ -2250,26 +2451,17 @@ export class SubscriptionService {
             .maybeSingle();
 
           if (rzpSub) {
-            const settings = await this.getSettings();
-            const graceDays = Number(settings.grace_period || 3);
-            const gracePeriodEnd = new Date(Date.now() + graceDays * 24 * 60 * 60 * 1000);
-
-            await supabase
-              .from('user_subscriptions')
-              .update({ status: 'grace_period', grace_period_end: gracePeriodEnd.toISOString(), updated_at: new Date().toISOString() })
-              .eq('id', rzpSub.subscription_id);
+            await this.handlePaymentFailure({
+              subscriptionId: rzpSub.subscription_id,
+              userId: rzpSub.user_id,
+              failureReason: 'Recurring subscription charge failed / pending renewal',
+              eventTimestamp: entity.charge_at ? new Date(entity.charge_at * 1000) : new Date(),
+            });
 
             await supabase
               .from('razorpay_subscriptions')
               .update({ auto_renew_status: 'pending', updated_at: new Date().toISOString() })
               .eq('razorpay_subscription_id', rzpSubId);
-
-            await supabase.from('subscription_audit_logs').insert({
-              user_id: rzpSub.user_id,
-              subscription_id: rzpSub.subscription_id,
-              action: 'webhook_renewal_pending',
-              details: `Payment failed; grace period starts. Revokes after: ${gracePeriodEnd.toDateString()}.`
-            });
           }
           break;
         }
@@ -2611,11 +2803,11 @@ export class SubscriptionService {
     const now = new Date();
     const isoNow = now.toISOString();
 
-    // 1. Process expirations for active, grace_period, and renewal_pending subscriptions past ends_at
+    // 1. Process expirations for active and renewal_pending subscriptions past ends_at
     const { data: expiredSubs, error: expErr } = await supabase
       .from('user_subscriptions')
       .select('id, user_id, plan_id, auto_renew')
-      .in('status', ['active', 'grace_period', 'renewal_pending'])
+      .in('status', ['active', 'renewal_pending'])
       .lt('ends_at', isoNow);
 
     if (expErr) throw expErr;
@@ -2639,6 +2831,38 @@ export class SubscriptionService {
             subscription_id: sub.id,
             action: 'cron_expire',
             details: `Subscription expired by daily cron check. Auto-renew status was: ${sub.auto_renew}.`
+          });
+        }
+      }
+    }
+
+    // 1b. Process expirations for grace_period subscriptions where 24h grace_period_end has elapsed
+    const { data: expiredGraceSubs, error: graceErr } = await supabase
+      .from('user_subscriptions')
+      .select('id, user_id, plan_id, auto_renew')
+      .eq('status', 'grace_period')
+      .lte('grace_period_end', isoNow);
+
+    if (graceErr) throw graceErr;
+
+    if (expiredGraceSubs && expiredGraceSubs.length > 0) {
+      for (const sub of expiredGraceSubs) {
+        const { error: updErr } = await supabase
+          .from('user_subscriptions')
+          .update({
+            status: 'expired',
+            payment_status: 'failed',
+            updated_at: isoNow
+          })
+          .eq('id', sub.id);
+
+        if (!updErr) {
+          expiredCount++;
+          await supabase.from('subscription_audit_logs').insert({
+            user_id: sub.user_id,
+            subscription_id: sub.id,
+            action: 'grace_period_expired_lock',
+            details: `24-hour billing grace period elapsed. Subscription locked and marked expired.`
           });
         }
       }

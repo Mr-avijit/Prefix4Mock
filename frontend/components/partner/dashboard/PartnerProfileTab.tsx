@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   UserCheck,
   ShieldCheck,
@@ -13,13 +13,77 @@ import {
   HelpCircle,
   Info,
 } from "lucide-react";
+import toast from "react-hot-toast";
 import { PartnerProfileData } from "./types";
+import DeviceLoginHistoryView, {
+  SessionRecord,
+} from "@/components/shared/DeviceLoginHistoryView";
 
 interface PartnerProfileTabProps {
   partner: PartnerProfileData | null;
 }
 
 export default function PartnerProfileTab({ partner }: PartnerProfileTabProps) {
+  const [sessions, setSessions] = useState<SessionRecord[]>([]);
+  const [isSessionsLoading, setIsSessionsLoading] = useState(true);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
+
+  const fetchSessions = useCallback(async () => {
+    setIsSessionsLoading(true);
+    setSessionsError(null);
+    try {
+      const res = await fetch("/api/profile/sessions");
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setSessions(data.sessions || []);
+      } else {
+        setSessionsError(data.error || "Failed to load session history.");
+      }
+    } catch {
+      setSessionsError("Network error loading session history.");
+    } finally {
+      setIsSessionsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchSessions();
+  }, [fetchSessions]);
+
+  const handleRevokeSession = async (sessionId: string) => {
+    try {
+      const res = await fetch(`/api/profile/sessions?id=${sessionId}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (res.ok && data.success !== false) {
+        toast.success("Device session revoked.");
+        fetchSessions();
+      } else {
+        toast.error(data.error || "Failed to revoke session.");
+      }
+    } catch {
+      toast.error("Network error revoking session.");
+    }
+  };
+
+  const handleLogoutOtherDevices = async () => {
+    try {
+      const res = await fetch("/api/profile/sessions?all_others=true", {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (res.ok && data.success !== false) {
+        toast.success("Logged out from all other devices.");
+        fetchSessions();
+      } else {
+        toast.error(data.error || "Failed to log out other devices.");
+      }
+    } catch {
+      toast.error("Failed to log out other devices.");
+    }
+  };
+
   if (!partner) return null;
 
   const shareRate =
@@ -110,6 +174,19 @@ export default function PartnerProfileTab({ partner }: PartnerProfileTabProps) {
           </p>
         </div>
       </div>
+
+      {/* Device & Login History Section */}
+      <DeviceLoginHistoryView
+        sessions={sessions}
+        isLoading={isSessionsLoading}
+        error={sessionsError}
+        onRetry={fetchSessions}
+        onRevokeSession={handleRevokeSession}
+        onLogoutOtherDevices={handleLogoutOtherDevices}
+        mode="all"
+        title="Device & Login History"
+        description="Active devices and chronological login activity recorded for your Partner account."
+      />
 
       {/* Security & Multi-Tenant Isolation Status */}
       <div className="p-5 rounded-2xl border border-border bg-card shadow-xs space-y-3">

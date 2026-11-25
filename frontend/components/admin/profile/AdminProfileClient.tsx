@@ -30,14 +30,17 @@ export default function AdminProfileClient() {
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [isProfileLoading, setIsProfileLoading] = useState(true);
   const [isSessionsLoading, setIsSessionsLoading] = useState(true);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
 
   const fetchProfile = useCallback(async () => {
     setIsProfileLoading(true);
     try {
       const res = await fetch("/api/profile");
       const data = await res.json();
-      if (res.ok && data.success) {
-        setProfileData(data.profile);
+      if (res.ok && (data.success || data.profile || data.data)) {
+        const payload = data.data || data;
+        const prof = payload.profile || payload;
+        setProfileData(prof);
       } else {
         toast.error(data.error || "Failed to load admin profile");
       }
@@ -50,14 +53,17 @@ export default function AdminProfileClient() {
 
   const fetchSessions = useCallback(async () => {
     setIsSessionsLoading(true);
+    setSessionsError(null);
     try {
       const res = await fetch("/api/profile/sessions");
       const data = await res.json();
       if (res.ok && data.success) {
         setSessions(data.sessions || []);
+      } else {
+        setSessionsError(data.error || "Failed to load device sessions.");
       }
     } catch {
-      setSessions([]);
+      setSessionsError("Network connection error loading sessions.");
     } finally {
       setIsSessionsLoading(false);
     }
@@ -89,21 +95,21 @@ export default function AdminProfileClient() {
 
   const handleLogoutOtherDevices = async () => {
     try {
-      const otherSessions = sessions.filter((s) => !s.is_current);
-      await Promise.all(
-        otherSessions.map((s) =>
-          fetch(`/api/profile/sessions?id=${s.id}`, { method: "DELETE" })
-        )
-      );
-      toast.success("Logged out from all other devices.");
-      fetchSessions();
+      const res = await fetch("/api/profile/sessions?all_others=true", { method: "DELETE" });
+      const data = await res.json();
+      if (res.ok && data.success !== false) {
+        toast.success("Logged out from all other devices.");
+        fetchSessions();
+      } else {
+        toast.error(data.error || "Failed to log out other devices.");
+      }
     } catch {
       toast.error("Failed to log out other devices.");
     }
   };
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 space-y-5 max-w-7xl mx-auto pb-6 sm:pb-8">
+    <div className="w-full min-w-0 max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 space-y-5 pb-6 sm:pb-8">
       {/* Page Header (Hierarchy: Title 28–30px, Subtitle 14–15px with proper margin) */}
       <div className="space-y-1.5 pb-2">
         <h1 className="text-2xl sm:text-[28px] lg:text-[32px] font-extrabold text-slate-900 dark:text-white tracking-tight leading-tight">
@@ -162,6 +168,8 @@ export default function AdminProfileClient() {
               <DeviceLoginHistory
                 sessions={sessions}
                 isLoading={isSessionsLoading}
+                error={sessionsError}
+                onRetry={fetchSessions}
                 onRevokeSession={handleRevokeSession}
                 onLogoutOtherDevices={handleLogoutOtherDevices}
               />

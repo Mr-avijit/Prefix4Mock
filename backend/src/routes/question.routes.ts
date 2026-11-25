@@ -3,11 +3,13 @@ import { QuestionController } from "../controllers/question.controller";
 import { bucketRouter } from "./bucket.routes";
 import { requireAuth } from "../middleware/auth.middleware";
 import { requireRole } from "../middleware/role.middleware";
+import { requireOnboardingComplete } from "../middleware/onboarding.middleware";
+import { requireExpertApproved } from "../middleware/expert-approval.middleware";
 
 export const questionRouter = Router();
 
-// Enforce authentication for all question and taxonomy operations
-questionRouter.use(requireAuth);
+// Enforce authentication and completed onboarding for all question and taxonomy operations
+questionRouter.use(requireAuth, requireOnboardingComplete);
 
 // Mock submission buckets sub-router (Expert buckets and Admin queue approval)
 questionRouter.use("/buckets", bucketRouter);
@@ -20,10 +22,10 @@ questionRouter.get("/stats", requireRole(["expert", "admin"]), QuestionControlle
 // Single question detail with strict Quiz and Mock access isolation
 questionRouter.get("/:id", requireRole(["expert", "admin"]), QuestionController.getQuestionById);
 
-// Question modifications
-questionRouter.post("/", requireRole(["expert", "admin"]), QuestionController.createQuestion);
-questionRouter.put("/:id", requireRole(["expert", "admin"]), QuestionController.updateQuestion);
-questionRouter.delete("/:id", requireRole(["expert", "admin"]), QuestionController.deleteQuestion);
+// Question modifications (Admins exempt, Experts require active approval)
+questionRouter.post("/", requireRole(["expert", "admin"]), requireExpertApproved, QuestionController.createQuestion);
+questionRouter.put("/:id", requireRole(["expert", "admin"]), requireExpertApproved, QuestionController.updateQuestion);
+questionRouter.delete("/:id", requireRole(["expert", "admin"]), requireExpertApproved, QuestionController.deleteQuestion);
 questionRouter.patch("/:id/status", requireRole(["admin"]), QuestionController.updateQuestionStatus);
 questionRouter.patch("/batch/status", requireRole(["admin"]), QuestionController.updateMultipleQuestionsStatus);
 

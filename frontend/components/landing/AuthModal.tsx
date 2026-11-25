@@ -2525,6 +2525,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
                               type="date"
                               icon={CalendarLucide}
                               value={dob}
+                              max={new Date().toISOString().split("T")[0]}
                               onChange={(e) => setDob(e.target.value)}
                             />
                           </div>
@@ -2540,6 +2541,13 @@ export default function AuthModal({ isOpen, onClose, initialMode = "signin" }: A
                                 if (!gender) {
                                   toast.error("Please select your gender.");
                                   return;
+                                }
+                                if (dob) {
+                                  const today = new Date().toISOString().split("T")[0];
+                                  if (dob > today) {
+                                    toast.error("Date of birth cannot be in the future.");
+                                    return;
+                                  }
                                 }
                                 if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
                                 const nextStep = 3;

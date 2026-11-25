@@ -28,6 +28,7 @@ import {
   Eye,
 } from "lucide-react";
 import WizardView from "@/components/dashboard/student/mock/WizardView";
+import TrialExpiryModal from "@/components/subscription/TrialExpiryModal";
 
 // ── Types & Interfaces ────────────────────────────────────────────────────────
 
@@ -105,6 +106,8 @@ export default function ExecuteSessionModal({
   // In-flight Action States
   const [registeringId, setRegisteringId] = useState<string | null>(null);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
+  const [showExpiryModal, setShowExpiryModal] = useState(false);
+  const [isQuotaLocked, setIsQuotaLocked] = useState(false);
 
   // Customized Practice (Open Mock) Wizard State
   const [customSessionId, setCustomSessionId] = useState<string | null>(null);
@@ -255,6 +258,14 @@ export default function ExecuteSessionModal({
         method: "POST",
       });
       const data = await res.json().catch(() => ({}));
+
+      if (res.status === 402 || data.trialExpired || data.quotaExhausted) {
+        setIsQuotaLocked(data.quotaExhausted || data.code === "TRIAL_QUOTA_LOCKED");
+        setShowExpiryModal(true);
+        setRegisteringId(null);
+        return;
+      }
+
       if (!res.ok) {
         throw new Error(data.message || data.error || "Failed to register for session");
       }
@@ -828,6 +839,14 @@ export default function ExecuteSessionModal({
         </div>
 
       </div>
+
+      {/* Trial Expiry / Quota Lock Notification Modal */}
+      <TrialExpiryModal
+        isOpen={showExpiryModal}
+        onClose={() => setShowExpiryModal(false)}
+        role={activeRole}
+        isQuotaLocked={isQuotaLocked}
+      />
     </div>
   );
 }

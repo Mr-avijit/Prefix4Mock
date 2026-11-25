@@ -259,6 +259,14 @@ export default function UserFormWizard({
       return;
     }
 
+    if (dateOfBirth) {
+      const today = new Date().toISOString().split("T")[0];
+      if (dateOfBirth > today) {
+        toast.error("Date of birth cannot be in the future");
+        return;
+      }
+    }
+
     // Build complete payload
     const payload: any = {
       role,
@@ -468,6 +476,7 @@ export default function UserFormWizard({
                 label="Date of Birth"
                 type="date"
                 value={dateOfBirth}
+                max={new Date().toISOString().split("T")[0]}
                 onChange={(e) => setDateOfBirth(e.target.value)}
                 disabled={isSubmitting}
               />

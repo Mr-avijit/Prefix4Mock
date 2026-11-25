@@ -20,6 +20,7 @@ import {
   MapPin,
 } from "lucide-react";
 import TestHubClient from "./TestHubClient";
+import TrialExpiryModal from "@/components/subscription/TrialExpiryModal";
 
 interface MocksHubClientProps {
   role?: "student" | "aspirant";
@@ -40,6 +41,8 @@ export default function MocksHubClient({ role = "student" }: MocksHubClientProps
   const [startingStatusText, setStartingStatusText] = useState("Preparing secure session...");
   const [startingOpenMock, setStartingOpenMock] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [showExpiryModal, setShowExpiryModal] = useState(false);
+  const [isQuotaLocked, setIsQuotaLocked] = useState(false);
 
   // Quiz Entry Key Modal State
   const [selectedQuizForEntry, setSelectedQuizForEntry] = useState<any | null>(null);
@@ -133,6 +136,13 @@ export default function MocksHubClient({ role = "student" }: MocksHubClientProps
 
       const body = await res.json();
 
+      if (res.status === 402 || body.trialExpired || body.quotaExhausted) {
+        setIsQuotaLocked(body.quotaExhausted || body.code === "TRIAL_QUOTA_LOCKED");
+        setShowExpiryModal(true);
+        setStartingSessionId(null);
+        return;
+      }
+
       if (res.status === 409 && (body.sessionId || body.data?.session?.id)) {
         const activeId = body.sessionId || body.data?.session?.id;
         setStartingStatusText("Restoring active session...");
@@ -191,6 +201,13 @@ export default function MocksHubClient({ role = "student" }: MocksHubClientProps
       if (res.status === 403) {
         setKeyError(body.error || "Invalid Entry Key. Please verify and try again.");
         setVerifyingKey(false);
+        return;
+      }
+
+      if (res.status === 402 || body.trialExpired || body.quotaExhausted) {
+        setIsQuotaLocked(body.quotaExhausted || body.code === "TRIAL_QUOTA_LOCKED");
+        setShowExpiryModal(true);
+        setStartingSessionId(null);
         return;
       }
 
@@ -639,6 +656,13 @@ export default function MocksHubClient({ role = "student" }: MocksHubClientProps
           </div>
         </div>
       )}
+      {/* Trial Expiry / Quota Lock Notification Modal */}
+      <TrialExpiryModal
+        isOpen={showExpiryModal}
+        onClose={() => setShowExpiryModal(false)}
+        role={role}
+        isQuotaLocked={isQuotaLocked}
+      />
     </div>
   );
 }

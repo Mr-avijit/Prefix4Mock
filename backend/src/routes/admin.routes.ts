@@ -1,16 +1,15 @@
 import { Router } from "express";
 import { AdminController } from "../controllers/admin.controller";
 import { adminSubscriptionRouter } from "./admin-subscription.routes";
-import { requireAuth } from "../middleware/auth.middleware";
-import { requireRole } from "../middleware/role.middleware";
+import { requireAdmin } from "../middleware/admin-auth.middleware";
 
 export const adminRouter = Router();
 
 // Subscriptions management subrouter fallback (mounted before route handlers)
 adminRouter.use("/subscriptions", adminSubscriptionRouter);
 
-// Enforce admin role for all routes in this router
-adminRouter.use(requireAuth, requireRole(["admin"]));
+// Enforce verified admin authorization for all routes in this router
+adminRouter.use(requireAdmin);
 
 // Dashboard Summary
 adminRouter.get("/dashboard/summary", AdminController.getDashboardSummary);
@@ -20,11 +19,14 @@ adminRouter.get("/users", AdminController.getUsers);
 adminRouter.get("/users/stats", AdminController.getUserStats);
 adminRouter.get("/users/filter-options", AdminController.getUserFilterOptions);
 adminRouter.get("/users/:id", AdminController.getUserById);
+adminRouter.get("/users/:id/guardian-status", AdminController.getUserGuardianStatus);
 adminRouter.post("/users", AdminController.createUser);
 adminRouter.put("/users/:id", AdminController.updateUser);
 adminRouter.patch("/users/:id/status", AdminController.updateUserStatus);
 adminRouter.delete("/users/:id", AdminController.deleteUser);
 adminRouter.post("/users/:id/approval", AdminController.approveUser);
+adminRouter.get("/users/:id/sessions", AdminController.getUserSessions);
+adminRouter.delete("/users/:id/sessions", AdminController.revokeUserSessions);
 
 // Mocks & Live Sessions
 adminRouter.get("/mocks/summary", AdminController.getSessionSummary);

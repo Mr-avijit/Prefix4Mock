@@ -25,6 +25,7 @@ import {
   ChevronRight,
   Info,
 } from "lucide-react";
+import TrialExpiryModal from "@/components/subscription/TrialExpiryModal";
 
 export interface AssessmentPreviewClientProps {
   mockId: string;
@@ -52,6 +53,8 @@ export default function AssessmentPreviewClient({
   const [keyError, setKeyError] = useState<string | null>(null);
   const [keyLocked, setKeyLocked] = useState(false);
   const [verifyingKey, setVerifyingKey] = useState(false);
+  const [showExpiryModal, setShowExpiryModal] = useState(false);
+  const [isQuotaLocked, setIsQuotaLocked] = useState(false);
 
   // 1. Fetch Assessment Session Details
   const fetchDetails = useCallback(async () => {
@@ -140,9 +143,27 @@ export default function AssessmentPreviewClient({
         return;
       }
 
-      // 403 Invalid Key
+      // 403 Invalid Key or Minor Guardian Restriction
       if (res.status === 403) {
-        setKeyError(body.error || "Invalid Entry Key. Please verify and try again.");
+        if (
+          body.code === "GUARDIAN_CONSENT_REQUIRED" ||
+          body.code === "GUARDIAN_CONSENT_DECLINED" ||
+          body.code === "GUARDIAN_CONSENT_REVOKED" ||
+          body.code === "GUARDIAN_CONSENT_PENDING" ||
+          body.code === "DOB_REQUIRED"
+        ) {
+          setError(body.error || "Guardian authorization required to start this assessment.");
+        } else {
+          setKeyError(body.error || "Invalid Entry Key. Please verify and try again.");
+        }
+        setStarting(false);
+        return;
+      }
+
+      // 402 Entitlement / Trial Lockout
+      if (res.status === 402 || body.trialExpired || body.quotaExhausted) {
+        setIsQuotaLocked(body.quotaExhausted || body.code === "TRIAL_QUOTA_LOCKED");
+        setShowExpiryModal(true);
         setStarting(false);
         return;
       }
@@ -608,6 +629,13 @@ export default function AssessmentPreviewClient({
 
       </div>
 
+      {/* Trial Expiry / Quota Lock Notification Modal */}
+      <TrialExpiryModal
+        isOpen={showExpiryModal}
+        onClose={() => setShowExpiryModal(false)}
+        role={role}
+        isQuotaLocked={isQuotaLocked}
+      />
     </div>
   );
 }

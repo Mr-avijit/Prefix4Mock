@@ -23,6 +23,7 @@ authRouter.get("/session", requireAuth, AuthController.getSession);
 authRouter.post("/refresh", AuthController.handleTokenRefresh);
 authRouter.post("/session/refresh", AuthController.refreshSession);
 authRouter.get("/sessions", requireAuth, AuthController.listSessions);
+authRouter.delete("/sessions/other", requireAuth, AuthController.revokeOtherSessions);
 authRouter.delete("/sessions/:id", requireAuth, AuthController.revokeSpecificSession);
 authRouter.post("/logout", optionalAuth, AuthController.logout);
 authRouter.post("/logout-all", requireAuth, AuthController.logoutAll);

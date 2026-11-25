@@ -4,6 +4,7 @@ import { prisma } from "../config/prisma";
 import { SubscriptionService } from "../services/subscription.service";
 import { CouponService } from "../services/coupon.service";
 import { EntitlementService, parseExpertPermissions } from "../services/entitlement.service";
+import { MinorSubscriptionEligibilityService } from "../services/minor-subscription-eligibility.service";
 import { AuthenticatedRequest } from "../types";
 import { sendSuccess, sendError } from "../utils/response";
 import { logger } from "../utils/logger";
@@ -28,8 +29,12 @@ export class SubscriptionController {
       const userRole = (roleData?.roles?.code || "student").toLowerCase() as "student" | "aspirant" | "expert";
       const settings = await SubscriptionService.getSettings();
 
-      // Authoritative Entitlement Resolution
+      // Authoritative Entitlement & Minor Eligibility Resolution
       const entitlement = await EntitlementService.resolveEntitlement(req.user.id, userRole);
+      const minorEligibility = (entitlement as any).minorEligibility || await MinorSubscriptionEligibilityService.evaluateUserEligibility({
+        userId: req.user.id,
+        role: userRole,
+      });
 
       const plansData = await prisma.subscription_plans.findMany({
         where: { is_archived: false, status: "active" },
@@ -74,11 +79,15 @@ export class SubscriptionController {
       let isTrialActive = false;
       let isPaidActive = false;
 
-      if (entitlement.accessType === "PAID_SUBSCRIPTION") {
+      if (entitlement.rejectionReasonCode === "GRACE_PERIOD_EXPIRED" || (currentSub?.status === "grace_period" && currentSub.grace_period_end && new Date(currentSub.grace_period_end).getTime() <= Date.now())) {
+        lifecycleStatus = "paid_expired";
+        statusLabel = "Grace Period Expired (Payment Required)";
+        isPaidActive = false;
+      } else if (entitlement.accessType === "PAID_SUBSCRIPTION") {
         isPaidActive = true;
         if (currentSub?.status === "grace_period") {
           lifecycleStatus = "paid_grace_period";
-          statusLabel = "Grace Period";
+          statusLabel = "Grace Period (24h Window)";
         } else if (currentSub?.status === "renewal_pending") {
           lifecycleStatus = "paid_renewal_pending";
           statusLabel = "Renewal Pending";
@@ -234,6 +243,15 @@ export class SubscriptionController {
         trial: trialInfo,
         expert: expertInfo,
         userSub: userSubData,
+        minorEligibility,
+        grace: currentSub?.status === "grace_period" ? {
+          isActive: isPaidActive,
+          gracePeriodEnd: currentSub.grace_period_end ? new Date(currentSub.grace_period_end).toISOString() : null,
+          remainingHours: currentSub.grace_period_end ? Math.max(0, Math.ceil((new Date(currentSub.grace_period_end).getTime() - Date.now()) / (1000 * 60 * 60))) : 0,
+          warningMessage: isPaidActive
+            ? "Payment Failed — Your Access Is Temporarily Active. Please complete payment before your 24-hour grace period expires."
+            : "Subscription Payment Required: Your 24-hour billing grace period has expired.",
+        } : null,
         plans: filteredPlans.map((p: any) => ({
           ...p,
           durations: p.subscription_plan_durations || [],
@@ -520,6 +538,30 @@ export class SubscriptionController {
   }
 
   /**
+   * GET /api/subscription/minor-eligibility
+   * Server-authoritative check of user age classification, guardian consent status, and checkout eligibility.
+   */
+  static async getMinorEligibility(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+      const role = (req.user.role || "student").toLowerCase();
+      const eligibility = await MinorSubscriptionEligibilityService.evaluateUserEligibility({
+        userId: req.user.id,
+        role,
+        action: "checkout",
+      });
+
+      sendSuccess(res, eligibility, "Subscription eligibility evaluated successfully");
+    } catch (err: any) {
+      logger.error("[SubscriptionController.getMinorEligibility] Error:", err.message || err);
+      sendError(res, "Failed to evaluate subscription eligibility", 500);
+    }
+  }
+
+  /**
    * GET /api/subscription/eligibility
    */
   static async checkEligibility(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -531,8 +573,32 @@ export class SubscriptionController {
       const planId = req.query.planId as string;
       const durationType = req.query.durationType as string;
 
+      // 1. Authoritative Minor Eligibility Check
+      const role = (req.user.role || "student").toLowerCase();
+      const minorEligibility = await MinorSubscriptionEligibilityService.evaluateCheckoutEligibility(
+        req.user.id,
+        role
+      );
+
+      if (!minorEligibility.canCheckout) {
+        sendSuccess(res, {
+          eligible: false,
+          action: "RESTRICTED",
+          code: minorEligibility.restrictionCode,
+          reason: minorEligibility.restrictionMessage,
+          minorEligibility,
+        });
+        return;
+      }
+
       if (!planId || !durationType) {
-        sendError(res, "planId and durationType are required query parameters", 400);
+        // General eligibility overview without target plan
+        sendSuccess(res, {
+          eligible: true,
+          action: "ELIGIBLE",
+          reason: "User is eligible to checkout subscriptions",
+          minorEligibility,
+        });
         return;
       }
 
@@ -569,6 +635,7 @@ export class SubscriptionController {
         credit: 0,
         payableAmount: originalPrice,
         creditApplied: false,
+        minorEligibility,
       });
     } catch (err: any) {
       logger.error("[SubscriptionController.checkEligibility] Error:", err.message || err);
@@ -600,6 +667,24 @@ export class SubscriptionController {
       });
 
       if (!result.success) {
+        const isMinorRestriction =
+          result.code === "GUARDIAN_CONSENT_REQUIRED" ||
+          result.code === "GUARDIAN_CONSENT_DECLINED" ||
+          result.code === "GUARDIAN_CONSENT_REVOKED" ||
+          result.code === "GUARDIAN_CONSENT_PENDING" ||
+          result.code === "DOB_REQUIRED";
+
+        if (isMinorRestriction) {
+          res.status(403).json({
+            success: false,
+            error: result.message || "Guardian authorization required before checkout.",
+            code: result.code,
+            ageClassification: (result as any).ageClassification,
+            guardianWorkflowStatus: (result as any).guardianWorkflowStatus,
+          });
+          return;
+        }
+
         sendError(res, result.message || "Failed to create checkout order", 400);
         return;
       }
@@ -635,6 +720,24 @@ export class SubscriptionController {
       });
 
       if (!result.success) {
+        const isMinorRestriction =
+          result.code === "GUARDIAN_CONSENT_REQUIRED" ||
+          result.code === "GUARDIAN_CONSENT_DECLINED" ||
+          result.code === "GUARDIAN_CONSENT_REVOKED" ||
+          result.code === "GUARDIAN_CONSENT_PENDING" ||
+          result.code === "DOB_REQUIRED";
+
+        if (isMinorRestriction) {
+          res.status(403).json({
+            success: false,
+            error: result.message || "Guardian authorization required before checkout.",
+            code: result.code,
+            ageClassification: (result as any).ageClassification,
+            guardianWorkflowStatus: (result as any).guardianWorkflowStatus,
+          });
+          return;
+        }
+
         sendError(res, result.message || "Failed to create payment order", 400);
         return;
       }

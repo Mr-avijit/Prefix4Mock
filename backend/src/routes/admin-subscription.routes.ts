@@ -12,6 +12,16 @@ adminSubscriptionRouter.use(requireAdmin);
 // MODULE B: TRIAL POLICY MANAGEMENT
 // =============================================================================
 adminSubscriptionRouter.get(
+  "/policies/minor",
+  AdminSubscriptionController.getMinorSubscriptionPolicy
+);
+
+adminSubscriptionRouter.put(
+  "/policies/minor",
+  AdminSubscriptionController.updateMinorSubscriptionPolicy
+);
+
+adminSubscriptionRouter.get(
   "/policies/trial/:role",
   AdminSubscriptionController.getCurrentTrialPolicy
 );
@@ -165,6 +175,27 @@ adminSubscriptionRouter.get("/refunds", AdminSubscriptionController.getRefunds);
 adminSubscriptionRouter.get(
   "/library-options",
   AdminSubscriptionController.getLibraryOptions
+);
+
+// =============================================================================
+// MODULE J: SUBSCRIPTION LIFECYCLE & GRACE PERIOD INSPECTION (PHASE 4)
+// =============================================================================
+adminSubscriptionRouter.get(
+  "/users/:userId/lifecycle",
+  AdminSubscriptionController.getUserSubscriptionLifecycle
+);
+
+// =============================================================================
+// MODULE K: PAYMENT READINESS, IDEMPOTENCY & RECONCILIATION (PHASE 8)
+// =============================================================================
+adminSubscriptionRouter.get(
+  "/payments/reconciliation",
+  AdminSubscriptionController.getPaymentReconciliation
+);
+
+adminSubscriptionRouter.get(
+  "/payments/lifecycle/:paymentId",
+  AdminSubscriptionController.getPaymentLifecycle
 );
 
 

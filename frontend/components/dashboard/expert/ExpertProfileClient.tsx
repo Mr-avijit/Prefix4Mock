@@ -11,6 +11,7 @@ import toast from "react-hot-toast";
 import { useAuth } from "@/components/shared/AuthProvider";
 import { useTheme } from "@/components/shared/ThemeProvider";
 import EditExpertProfileModal from "./EditExpertProfileModal";
+import DeviceLoginHistoryView from "@/components/shared/DeviceLoginHistoryView";
 
 export default function ExpertProfileClient() {
   const { refreshSession } = useAuth();
@@ -31,6 +32,7 @@ export default function ExpertProfileClient() {
   const [sessions, setSessions] = useState<any[]>([]);
   const [isProfileLoading, setIsProfileLoading] = useState(true);
   const [isSessionsLoading, setIsSessionsLoading] = useState(true);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
 
   // Preference Settings (Local State Toggles)
@@ -57,18 +59,53 @@ export default function ExpertProfileClient() {
 
   const fetchSessions = useCallback(async () => {
     setIsSessionsLoading(true);
+    setSessionsError(null);
     try {
       const res = await fetch("/api/profile/sessions");
       const data = await res.json();
       if (res.ok && data.success) {
         setSessions(data.sessions || []);
+      } else {
+        setSessionsError(data.error || "Failed to load session records");
+        setSessions([]);
       }
-    } catch {
+    } catch (err: any) {
+      setSessionsError(err.message || "Failed to connect to session service");
       setSessions([]);
     } finally {
       setIsSessionsLoading(false);
     }
   }, []);
+
+  const handleRevokeSession = async (sessionId: string) => {
+    try {
+      const res = await fetch(`/api/profile/sessions?id=${sessionId}`, { method: "DELETE" });
+      const data = await res.json();
+      if (res.ok) {
+        toast.success("Session revoked successfully");
+        fetchSessions();
+      } else {
+        toast.error(data.error || "Failed to revoke session");
+      }
+    } catch {
+      toast.error("Failed to revoke session");
+    }
+  };
+
+  const handleLogoutOtherDevices = async () => {
+    try {
+      const res = await fetch("/api/profile/sessions?all_others=true", { method: "DELETE" });
+      const data = await res.json();
+      if (res.ok) {
+        toast.success("All other sessions revoked successfully");
+        fetchSessions();
+      } else {
+        toast.error(data.error || "Failed to revoke sessions");
+      }
+    } catch {
+      toast.error("Failed to revoke other sessions");
+    }
+  };
 
   useEffect(() => {
     fetchProfile();
@@ -324,11 +361,34 @@ export default function ExpertProfileClient() {
                         { label: "Email Address", value: profile?.email || "Not Provided" },
                         { label: "Mobile Phone", value: profile?.phone || "Not Provided" },
                         { label: "Gender", value: profile?.gender ? profile.gender.toUpperCase() : "Not Provided" },
-                        { label: "Date of Birth", value: profile?.date_of_birth ? new Date(profile.date_of_birth).toLocaleDateString("en-IN") : "Not Provided" },
+                        { 
+                          label: "Date of Birth", 
+                          value: profile?.date_of_birth ? profile.date_of_birth : "Not Provided",
+                          badge: (profile?.age_metadata || profile?.ageMetadata)?.ageClassification ? (
+                            (profile?.age_metadata || profile?.ageMetadata)?.ageClassification === "ADULT"
+                              ? "Adult (18+)"
+                              : (profile?.age_metadata || profile?.ageMetadata)?.ageClassification === "MINOR"
+                              ? "Minor (<18)"
+                              : "Age Unknown"
+                          ) : null
+                        },
                         { label: "Address Location", value: profile?.city ? `${profile.city}, ${profile.state || ""}` : "Not Provided" },
-                      ].map((field, idx) => (
+                      ].map((field: any, idx) => (
                         <div key={idx} className="p-3 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-100 dark:border-slate-900">
-                          <span className="text-[9px] uppercase font-bold text-slate-500 block tracking-wider">{field.label}</span>
+                          <div className="flex items-center justify-between">
+                            <span className="text-[9px] uppercase font-bold text-slate-500 block tracking-wider">{field.label}</span>
+                            {field.badge && (
+                              <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full ${
+                                field.badge.includes("Adult")
+                                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
+                                  : field.badge.includes("Minor")
+                                  ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20"
+                                  : "bg-slate-500/10 text-slate-500 border border-slate-500/20"
+                              }`}>
+                                {field.badge}
+                              </span>
+                            )}
+                          </div>
                           <span className="text-xs font-bold text-slate-800 dark:text-slate-200 mt-0.5 block truncate">{field.value}</span>
                         </div>
                       ))}
@@ -463,48 +523,15 @@ export default function ExpertProfileClient() {
 
             {/* TAB 5: LOGIN HISTORY & DEVICES */}
             {["login-history", "device-manager"].includes(currentTab) && (
-              <div className="space-y-6 animate-fade-in">
-                <div className="border-b border-slate-100 dark:border-slate-900 pb-4">
-                  <h4 className="text-base font-black text-slate-900 dark:text-white">
-                    {currentTab === "login-history" ? "Login History" : "Device Manager"}
-                  </h4>
-                  <p className="text-xs text-slate-500">Logs of active login sessions and browsers used.</p>
-                </div>
-                <div className="space-y-3">
-                  {isSessionsLoading ? (
-                    <div className="space-y-2 animate-pulse">
-                      <div className="h-12 bg-slate-100 dark:bg-slate-900/60 rounded-xl" />
-                      <div className="h-12 bg-slate-100 dark:bg-slate-900/60 rounded-xl" />
-                    </div>
-                  ) : sessions.length > 0 ? (
-                    sessions.map((sess, idx) => (
-                      <div
-                        key={idx}
-                        className="flex items-center justify-between gap-4 p-3 bg-slate-50 dark:bg-slate-900/50 border border-slate-100 dark:border-slate-900 rounded-xl"
-                      >
-                        <div className="flex items-center gap-3">
-                          <Laptop className="text-slate-450 shrink-0" size={16} />
-                          <div>
-                            <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block">
-                              {sess.device_os || "Unknown OS"} · {sess.browser_name || "Browser"}
-                            </span>
-                            <span className="text-[10px] text-slate-455 block mt-0.5">
-                              IP: {sess.ip_address} · {new Date(sess.last_active_at || sess.created_at).toLocaleString("en-IN")}
-                            </span>
-                          </div>
-                        </div>
-                        {sess.is_current && (
-                          <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
-                            Current Session
-                          </span>
-                        )}
-                      </div>
-                    ))
-                  ) : (
-                    <p className="text-xs text-slate-550">No login sessions found.</p>
-                  )}
-                </div>
-              </div>
+              <DeviceLoginHistoryView
+                sessions={sessions}
+                isLoading={isSessionsLoading}
+                error={sessionsError}
+                onRetry={fetchSessions}
+                onRevokeSession={handleRevokeSession}
+                onLogoutOtherDevices={handleLogoutOtherDevices}
+                mode={currentTab === "device-manager" ? "devices" : "history"}
+              />
             )}
 
           </div>

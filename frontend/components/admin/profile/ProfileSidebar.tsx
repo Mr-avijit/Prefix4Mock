@@ -47,7 +47,7 @@ export default function ProfileSidebar({
   return (
     <>
       {/* Mobile Horizontal Navigation Tabs */}
-      <div className="lg:hidden w-full overflow-x-auto no-scrollbar pb-1">
+      <div className="lg:hidden w-full overflow-x-auto no-scrollbar touch-pan-x pb-1">
         <div className="flex items-center gap-1.5 p-1.5 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800/80 shadow-sm backdrop-blur-md min-w-max">
           {navItems.map((item) => {
             const Icon = item.icon;

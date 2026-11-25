@@ -25,8 +25,8 @@ aspirantRouter.post("/mocks/submit", requireRole(["aspirant", "student", "admin"
 aspirantRouter.get("/mocks/history", requireRole(["aspirant", "student", "admin"]), StudentController.getMockHistory);
 aspirantRouter.get("/mocks/history/:sessionId", requireRole(["aspirant", "student", "admin"]), StudentController.getMockHistorySession);
 aspirantRouter.get("/mocks/session/:id", requireRole(["aspirant", "student", "admin"]), StudentController.getSessionDetails);
-aspirantRouter.get("/mocks/open/config", StudentController.getOpenMockConfig);
-aspirantRouter.get("/mocks/open/taxonomy", StudentController.getOpenMockTaxonomy);
+aspirantRouter.get("/mocks/open/config", requireRole(["aspirant", "student", "admin"]), StudentController.getOpenMockConfig);
+aspirantRouter.get("/mocks/open/taxonomy", requireRole(["aspirant", "student", "admin"]), StudentController.getOpenMockTaxonomy);
 aspirantRouter.post("/mocks/open/session", requireRole(["aspirant", "student", "admin"]), StudentController.createOpenMockSession);
 aspirantRouter.post("/mocks/open/wizard", requireRole(["aspirant", "student", "admin"]), StudentController.saveOpenMockWizard);
 aspirantRouter.post("/mocks/open/start", requireRole(["aspirant", "student", "admin"]), StudentController.startOpenMock);

@@ -61,9 +61,45 @@ export class QuotaManager {
     options: StartAssessmentAttemptOptions = {}
   ): Promise<StartAssessmentAttemptResult> {
     const prisma = getPrismaClient();
-    const role = (rawRole || "").toLowerCase().trim() as "student" | "aspirant";
+    const role = (rawRole || "").toLowerCase().trim() as "student" | "aspirant" | "admin";
     const now = new Date();
     const timeLimitSeconds = options.timeLimitSeconds || 3600;
+
+    if (role === "admin") {
+      let sessionId = options.sessionId;
+      const sessionExpiresAt = new Date(Date.now() + timeLimitSeconds * 1000);
+      if (sessionId) {
+        await prisma.test_sessions.update({
+          where: { id: sessionId },
+          data: {
+            status: "active",
+            started_at: now,
+            expires_at: sessionExpiresAt,
+            time_limit_seconds: timeLimitSeconds,
+          },
+        });
+      } else {
+        const newSession = await prisma.test_sessions.create({
+          data: {
+            mock_id: mockId,
+            user_id: userId,
+            status: "active",
+            started_at: now,
+            expires_at: sessionExpiresAt,
+            time_limit_seconds: timeLimitSeconds,
+            mock_session_type: sessionType,
+            question_ids: options.questionIds || Prisma.JsonNull,
+          },
+        });
+        sessionId = newSession.id;
+      }
+      return {
+        success: true,
+        sessionId,
+        accessMode: "PAID_SUBSCRIPTION",
+        status: "active",
+      };
+    }
 
     if (!["student", "aspirant"].includes(role)) {
       throw new QuotaManagerError(`Role '${rawRole}' is not eligible for trial assessment attempts.`, "UNAUTHORIZED_ROLE");

@@ -4,6 +4,8 @@ import { AuthenticatedRequest } from "../types";
 import { sendSuccess, sendError } from "../utils/response";
 import { logger } from "../utils/logger";
 import { AdminSubscriptionService } from "../services/admin-subscription.service";
+import { PaymentReconciliationService } from "../services/payment-reconciliation.service";
+import { PaymentLifecycleService } from "../services/payment-lifecycle.service";
 import {
   PublishTrialPolicySchema,
   DeactivateTrialPolicySchema,
@@ -563,6 +565,92 @@ export class AdminSubscriptionController {
     } catch (err: any) {
       logger.error("[AdminSubscriptionController.getLibraryOptions] Error:", err.message || err);
       sendError(res, "Failed to load library options", 500);
+    }
+  }
+
+  // ===========================================================================
+  // MODULE J: USER SUBSCRIPTION LIFECYCLE & BILLING VISIBILITY (PHASE 4)
+  // ===========================================================================
+
+  static async getUserSubscriptionLifecycle(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { userId } = req.params;
+      if (!userId) {
+        sendError(res, "userId parameter is required", 400);
+        return;
+      }
+
+      const lifecycle = await AdminSubscriptionService.getUserSubscriptionLifecycle(userId);
+      sendSuccess(res, lifecycle);
+    } catch (err: any) {
+      logger.error("[AdminSubscriptionController.getUserSubscriptionLifecycle] Error:", err.message || err);
+      sendError(res, err.message || "Failed to retrieve user subscription lifecycle", 404);
+    }
+  }
+
+  // ===========================================================================
+  // MODULE K: MINOR SUBSCRIPTION & GUARDIAN POLICY (PHASE 7)
+  // ===========================================================================
+
+  static async getMinorSubscriptionPolicy(_req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const policy = await AdminSubscriptionService.getMinorPolicy();
+      sendSuccess(res, policy);
+    } catch (err: any) {
+      logger.error("[AdminSubscriptionController.getMinorSubscriptionPolicy] Error:", err.message || err);
+      sendError(res, "Failed to load minor subscription policy", 500);
+    }
+  }
+
+  static async updateMinorSubscriptionPolicy(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { UpdateMinorSubscriptionPolicySchema } = await import("../validators/admin-subscription.schema");
+      const parseResult = UpdateMinorSubscriptionPolicySchema.safeParse(req.body);
+      if (!parseResult.success) {
+        sendError(res, `Validation failed: ${formatZodErrors(parseResult.error)}`, 400);
+        return;
+      }
+
+      const clientIp = (req.ip || req.headers?.["x-forwarded-for"]?.toString() || "127.0.0.1").split(",")[0].trim();
+      const userAgent = req.headers?.["user-agent"] || "unknown";
+
+      const updated = await AdminSubscriptionService.updateMinorPolicy(
+        parseResult.data,
+        req.user!.id,
+        { ipAddress: clientIp, userAgent }
+      );
+
+      sendSuccess(res, updated, "Minor subscription policy updated successfully");
+    } catch (err: any) {
+      logger.error("[AdminSubscriptionController.updateMinorSubscriptionPolicy] Error:", err.message || err);
+      sendError(res, err.message || "Failed to update minor subscription policy", 400);
+    }
+  }
+
+  // =============================================================================
+  // MODULE K: PAYMENT READINESS, IDEMPOTENCY & RECONCILIATION (PHASE 8)
+  // =============================================================================
+
+  static async getPaymentReconciliation(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const discrepancyType = req.query.discrepancyType as any;
+      const orderId = req.query.orderId as string | undefined;
+      const findings = await PaymentReconciliationService.listFindings({ discrepancyType, orderId });
+      sendSuccess(res, findings, "Payment reconciliation findings retrieved successfully");
+    } catch (err: any) {
+      logger.error("[AdminSubscriptionController.getPaymentReconciliation] Error:", err.message || err);
+      sendError(res, err.message || "Failed to retrieve reconciliation findings", 500);
+    }
+  }
+
+  static async getPaymentLifecycle(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { paymentId } = req.params;
+      const transitions = await PaymentLifecycleService.getTransitions(paymentId);
+      sendSuccess(res, transitions, "Payment lifecycle transitions retrieved successfully");
+    } catch (err: any) {
+      logger.error("[AdminSubscriptionController.getPaymentLifecycle] Error:", err.message || err);
+      sendError(res, err.message || "Failed to retrieve payment lifecycle", 500);
     }
   }
 }

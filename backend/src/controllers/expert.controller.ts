@@ -9,23 +9,16 @@ import { AuthenticatedRequest } from "../types";
 import { query } from "../config/db";
 import { sendSuccess, sendError } from "../utils/response";
 import { logger } from "../utils/logger";
+import { checkExpertApprovalStatus } from "../middleware/expert-approval.middleware";
 
 export class ExpertController {
   /**
    * Helper to verify whether expert credentials have been approved by administrator.
-   * Admins are exempt.
+   * Delegates to centralized checkExpertApprovalStatus.
    */
   private static async isExpertApproved(userId: string, role: string): Promise<boolean> {
-    if (role === "admin") return true;
-    try {
-      const res = await query<{ verification_status: string }>(
-        `SELECT verification_status FROM public.expert_profiles WHERE user_id = $1`,
-        [userId]
-      );
-      return res.rows[0]?.verification_status === "approved" || res.rows[0]?.verification_status === "verified";
-    } catch {
-      return false;
-    }
+    const status = await checkExpertApprovalStatus(userId, role);
+    return status.approved;
   }
 
   /**

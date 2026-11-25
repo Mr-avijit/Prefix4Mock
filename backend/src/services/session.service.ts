@@ -209,6 +209,11 @@ export class SessionService {
     user: AuthenticatedUser,
     req?: Request
   ): Promise<SessionCreationResult> {
+    const BLOCKED_ACCOUNT_STATUSES = ["suspended", "blocked", "rejected", "deleted"];
+    if (user.accountStatus && BLOCKED_ACCOUNT_STATUSES.includes(user.accountStatus.toLowerCase())) {
+      throw new Error(`Cannot create session for ${user.accountStatus} user account.`);
+    }
+
     // 1. Generate high-entropy opaque refresh token (256 bits / 32 bytes)
     const rawRefreshToken = crypto.randomBytes(32).toString("hex");
     const refreshHash = this.hashRefreshToken(rawRefreshToken);
@@ -373,6 +378,15 @@ export class SessionService {
       logger.info(
         `[SessionService] Database recognized concurrent refresh within grace window for session ${result.out_session_id}`
       );
+
+      const blockedStatuses = ["suspended", "blocked", "rejected", "deleted"];
+      if (result.out_account_status && blockedStatuses.includes(result.out_account_status.toLowerCase())) {
+        logger.warn(
+          `[SessionService] Grace-period refresh rejected: User ${result.out_user_id} account status is ${result.out_account_status}.`
+        );
+        return { success: false, error: "user_blocked" };
+      }
+
       const user: AuthenticatedUser = {
         id: result.out_user_id,
         email: result.out_email,
@@ -411,6 +425,14 @@ export class SessionService {
 
     if (result.out_status !== "success") {
       return { success: false, error: result.out_status };
+    }
+
+    const blockedStatuses = ["suspended", "blocked", "rejected", "deleted"];
+    if (result.out_account_status && blockedStatuses.includes(result.out_account_status.toLowerCase())) {
+      logger.warn(
+        `[SessionService] Refresh rejected: User ${result.out_user_id} account status is ${result.out_account_status}.`
+      );
+      return { success: false, error: "user_blocked" };
     }
 
     const user: AuthenticatedUser = {
@@ -538,8 +560,19 @@ export class SessionService {
         }),
       ]);
 
-      const accountStatus = userRecord?.account_status || decoded.accountStatus || "active";
-      if (accountStatus === "suspended" || accountStatus === "blocked" || accountStatus === "rejected") {
+      if (!userRecord) {
+        logger.warn(`[verifySessionToken] User record ${decoded.sub} not found in database.`);
+        return null;
+      }
+
+      const accountStatus = userRecord.account_status || decoded.accountStatus || "active";
+      if (
+        accountStatus === "suspended" ||
+        accountStatus === "blocked" ||
+        accountStatus === "rejected" ||
+        accountStatus === "deleted"
+      ) {
+        logger.warn(`[verifySessionToken] User ${decoded.sub} account is ${accountStatus}. Access denied.`);
         return null;
       }
 
@@ -750,11 +783,15 @@ export class SessionService {
   }
 
   /**
-   * Lists all active sessions for a user with rich device & browser metadata via Prisma.
+   * Lists sessions and login history for a user with rich device, browser & lifecycle metadata via Prisma.
    */
   static async getUserSessions(
     userId: string,
-    currentSessionId?: string
+    currentSessionId?: string,
+    options?: {
+      includeHistorical?: boolean;
+      limit?: number;
+    }
   ): Promise<
     Array<{
       id: string;
@@ -767,16 +804,31 @@ export class SessionService {
       lastSeenAt: string;
       expiresAt: string;
       isCurrent: boolean;
+      isRevoked: boolean;
+      revokedAt: string | null;
+      revocationReason: string | null;
+      status: "ACTIVE" | "EXPIRED" | "REVOKED";
     }>
   > {
     try {
+      const includeHistorical = options?.includeHistorical ?? true;
+      const limit = options?.limit || 50;
+
+      const whereClause: any = {
+        user_id: userId,
+      };
+
+      if (!includeHistorical) {
+        whereClause.revoked_at = null;
+        whereClause.is_revoked = false;
+        whereClause.OR = [
+          { refresh_expires_at: { gt: new Date() } },
+          { expires_at: { gt: new Date() } },
+        ];
+      }
+
       const sessions = await prisma.user_sessions.findMany({
-        where: {
-          user_id: userId,
-          revoked_at: null,
-          is_revoked: false,
-          expires_at: { gt: new Date() },
-        },
+        where: whereClause,
         select: {
           id: true,
           ip_address: true,
@@ -787,13 +839,33 @@ export class SessionService {
           created_at: true,
           last_seen_at: true,
           expires_at: true,
+          refresh_expires_at: true,
+          absolute_expires_at: true,
+          revoked_at: true,
+          is_revoked: true,
+          revocation_reason: true,
         },
-        orderBy: { last_seen_at: "desc" },
-        take: 25,
+        orderBy: { created_at: "desc" },
+        take: limit,
       });
+
+      const now = Date.now();
 
       return sessions.map((row) => {
         const meta = parseDeviceMetadata(row.user_agent);
+        const isRevoked = Boolean(row.is_revoked || row.revoked_at);
+
+        // Determine session validity using refresh/absolute TTL
+        const effectiveExpiry = row.refresh_expires_at || row.absolute_expires_at || row.expires_at;
+        const isTimeExpired = effectiveExpiry ? new Date(effectiveExpiry).getTime() <= now : false;
+
+        let status: "ACTIVE" | "EXPIRED" | "REVOKED" = "ACTIVE";
+        if (isRevoked) {
+          status = "REVOKED";
+        } else if (isTimeExpired) {
+          status = "EXPIRED";
+        }
+
         return {
           id: row.id,
           ipAddress: row.ip_address,
@@ -803,8 +875,12 @@ export class SessionService {
           osName: row.os_name || meta.osName,
           createdAt: row.created_at.toISOString(),
           lastSeenAt: row.last_seen_at.toISOString(),
-          expiresAt: row.expires_at.toISOString(),
+          expiresAt: effectiveExpiry ? new Date(effectiveExpiry).toISOString() : row.expires_at.toISOString(),
           isCurrent: row.id === currentSessionId,
+          isRevoked,
+          revokedAt: row.revoked_at ? row.revoked_at.toISOString() : null,
+          revocationReason: row.revocation_reason || null,
+          status,
         };
       });
     } catch (err: any) {

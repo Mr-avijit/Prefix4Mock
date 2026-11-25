@@ -127,11 +127,18 @@ export interface UserSubscriptionDetailsResponse {
   entitlement: EntitlementInfo;
   trial: UserTrialInfo | null;
   expert: ExpertSubscriptionInfo | null;
+  grace?: {
+    isActive: boolean;
+    gracePeriodEnd: string | null;
+    remainingHours: number;
+    warningMessage: string | null;
+  } | null;
   plans: any[];
   currentSubscription: any;
   userSub: any;
   history: any[];
   invoices: any[];
   payments: any[];
+  minorEligibility?: any;
 }
 
