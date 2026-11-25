@@ -682,10 +682,21 @@ model announcements {
   requires_acknowledgement      Boolean                         @default(false)
   scheduled_for                 DateTime?                       @db.Timestamptz(6)
   metadata                      Json?                           @default("{}")
+  comments_enabled              Boolean                         @default(true)
+  reactions_enabled             Boolean                         @default(true)
+  replies_enabled               Boolean                         @default(true)
+  author_role                   String                          @default("admin") @db.VarChar(20)
   announcement_acknowledgements announcement_acknowledgements[]
   announcement_attachments      announcement_attachments[]
   announcement_reads            announcement_reads[]
   announcement_targets          announcement_targets[]
+  announcement_reactions        announcement_reactions[]
+  announcement_comments         announcement_comments[]
+  announcement_bookmarks        announcement_bookmarks[]
+  announcement_reports          announcement_reports[]
+  announcement_job_details      announcement_job_details?
+  announcement_job_verification_logs announcement_job_verification_logs[]
+  announcement_engagement_logs  announcement_engagement_logs[]
   users                         public_users?                   @relation(fields: [created_by], references: [id], onUpdate: NoAction)
 
   @@index([is_pinned], map: "idx_announcements_is_pinned")
@@ -1237,6 +1248,7 @@ model exam_categories {
   questions  questions[]
   mocks      mocks[]
   library_resource_exams library_resource_exams[]
+  library_roadmaps       library_roadmaps[]
 
   @@unique([exam_id, code], map: "unique_exam_category")
   @@index([exam_id], map: "idx_exam_categories_exam")
@@ -1259,6 +1271,7 @@ model exams {
   question_exams        question_exams[]
   mocks                 mocks[]
   library_resource_exams library_resource_exams[]
+  library_roadmaps       library_roadmaps[]
 
   @@schema("public")
 }
@@ -2885,6 +2898,15 @@ model public_users {
   announcement_acknowledgements                                               announcement_acknowledgements[]
   announcement_reads                                                          announcement_reads[]
   announcements                                                               announcements[]
+  announcement_reactions                                                      announcement_reactions[]
+  announcement_comments                                                       announcement_comments[]
+  announcement_bookmarks                                                      announcement_bookmarks[]
+  announcement_reports                                                        announcement_reports[]         @relation("ReportsCreated")
+  announcement_job_verification_logs                                          announcement_job_verification_logs[]
+  announcement_engagement_logs                                                announcement_engagement_logs[]
+  library_roadmaps                                                            library_roadmaps[]
+  library_roadmap_enrollments                                                 library_roadmap_enrollments[]
+  library_roadmap_user_progress                                               library_roadmap_user_progress[]
   api_rate_limits                                                             api_rate_limits[]
   aspirant_profiles                                                           aspirant_profiles?
   guardian_relationship                                                       guardian_relationships?
@@ -3102,6 +3124,8 @@ enum announcement_status_enum {
   unpublished
   expired
   archived
+  pending_review
+  changes_requested
 
   @@schema("public")
 }
@@ -3602,6 +3626,7 @@ model library_resources {
   topics                 topics?                      @relation(fields: [topic_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
   users                  public_users?                @relation(fields: [created_by], references: [id], onDelete: SetNull, onUpdate: NoAction)
   library_resource_exams library_resource_exams[]
+  library_roadmap_tasks  library_roadmap_tasks[]
   library_assignments    library_assignments[]
   library_bookmarks      library_bookmarks[]
   library_access_logs    library_access_logs[]
@@ -4376,6 +4401,275 @@ model payment_reconciliation_findings {
   @@index([discrepancy_type], map: "idx_reconciliation_findings_type")
   @@index([order_id], map: "idx_reconciliation_findings_order")
   @@index([detected_at], map: "idx_reconciliation_findings_detected")
+  @@schema("public")
+}
+
+// =============================================================================
+// MIGRATION 0056: EXAM PREPARATION ROADMAPS & GUIDED STUDY PLANS
+// =============================================================================
+
+model library_roadmaps {
+  id                    String                       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  title                 String                       @db.VarChar(255)
+  description           String?                      @db.Text
+  exam_id               String                       @db.Uuid
+  exam_category_id      String?                      @db.Uuid
+  target_duration_weeks Int                          @default(12)
+  estimated_total_hours Int                          @default(120)
+  difficulty_level      String                       @default("intermediate") @db.VarChar(50)
+  access_type           String                       @default("free") @db.VarChar(50)
+  status                String                       @default("draft") @db.VarChar(50)
+  published_at          DateTime?                    @db.Timestamptz(6)
+  created_by            String?                      @db.Uuid
+  owner_role            String                       @default("admin") @db.VarChar(50)
+  tags                  Json?                        @default("[]")
+  created_at            DateTime                     @default(now()) @db.Timestamptz(6)
+  updated_at            DateTime                     @default(now()) @db.Timestamptz(6)
+  exams                 exams                        @relation(fields: [exam_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  exam_categories       exam_categories?             @relation(fields: [exam_category_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  users                 public_users?                @relation(fields: [created_by], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  phases                library_roadmap_phases[]
+  enrollments           library_roadmap_enrollments[]
+
+  @@index([exam_id], map: "idx_lib_roadmaps_exam")
+  @@index([status], map: "idx_lib_roadmaps_status")
+  @@index([access_type], map: "idx_lib_roadmaps_access")
+  @@index([published_at(sort: Desc)], map: "idx_lib_roadmaps_published")
+  @@schema("public")
+}
+
+model library_roadmap_phases {
+  id                String                      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  roadmap_id        String                      @db.Uuid
+  title             String                      @db.VarChar(255)
+  description       String?                     @db.Text
+  order_index       Int                         @default(1)
+  target_week_start Int                         @default(1)
+  target_week_end   Int                         @default(4)
+  created_at        DateTime                    @default(now()) @db.Timestamptz(6)
+  updated_at        DateTime                    @default(now()) @db.Timestamptz(6)
+  roadmap           library_roadmaps            @relation(fields: [roadmap_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  milestones        library_roadmap_milestones[]
+
+  @@index([roadmap_id, order_index], map: "idx_lib_phases_roadmap")
+  @@schema("public")
+}
+
+model library_roadmap_milestones {
+  id          String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  phase_id    String                  @db.Uuid
+  title       String                  @db.VarChar(255)
+  description String?                 @db.Text
+  order_index Int                     @default(1)
+  created_at  DateTime                @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime                @default(now()) @db.Timestamptz(6)
+  phase       library_roadmap_phases  @relation(fields: [phase_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  tasks       library_roadmap_tasks[]
+
+  @@index([phase_id, order_index], map: "idx_lib_milestones_phase")
+  @@schema("public")
+}
+
+model library_roadmap_tasks {
+  id                String                         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  milestone_id      String                         @db.Uuid
+  title             String                         @db.VarChar(255)
+  description       String?                        @db.Text
+  task_type         String                         @default("read_resource") @db.VarChar(50)
+  estimated_minutes Int                            @default(45)
+  order_index       Int                            @default(1)
+  resource_id       String?                        @db.Uuid
+  is_mandatory      Boolean                        @default(true)
+  created_at        DateTime                       @default(now()) @db.Timestamptz(6)
+  updated_at        DateTime                       @default(now()) @db.Timestamptz(6)
+  milestone         library_roadmap_milestones     @relation(fields: [milestone_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  resource          library_resources?             @relation(fields: [resource_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  user_progress     library_roadmap_user_progress[]
+
+  @@index([milestone_id, order_index], map: "idx_lib_tasks_milestone")
+  @@index([resource_id], map: "idx_lib_tasks_resource")
+  @@schema("public")
+}
+
+model library_roadmap_enrollments {
+  id                       String                         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  roadmap_id               String                         @db.Uuid
+  user_id                  String                         @db.Uuid
+  status                   String                         @default("active") @db.VarChar(50)
+  enrolled_at              DateTime                       @default(now()) @db.Timestamptz(6)
+  completed_at             DateTime?                      @db.Timestamptz(6)
+  last_activity_at         DateTime                       @default(now()) @db.Timestamptz(6)
+  target_completion_date   DateTime?                      @db.Timestamptz(6)
+  daily_study_goal_minutes Int?                           @default(60)
+  created_at               DateTime                       @default(now()) @db.Timestamptz(6)
+  updated_at               DateTime                       @default(now()) @db.Timestamptz(6)
+  roadmap                  library_roadmaps               @relation(fields: [roadmap_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users                    public_users                   @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  user_progress            library_roadmap_user_progress[]
+
+  @@unique([user_id, roadmap_id], map: "uq_user_roadmap_enrollment")
+  @@index([user_id, status], map: "idx_lib_enrollments_user")
+  @@index([roadmap_id], map: "idx_lib_enrollments_roadmap")
+  @@schema("public")
+}
+
+model library_roadmap_user_progress {
+  id                 String                      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  enrollment_id      String                      @db.Uuid
+  user_id            String                      @db.Uuid
+  task_id            String                      @db.Uuid
+  status             String                      @default("completed") @db.VarChar(50)
+  completed_at       DateTime                    @default(now()) @db.Timestamptz(6)
+  notes              String?                     @db.Text
+  time_spent_minutes Int?
+  created_at         DateTime                    @default(now()) @db.Timestamptz(6)
+  enrollment         library_roadmap_enrollments @relation(fields: [enrollment_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users              public_users                @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  task               library_roadmap_tasks       @relation(fields: [task_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([user_id, task_id], map: "uq_user_roadmap_task_progress")
+  @@index([user_id, task_id], map: "idx_lib_progress_user")
+  @@index([enrollment_id], map: "idx_lib_progress_enrollment")
+  @@schema("public")
+}
+
+// =============================================================================
+// MIGRATIONS 0058 - 0061: ANNOUNCEMENT SYSTEM EXTENSIONS
+// =============================================================================
+
+model announcement_reactions {
+  id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  announcement_id String        @db.Uuid
+  user_id         String        @db.Uuid
+  reaction_type   String        @db.VarChar(20)
+  created_at      DateTime      @default(now()) @db.Timestamptz(6)
+  announcements   announcements @relation(fields: [announcement_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users           public_users  @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([announcement_id, user_id], map: "unique_announcement_user_reaction")
+  @@index([announcement_id, reaction_type], map: "idx_announcement_reactions_announcement_type")
+  @@index([user_id], map: "idx_announcement_reactions_user")
+  @@schema("public")
+}
+
+model announcement_comments {
+  id                   String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  announcement_id      String                  @db.Uuid
+  user_id              String                  @db.Uuid
+  parent_id            String?                 @db.Uuid
+  content              String                  @db.Text
+  is_pinned            Boolean                 @default(false)
+  is_expert_reply      Boolean                 @default(false)
+  is_deleted           Boolean                 @default(false)
+  deleted_at           DateTime?               @db.Timestamptz(6)
+  created_at           DateTime                @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime                @default(now()) @db.Timestamptz(6)
+  announcements        announcements           @relation(fields: [announcement_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users                public_users            @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  parent               announcement_comments?  @relation("CommentReplies", fields: [parent_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  replies              announcement_comments[] @relation("CommentReplies")
+  announcement_reports announcement_reports[]
+
+  @@index([announcement_id, created_at(sort: Desc)], map: "idx_announcement_comments_announcement")
+  @@index([parent_id], map: "idx_announcement_comments_parent")
+  @@index([user_id], map: "idx_announcement_comments_user")
+  @@schema("public")
+}
+
+model announcement_bookmarks {
+  id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  announcement_id String        @db.Uuid
+  user_id         String        @db.Uuid
+  created_at      DateTime      @default(now()) @db.Timestamptz(6)
+  announcements   announcements @relation(fields: [announcement_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users           public_users  @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([announcement_id, user_id], map: "unique_announcement_user_bookmark")
+  @@index([user_id, created_at(sort: Desc)], map: "idx_announcement_bookmarks_user_created")
+  @@schema("public")
+}
+
+model announcement_reports {
+  id              String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reporter_id     String                 @db.Uuid
+  announcement_id String?                @db.Uuid
+  comment_id      String?                @db.Uuid
+  reason          String                 @db.VarChar(50)
+  details         String?                @db.Text
+  status          String                 @default("pending") @db.VarChar(20)
+  reviewed_by     String?                @db.Uuid
+  reviewed_at     DateTime?              @db.Timestamptz(6)
+  resolution_note String?                @db.Text
+  created_at      DateTime               @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime               @default(now()) @db.Timestamptz(6)
+  users           public_users           @relation("ReportsCreated", fields: [reporter_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  announcements   announcements?         @relation(fields: [announcement_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  comments        announcement_comments? @relation(fields: [comment_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([status], map: "idx_announcement_reports_status")
+  @@index([reporter_id], map: "idx_announcement_reports_reporter")
+  @@index([announcement_id], map: "idx_announcement_reports_announcement")
+  @@schema("public")
+}
+
+model announcement_job_details {
+  id                                 String                               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  announcement_id                    String                               @unique @db.Uuid
+  job_title                          String                               @db.VarChar(255)
+  organization_name                  String                               @db.VarChar(255)
+  opportunity_type                   String                               @default("job") @db.VarChar(32)
+  sector                             String                               @default("other") @db.VarChar(32)
+  application_deadline               DateTime?                            @db.Timestamptz(6)
+  official_link                      String?                              @db.VarChar(1000)
+  salary_range                       String?                              @db.VarChar(128)
+  eligibility_criteria               String?                              @db.Text
+  total_vacancies                    Int?
+  is_verified                        Boolean                              @default(false)
+  verified_by                        String?                              @db.Uuid
+  verified_at                        DateTime?                            @db.Timestamptz(6)
+  verification_notes                 String?                              @db.Text
+  created_at                         DateTime                             @default(now()) @db.Timestamptz(6)
+  updated_at                         DateTime                             @default(now()) @db.Timestamptz(6)
+  announcements                      announcements                        @relation(fields: [announcement_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  announcement_job_verification_logs announcement_job_verification_logs[]
+
+  @@index([opportunity_type], map: "idx_job_details_opportunity_type")
+  @@index([sector], map: "idx_job_details_sector")
+  @@index([application_deadline], map: "idx_job_details_deadline")
+  @@index([is_verified], map: "idx_job_details_verified")
+  @@schema("public")
+}
+
+model announcement_job_verification_logs {
+  id                       String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  announcement_id          String                   @db.Uuid
+  job_details_id           String                   @db.Uuid
+  action                   String                   @db.VarChar(30)
+  verified_by              String                   @db.Uuid
+  notes                    String?                  @db.Text
+  created_at               DateTime                 @default(now()) @db.Timestamptz(6)
+  announcements            announcements            @relation(fields: [announcement_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  announcement_job_details announcement_job_details @relation(fields: [job_details_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users                    public_users             @relation(fields: [verified_by], references: [id], onUpdate: NoAction)
+
+  @@index([announcement_id], map: "idx_job_verify_logs_announcement")
+  @@index([job_details_id], map: "idx_job_verify_logs_details")
+  @@index([verified_by], map: "idx_job_verify_logs_verifier")
+  @@schema("public")
+}
+
+model announcement_engagement_logs {
+  id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  announcement_id String        @db.Uuid
+  user_id         String        @db.Uuid
+  event_type      String        @db.VarChar(50)
+  metadata        Json?         @default("{}")
+  created_at      DateTime      @default(now()) @db.Timestamptz(6)
+  announcements   announcements @relation(fields: [announcement_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users           public_users  @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([announcement_id, event_type], map: "idx_announcement_engagement_event")
+  @@index([user_id, created_at(sort: Desc)], map: "idx_announcement_engagement_user")
   @@schema("public")
 }
 
