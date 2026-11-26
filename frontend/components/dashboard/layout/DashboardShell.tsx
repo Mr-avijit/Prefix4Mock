@@ -12,13 +12,15 @@ import { X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import TrialExpiryModal from "@/components/subscription/TrialExpiryModal";
+import { UserWallet } from "@/lib/services/wallet.service";
 
 interface DashboardShellProps {
   role: "student" | "aspirant" | "expert" | "admin";
   children: React.ReactNode;
+  initialWallet?: UserWallet | null;
 }
 
-export default function DashboardShell({ role, children }: DashboardShellProps) {
+export default function DashboardShell({ role, children, initialWallet = null }: DashboardShellProps) {
   const [sidebarState, setSidebarState] = useState<"expanded" | "collapsed">("expanded");
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [showTrialExpiryModal, setShowTrialExpiryModal] = useState(false);
@@ -124,6 +126,7 @@ export default function DashboardShell({ role, children }: DashboardShellProps) 
         <DashboardHeader
           role={role}
           onMobileMenuOpen={() => setIsMobileOpen(true)}
+          initialWallet={initialWallet}
         />
 
         {/* Content Pane */}

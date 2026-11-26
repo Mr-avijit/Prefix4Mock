@@ -6,15 +6,17 @@ import Notifications from "./Notifications";
 import Help from "./Help";
 import UserProfileMenu from "./UserProfileMenu";
 import DashboardWalletWidget from "./DashboardWalletWidget";
+import { UserWallet } from "@/lib/services/wallet.service";
 
 interface HeaderActionsProps {
   role: string;
+  initialWallet?: UserWallet | null;
 }
 
-export default function HeaderActions({ role }: HeaderActionsProps) {
+export default function HeaderActions({ role, initialWallet = null }: HeaderActionsProps) {
   return (
     <div className="flex items-center gap-2 select-none">
-      <DashboardWalletWidget role={role} />
+      <DashboardWalletWidget role={role} initialWallet={initialWallet} />
       <div className="w-[1px] h-4 bg-border/30 mx-0.5 shrink-0" />
       <ThemeToggle />
       <Notifications />

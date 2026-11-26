@@ -20,7 +20,8 @@ class ApiClient {
     if (!ApiClient.refreshPromise) {
       ApiClient.refreshPromise = (async () => {
         try {
-          const refreshRes = await fetch(`${baseUrl}/api/auth/refresh`, {
+          const refreshUrl = typeof window !== "undefined" ? "/api/auth/refresh" : `${baseUrl}/api/auth/refresh`;
+          const refreshRes = await fetch(refreshUrl, {
             method: "POST",
             credentials: "include",
             headers: { "Content-Type": "application/json" },
@@ -63,7 +64,10 @@ class ApiClient {
     }
 
     const cleanEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
-    const url = `${this.baseUrl}${cleanEndpoint}`;
+    const url =
+      typeof window !== "undefined" && cleanEndpoint.startsWith("/api/")
+        ? cleanEndpoint
+        : `${this.baseUrl}${cleanEndpoint}`;
 
     let res = await fetch(url, {
       credentials: options.credentials || "include",

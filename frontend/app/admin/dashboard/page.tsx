@@ -1,11 +1,21 @@
 import React from "react";
 import PageContainer from "@/components/dashboard/layout/PageContainer";
-import { getAdminDashboardSummary } from "@/lib/actions/adminDashboard";
+import {
+  getAdminDashboardSummary,
+  getAdminSystemHealth,
+  getRecentAdminActivity,
+} from "@/lib/actions/adminDashboard";
+import { getUserStats } from "@/lib/actions/users";
 import AdminDashboardClient from "@/components/dashboard/admin/AdminDashboardClient";
 import ErrorState from "@/components/dashboard/shared/ErrorState";
 
 export default async function AdminDashboardPage() {
-  const summary = await getAdminDashboardSummary();
+  const [summary, userStatsRes, health, activityRes] = await Promise.all([
+    getAdminDashboardSummary(),
+    getUserStats().catch(() => ({ success: false, stats: undefined })),
+    getAdminSystemHealth().catch(() => null),
+    getRecentAdminActivity().catch(() => ({ success: false, activities: [] })),
+  ]);
 
   if (!summary.success || !summary.stats) {
     return (
@@ -24,7 +34,10 @@ export default async function AdminDashboardPage() {
     <PageContainer>
       <AdminDashboardClient 
         initialStats={summary.stats} 
-        initialGrowth={summary.growthData || []} 
+        initialGrowth={summary.growthData || []}
+        initialUserDistribution={userStatsRes?.success ? userStatsRes.stats : undefined}
+        initialHealth={health || undefined}
+        initialActivities={activityRes?.success ? activityRes.activities : []}
       />
     </PageContainer>
   );

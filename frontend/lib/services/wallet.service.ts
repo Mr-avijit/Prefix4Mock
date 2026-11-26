@@ -121,7 +121,34 @@ export class FrontendWalletService {
    */
   static async getMyWallet(): Promise<UserWallet> {
     const res = await apiClient.get<any>("/api/wallet/my");
-    return res?.data !== undefined ? res.data : res;
+    const data = res?.data !== undefined ? res.data : res;
+    if (data && typeof data === "object") {
+      if (!data.formatted_available && typeof data.available_balance_inr === "number") {
+        data.formatted_available = new Intl.NumberFormat("en-IN", {
+          style: "currency",
+          currency: "INR",
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        }).format(data.available_balance_inr);
+      }
+      if (!data.formatted_pending && typeof data.pending_balance_inr === "number") {
+        data.formatted_pending = new Intl.NumberFormat("en-IN", {
+          style: "currency",
+          currency: "INR",
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        }).format(data.pending_balance_inr);
+      }
+      if (!data.formatted_locked && typeof data.locked_balance_inr === "number") {
+        data.formatted_locked = new Intl.NumberFormat("en-IN", {
+          style: "currency",
+          currency: "INR",
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        }).format(data.locked_balance_inr);
+      }
+    }
+    return data;
   }
 
   /**

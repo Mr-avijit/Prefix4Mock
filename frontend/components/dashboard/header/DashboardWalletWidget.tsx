@@ -2,20 +2,43 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { Wallet, Clock, AlertCircle } from "lucide-react";
+import { Wallet, Clock } from "lucide-react";
 import {
   FrontendWalletService,
   UserWallet,
 } from "@/lib/services/wallet.service";
+import { getWalletBalanceAction } from "@/lib/actions/wallet";
 
 interface DashboardWalletWidgetProps {
   role: string;
+  initialWallet?: UserWallet | null;
 }
 
-export default function DashboardWalletWidget({ role }: DashboardWalletWidgetProps) {
+/**
+ * Format balance in Indian Rupees (INR) using authoritative locale formatting.
+ */
+function formatINR(amount?: number, formatted?: string): string {
+  if (formatted && formatted.trim().length > 0) {
+    return formatted;
+  }
+  if (typeof amount === "number") {
+    return new Intl.NumberFormat("en-IN", {
+      style: "currency",
+      currency: "INR",
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(amount);
+  }
+  return "₹0.00";
+}
+
+export default function DashboardWalletWidget({
+  role,
+  initialWallet = null,
+}: DashboardWalletWidgetProps) {
   const router = useRouter();
-  const [wallet, setWallet] = useState<UserWallet | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [wallet, setWallet] = useState<UserWallet | null>(initialWallet);
+  const [loading, setLoading] = useState<boolean>(!initialWallet);
   const [error, setError] = useState<boolean>(false);
 
   const normalizedRole = (role || "").toLowerCase();
@@ -35,23 +58,61 @@ export default function DashboardWalletWidget({ role }: DashboardWalletWidgetPro
     }
   };
 
-  const fetchWallet = useCallback(async () => {
+  const refreshWallet = useCallback(async (isSilent = false) => {
     try {
-      setLoading(true);
-      setError(false);
-      const data = await FrontendWalletService.getMyWallet();
-      setWallet(data);
-    } catch (err: any) {
-      console.warn("[DashboardWalletWidget] Failed to load wallet balance:", err.message);
+      // Primary: Authoritative Server Action directly connecting to Express backend pg.Pool
+      const serverResult = await getWalletBalanceAction().catch(() => null);
+      if (serverResult?.success && serverResult.wallet) {
+        setWallet(serverResult.wallet);
+        setError(false);
+        return;
+      }
+
+      // Secondary: Standard Client Service routed through Next.js proxy
+      const data = await FrontendWalletService.getMyWallet().catch(() => null);
+      if (data && typeof data === "object") {
+        setWallet(data);
+        setError(false);
+        return;
+      }
+
+      setError(true);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn("[DashboardWalletWidget] Failed to load wallet balance:", msg);
       setError(true);
     } finally {
-      setLoading(false);
+      if (!isSilent) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    fetchWallet();
-  }, [fetchWallet]);
+    let ignore = false;
+    const run = async () => {
+      if (!ignore) {
+        await refreshWallet(false);
+      }
+    };
+    void run();
+    return () => {
+      ignore = true;
+    };
+  }, [refreshWallet]);
+
+  // Window visibility listener for real-time balance refresh
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void refreshWallet(true);
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [refreshWallet]);
 
   const handleNavigate = () => {
     router.push(getWalletHref());
@@ -68,33 +129,55 @@ export default function DashboardWalletWidget({ role }: DashboardWalletWidgetPro
   const pendingInr = wallet?.pending_balance_inr || 0;
   const hasPending = pendingInr > 0;
 
-  if (loading) {
+  // 1. Loading State (Shimmer skeleton matching pill geometry)
+  if (loading && !wallet) {
     return (
-      <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100/80 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60 animate-pulse">
-        <div className="w-4 h-4 rounded-full bg-slate-300 dark:bg-slate-700" />
-        <div className="hidden sm:flex flex-col gap-1">
-          <div className="w-10 h-2 bg-slate-300 dark:bg-slate-700 rounded" />
-          <div className="w-14 h-3 bg-slate-300 dark:bg-slate-700 rounded" />
+      <div
+        className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-slate-100/80 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60 animate-pulse select-none"
+        aria-label="Loading wallet balance..."
+      >
+        <div className="w-7 h-7 rounded-lg bg-slate-200 dark:bg-slate-700 shrink-0" />
+        <div className="hidden sm:flex flex-col gap-1 text-left">
+          <div className="w-10 h-2 bg-slate-200 dark:bg-slate-700 rounded" />
+          <div className="w-16 h-3 bg-slate-200 dark:bg-slate-700 rounded" />
         </div>
       </div>
     );
   }
 
-  if (error || !wallet) {
+  // 2. Error / Unavailable Fallback State (Truthful, non-fabricating, preserved layout)
+  if (error && !wallet) {
     return (
-      <button
-        type="button"
+      <div
+        role="button"
+        tabIndex={0}
         onClick={handleNavigate}
         onKeyDown={handleKeyDown}
-        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs transition cursor-pointer"
-        title="Open Wallet"
-        aria-label="Open Wallet"
+        title="Wallet balance temporarily unavailable. Click to open wallet."
+        aria-label="Wallet balance unavailable. Click to open wallet."
+        className="group flex items-center gap-2.5 px-3 py-1 rounded-xl bg-slate-50/90 hover:bg-slate-100 dark:bg-slate-900/80 dark:hover:bg-slate-800/90 border border-slate-200/80 hover:border-slate-300 dark:border-slate-800 dark:hover:border-slate-700 transition-all cursor-pointer shadow-xs active:scale-95 select-none focus:outline-none focus:ring-2 focus:ring-slate-500/40"
       >
-        <Wallet className="w-4 h-4 text-slate-400" />
-        <span className="hidden sm:inline font-semibold">Wallet</span>
-      </button>
+        <div className="p-1.5 rounded-lg bg-slate-500/10 text-slate-400 dark:text-slate-500 group-hover:bg-slate-500/20 transition shrink-0">
+          <Wallet className="w-4 h-4" />
+        </div>
+
+        <div className="flex flex-col text-left leading-tight">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 group-hover:text-slate-500 dark:group-hover:text-slate-400">
+            Wallet
+          </span>
+          <span className="text-xs font-semibold text-slate-400 dark:text-slate-500 tracking-tight">
+            Unavailable
+          </span>
+        </div>
+      </div>
     );
   }
+
+  // 3. Active Authoritative Balance Display
+  const availableDisplay = formatINR(
+    wallet?.available_balance_inr,
+    wallet?.formatted_available
+  );
 
   return (
     <div
@@ -102,7 +185,7 @@ export default function DashboardWalletWidget({ role }: DashboardWalletWidgetPro
       tabIndex={0}
       onClick={handleNavigate}
       onKeyDown={handleKeyDown}
-      aria-label={`Wallet balance: ${wallet.formatted_available || `₹${wallet.available_balance_inr.toFixed(2)}`}`}
+      aria-label={`Wallet balance: ${availableDisplay}`}
       className="group flex items-center gap-2.5 px-3 py-1 rounded-xl bg-slate-50/90 hover:bg-slate-100 dark:bg-slate-900/80 dark:hover:bg-slate-800/90 border border-slate-200/80 hover:border-indigo-400 dark:border-slate-700/80 dark:hover:border-indigo-500/80 transition-all cursor-pointer shadow-xs active:scale-95 select-none focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
     >
       {/* Wallet Icon */}
@@ -128,7 +211,7 @@ export default function DashboardWalletWidget({ role }: DashboardWalletWidgetPro
         </div>
 
         <span className="text-xs font-black text-slate-900 dark:text-white tracking-tight group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition">
-          {wallet.formatted_available || `₹${wallet.available_balance_inr.toFixed(2)}`}
+          {availableDisplay}
         </span>
       </div>
     </div>

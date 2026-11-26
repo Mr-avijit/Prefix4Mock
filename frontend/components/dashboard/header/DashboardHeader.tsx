@@ -5,13 +5,19 @@ import { Menu } from "lucide-react";
 import Breadcrumb from "./Breadcrumb";
 import GlobalSearch from "./GlobalSearch";
 import HeaderActions from "./HeaderActions";
+import { UserWallet } from "@/lib/services/wallet.service";
 
 interface DashboardHeaderProps {
   role: string;
   onMobileMenuOpen: () => void;
+  initialWallet?: UserWallet | null;
 }
 
-export default function DashboardHeader({ role, onMobileMenuOpen }: DashboardHeaderProps) {
+export default function DashboardHeader({
+  role,
+  onMobileMenuOpen,
+  initialWallet = null,
+}: DashboardHeaderProps) {
   return (
     <header className="h-16 border border-border/85 bg-surface/85 backdrop-blur-md shadow-sm rounded-xl px-6 flex items-center justify-between sticky top-0 z-20 transition-all duration-300">
       {/* Mobile Layout Left: Hamburger */}
@@ -38,7 +44,7 @@ export default function DashboardHeader({ role, onMobileMenuOpen }: DashboardHea
 
       {/* Right: Actions */}
       <div className="shrink-0 flex items-center">
-        <HeaderActions role={role} />
+        <HeaderActions role={role} initialWallet={initialWallet} />
       </div>
     </header>
   );
