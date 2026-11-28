@@ -320,7 +320,7 @@ export class QuestionService {
                       .then((signed) => {
                         mediaMap.set(m.id, signed.downloadUrl);
                       })
-                      .catch(() => {})
+                      .catch(() => { })
                   );
                 }
               }
@@ -339,7 +339,7 @@ export class QuestionService {
                     optImg = optImg || parsed.image;
                     optText = parsed.text || "";
                   }
-                } catch {}
+                } catch { }
               }
               return {
                 id: o.id,
@@ -428,10 +428,10 @@ export class QuestionService {
                 row.status === "approved"
                   ? "available"
                   : row.status === "pending_review"
-                  ? "in_review"
-                  : row.status === "draft"
-                  ? "draft"
-                  : "archived",
+                    ? "in_review"
+                    : row.status === "draft"
+                      ? "draft"
+                      : "archived",
               times_used: 0,
               times_correct: 0,
               times_wrong: 0
@@ -672,7 +672,7 @@ export class QuestionService {
                   optImg = optImg || parsed.image;
                   optText = parsed.text || "";
                 }
-              } catch {}
+              } catch { }
             }
             return {
               id: o.id,
@@ -769,10 +769,10 @@ export class QuestionService {
               q.status === "approved"
                 ? "available"
                 : q.status === "pending_review"
-                ? "in_review"
-                : q.status === "draft"
-                ? "draft"
-                : "archived",
+                  ? "in_review"
+                  : q.status === "draft"
+                    ? "draft"
+                    : "archived",
 
             times_used: 0,
             times_correct: 0,
@@ -942,7 +942,7 @@ export class QuestionService {
                 optImg = optImg || parsed.image;
                 optText = parsed.text || "";
               }
-            } catch {}
+            } catch { }
           }
           return {
             id: o.id,
@@ -1009,10 +1009,10 @@ export class QuestionService {
           q.status === "approved"
             ? "available"
             : q.status === "pending_review"
-            ? "in_review"
-            : q.status === "draft"
-            ? "draft"
-            : "archived",
+              ? "in_review"
+              : q.status === "draft"
+                ? "draft"
+                : "archived",
         times_used: 0,
         times_correct: 0,
         times_wrong: 0
@@ -1792,8 +1792,8 @@ export class QuestionService {
             status === "rejected" || status === "revision_requested"
               ? comment || "Needs revision."
               : status === "approved"
-              ? null
-              : undefined,
+                ? null
+                : undefined,
           updated_at: new Date()
         },
         select: { id: true, created_by: true, question_code: true }
@@ -1803,8 +1803,8 @@ export class QuestionService {
         status === "approved"
           ? ("approved" as any)
           : status === "rejected"
-          ? ("rejected" as any)
-          : ("revision_requested" as any);
+            ? ("rejected" as any)
+            : ("revision_requested" as any);
 
       await prisma.question_reviews.create({
         data: {
@@ -1865,8 +1865,8 @@ export class QuestionService {
             status === "rejected" || status === "revision_requested"
               ? comment || "Needs revision."
               : status === "approved"
-              ? null
-              : undefined,
+                ? null
+                : undefined,
           updated_at: new Date()
         }
       });
@@ -1875,8 +1875,8 @@ export class QuestionService {
         status === "approved"
           ? ("approved" as any)
           : status === "rejected"
-          ? ("rejected" as any)
-          : ("revision_requested" as any);
+            ? ("rejected" as any)
+            : ("revision_requested" as any);
 
       await prisma.question_reviews.createMany({
         data: questionIds.map((qId) => ({
@@ -2471,10 +2471,10 @@ export class QuestionService {
             const rand5 = Math.floor(10000 + Math.random() * 90000);
             const questionCode = `${langCode}-${targetCode}-${catCode}-${subCode}-${rand5}`;
 
-            const qType = isTrueFalse 
-              ? "true_false" 
+            const qType = isTrueFalse
+              ? "true_false"
               : rawQType === "multiple_choice" || (rawOptions.filter(o => o.is_correct).length > 1 && !["single_choice", "true_false"].includes(rawQType))
-                ? "multiple_choice" 
+                ? "multiple_choice"
                 : "single_choice";
 
             const marks = Math.max(0.5, Number(item.marks) || 1.0);
@@ -2505,8 +2505,8 @@ export class QuestionService {
               data: rawOptions.map(opt => ({
                 question_id: q.id,
                 option_key: opt.option_key,
-                option_text: opt.option_text 
-                  ? String(opt.option_text).trim() 
+                option_text: opt.option_text
+                  ? String(opt.option_text).trim()
                   : (opt.option_image_url ? JSON.stringify({ text: "", image: opt.option_image_url }) : ""),
                 is_correct: opt.is_correct,
                 sort_order: opt.sort_order,
