@@ -12,8 +12,8 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
 -- 1. Create user_wallets table
 CREATE TABLE IF NOT EXISTS public.user_wallets (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid (),
+    user_id UUID NOT NULL REFERENCES public.users (id) ON DELETE CASCADE,
     role VARCHAR(32) NOT NULL,
     currency VARCHAR(10) NOT NULL DEFAULT 'INR',
     available_balance_paise BIGINT NOT NULL DEFAULT 0,
@@ -30,9 +30,13 @@ CREATE TABLE IF NOT EXISTS public.user_wallets (
 );
 
 -- Indexes for user_wallets
-CREATE INDEX IF NOT EXISTS idx_user_wallets_user ON public.user_wallets(user_id);
-CREATE INDEX IF NOT EXISTS idx_user_wallets_role ON public.user_wallets(role);
-CREATE INDEX IF NOT EXISTS idx_user_wallets_frozen ON public.user_wallets(is_frozen) WHERE is_frozen = true;
+CREATE INDEX IF NOT EXISTS idx_user_wallets_user ON public.user_wallets (user_id);
+
+CREATE INDEX IF NOT EXISTS idx_user_wallets_role ON public.user_wallets (role);
+
+CREATE INDEX IF NOT EXISTS idx_user_wallets_frozen ON public.user_wallets (is_frozen)
+WHERE
+    is_frozen = true;
 
 -- 2. Create wallet_transactions table (Immutable Financial Ledger)
 CREATE TABLE IF NOT EXISTS public.wallet_transactions (
@@ -57,11 +61,15 @@ CREATE TABLE IF NOT EXISTS public.wallet_transactions (
 );
 
 -- Indexes for wallet_transactions
-CREATE INDEX IF NOT EXISTS idx_wallet_tx_wallet_created ON public.wallet_transactions(wallet_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_wallet_tx_user_created ON public.wallet_transactions(user_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_wallet_tx_reference ON public.wallet_transactions(reference_type, reference_id);
-CREATE INDEX IF NOT EXISTS idx_wallet_tx_status ON public.wallet_transactions(status);
-CREATE INDEX IF NOT EXISTS idx_wallet_tx_type ON public.wallet_transactions(transaction_type);
+CREATE INDEX IF NOT EXISTS idx_wallet_tx_wallet_created ON public.wallet_transactions (wallet_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_wallet_tx_user_created ON public.wallet_transactions (user_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_wallet_tx_reference ON public.wallet_transactions (reference_type, reference_id);
+
+CREATE INDEX IF NOT EXISTS idx_wallet_tx_status ON public.wallet_transactions (status);
+
+CREATE INDEX IF NOT EXISTS idx_wallet_tx_type ON public.wallet_transactions (transaction_type);
 
 -- 3. Create wallet_audit_logs table
 CREATE TABLE IF NOT EXISTS public.wallet_audit_logs (
@@ -75,12 +83,15 @@ CREATE TABLE IF NOT EXISTS public.wallet_audit_logs (
 );
 
 -- Indexes for wallet_audit_logs
-CREATE INDEX IF NOT EXISTS idx_wallet_audit_wallet_created ON public.wallet_audit_logs(wallet_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_wallet_audit_actor ON public.wallet_audit_logs(actor_id);
+CREATE INDEX IF NOT EXISTS idx_wallet_audit_wallet_created ON public.wallet_audit_logs (wallet_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_wallet_audit_actor ON public.wallet_audit_logs (actor_id);
 
 -- 4. Enable Row Level Security (RLS)
 ALTER TABLE public.user_wallets ENABLE ROW LEVEL SECURITY;
+
 ALTER TABLE public.wallet_transactions ENABLE ROW LEVEL SECURITY;
+
 ALTER TABLE public.wallet_audit_logs ENABLE ROW LEVEL SECURITY;
 
 -- 5. Default policies (Service role bypasses RLS)

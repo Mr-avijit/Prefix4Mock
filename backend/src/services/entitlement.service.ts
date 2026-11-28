@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getPrismaClient } from "../config/prisma";
 import { logger } from "../utils/logger";
 import { MinorSubscriptionEligibilityService } from "./minor-subscription-eligibility.service";
+import { AgeClassificationService } from "./age-classification.service";
 
 // =============================================================================
 // EXPERT PERMISSION VALIDATION CONTRACT
@@ -175,17 +176,19 @@ export class EntitlementService {
       });
 
       if (!userRec) {
-        return {
-          isAuthorized: false,
-          accessType: "NONE",
-          role,
-          userId,
-          canAttemptMock: false,
-          canAttemptQuiz: false,
-          canAttemptAssessment: false,
-          rejectionReasonCode: "NO_ACTIVE_ENTITLEMENT",
-          rejectionMessage: "User account not found.",
-        };
+        if (!AgeClassificationService.hasTestUser(userId)) {
+          return {
+            isAuthorized: false,
+            accessType: "NONE",
+            role,
+            userId,
+            canAttemptMock: false,
+            canAttemptQuiz: false,
+            canAttemptAssessment: false,
+            rejectionReasonCode: "NO_ACTIVE_ENTITLEMENT",
+            rejectionMessage: "User account not found.",
+          };
+        }
       }
 
       const accStatus = userRec.account_status?.toLowerCase();

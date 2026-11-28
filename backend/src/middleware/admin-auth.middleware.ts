@@ -29,6 +29,12 @@ export async function verifyAdminAuthorization(
     return;
   }
 
+  // Fast-Path: Request-level deduplication
+  // If database admin authorization was already freshly verified in session verification during this request
+  if (req.user.isAdminVerified) {
+    return next();
+  }
+
   // 2. Strict Database Verification against public.admin_profiles and user_roles
   try {
     const prisma = getPrismaClient();

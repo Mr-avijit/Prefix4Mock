@@ -5,6 +5,27 @@ import { WalletService } from "../services/wallet.service";
 import { MathGuard } from "../services/mathguard.service";
 import { sendSuccess, sendError } from "../utils/response";
 import { logger } from "../utils/logger";
+import {
+  WalletTableMissingError,
+  DatabaseOutageError,
+  isDatabaseConnectionError,
+  isTableMissingError,
+} from "../utils/db-error-classifier";
+
+function handleAdminWalletError(res: Response, err: any, action: string, defaultStatus = 500): void {
+  if (err instanceof WalletTableMissingError || isTableMissingError(err)) {
+    logger.warn(`[AdminWalletController.${action}] Wallet table missing:`, err.message);
+    sendError(res, "Wallet infrastructure unavailable: database migration 0055 pending.", 503, "WALLET_TABLE_NOT_FOUND");
+    return;
+  }
+  if (err instanceof DatabaseOutageError || isDatabaseConnectionError(err)) {
+    logger.warn(`[AdminWalletController.${action}] Database unavailable:`, err.message);
+    sendError(res, "Database service temporarily unavailable. Please retry.", 503, "DATABASE_UNAVAILABLE");
+    return;
+  }
+  logger.error(`[AdminWalletController.${action}] Failed:`, err.message);
+  sendError(res, err.message, defaultStatus);
+}
 
 export class AdminWalletController {
   /**
@@ -20,8 +41,7 @@ export class AdminWalletController {
         max_single_adjustment_inr: MathGuard.toINR(policy.max_single_adjustment_paise),
       }, "Financial policy retrieved successfully.");
     } catch (err: any) {
-      logger.error("[AdminWalletController.getFinancialPolicy] Failed:", err.message);
-      sendError(res, err.message, 500);
+      handleAdminWalletError(res, err, "getFinancialPolicy", 500);
     }
   }
 
@@ -63,8 +83,7 @@ export class AdminWalletController {
         max_single_adjustment_inr: MathGuard.toINR(updated.max_single_adjustment_paise),
       }, "Financial policy updated successfully.");
     } catch (err: any) {
-      logger.error("[AdminWalletController.updateFinancialPolicy] Failed:", err.message);
-      sendError(res, err.message, 400);
+      handleAdminWalletError(res, err, "updateFinancialPolicy", 400);
     }
   }
 
@@ -84,8 +103,7 @@ export class AdminWalletController {
 
       sendSuccess(res, result, "Wallets retrieved successfully.");
     } catch (err: any) {
-      logger.error("[AdminWalletController.listWallets] Failed:", err.message);
-      sendError(res, err.message, 500);
+      handleAdminWalletError(res, err, "listWallets", 500);
     }
   }
 
@@ -134,8 +152,7 @@ export class AdminWalletController {
         balance_after_inr: MathGuard.toINR(tx.balance_after_paise),
       }, `Wallet ${direction}ed successfully.`);
     } catch (err: any) {
-      logger.error("[AdminWalletController.adjustWallet] Failed:", err.message);
-      sendError(res, err.message, 400);
+      handleAdminWalletError(res, err, "adjustWallet", 400);
     }
   }
 
@@ -169,8 +186,7 @@ export class AdminWalletController {
         `Wallet ${isFrozen ? "frozen" : "unfrozen"} successfully.`
       );
     } catch (err: any) {
-      logger.error("[AdminWalletController.toggleFreeze] Failed:", err.message);
-      sendError(res, err.message, 400);
+      handleAdminWalletError(res, err, "toggleFreeze", 400);
     }
   }
 
@@ -188,8 +204,7 @@ export class AdminWalletController {
         formattedTotalReleased: MathGuard.formatINR(result.totalReleasedPaise),
       }, `Released ${result.releasedCount} matured rewards.`);
     } catch (err: any) {
-      logger.error("[AdminWalletController.releaseMaturedRewards] Failed:", err.message);
-      sendError(res, err.message, 500);
+      handleAdminWalletError(res, err, "releaseMaturedRewards", 500);
     }
   }
 }

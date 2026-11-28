@@ -545,6 +545,12 @@ export class ReservationService {
             `Question ${q.question_code} cannot be used because its status is '${q.status}'.`
           );
         }
+        // Strict assessment eligibility: Live, scheduled, and approved sessions can ONLY contain approved questions
+        if (["scheduled", "live", "approved"].includes(sessionStatus) && q.status !== "approved") {
+          throw new ReservationBadRequestError(
+            `Question ${q.question_code} cannot be published in an active session because its status is '${q.status}'. Only Admin-approved questions are eligible for scheduled or live assessments.`
+          );
+        }
         if (role === "expert") {
           const isOwn = q.created_by === userId;
           const isApprovedMock = q.session_type === "mock" && q.status === "approved";
@@ -1132,6 +1138,24 @@ export class ReservationService {
     sessionId: string,
     newSessionStatus: string
   ): Promise<void> {
+    // Strict assessment eligibility: Live, scheduled, and approved sessions can ONLY contain approved questions
+    if (["scheduled", "live", "approved"].includes(newSessionStatus)) {
+      const unapproved = await tx.$queryRaw<Array<{ id: string; question_code: string; status: string }>>(Prisma.sql`
+        SELECT q.id::text AS id, q.question_code, q.status::text AS status
+        FROM public.session_question_reservations r
+        JOIN public.questions q ON q.id = r.question_id
+        WHERE r.session_id = ${sessionId}::uuid
+          AND r.status IN ('active', 'reserved_soft', 'reserved_persistent')
+          AND q.status != 'approved'
+        LIMIT 1
+      `);
+      if (unapproved.length > 0) {
+        throw new ReservationBadRequestError(
+          `Cannot publish or schedule session: Question ${unapproved[0].question_code} is '${unapproved[0].status}'. Only Admin-approved questions are eligible for active assessments.`
+        );
+      }
+    }
+
     const lockReason = deriveLockReason(newSessionStatus);
     const isDraft = !isPersistentStatus(newSessionStatus);
     const newStatus = isDraft ? "reserved_soft" : "reserved_persistent";

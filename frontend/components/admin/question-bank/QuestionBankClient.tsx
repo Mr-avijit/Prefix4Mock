@@ -23,7 +23,13 @@ import {
   Sparkles,
   HelpCircle,
   FileText,
-  Layers
+  ImageIcon,
+  Layers,
+  Upload,
+  ShieldCheck,
+  ArrowRight,
+  Clock,
+  MessageSquare
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import toast from "react-hot-toast";
@@ -46,7 +52,8 @@ import { Button } from "@/components/ui/button";
 import QuestionModal from "./modals/QuestionModal";
 import QuestionViewModal from "./modals/QuestionViewModal";
 import TaxonomyModal from "./modals/TaxonomyModal";
-import ExpertBucketReviewModal from "./modals/ExpertBucketReviewModal";
+import BulkQuestionUploadModal from "./modals/BulkQuestionUploadModal";
+import ExpertQueueReviewModal from "./modals/ExpertQueueReviewModal";
 
 interface QuestionBankClientProps {
   role: "admin" | "expert";
@@ -61,9 +68,20 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
   const [isError, setIsError] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [bulkUploadModalOpen, setBulkUploadModalOpen] = useState(false);
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(8);
+
+  // Debounce search input by 300ms to eliminate keystroke-by-keystroke API thrashing
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+      setCurrentPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   // Category Selector: academic (Student) vs competitive (Aspirant)
   const [categoryType, setCategoryType] = useState<"student" | "aspirant" | "all">("all");
@@ -105,8 +123,8 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
   // Delete Confirm Modal State
   const [deleteConfirmQId, setDeleteConfirmQId] = useState<string | null>(null);
 
-  // Expert Mock Buckets Reviewer Modal
-  const [bucketReviewModalOpen, setBucketReviewModalOpen] = useState(false);
+  // Centralized Expert Question Review Queue Modal
+  const [expertQueueModalOpen, setExpertQueueModalOpen] = useState(false);
 
   const [isFormSubmitting, setIsFormSubmitting] = useState(false);
 
@@ -115,8 +133,12 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
     total: number;
     approved: number;
     pending: number;
+    draft?: number;
+    rejected?: number;
+    revision_requested?: number;
     suspended: number;
-  }>({ total: 0, approved: 0, pending: 0, suspended: 0 });
+    expert_pending?: number;
+  }>({ total: 0, approved: 0, pending: 0, draft: 0, rejected: 0, revision_requested: 0, suspended: 0, expert_pending: 0 });
 
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -159,7 +181,7 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
     setIsError(false);
     try {
       const filters: QuestionFilter = {
-        search: searchQuery,
+        search: debouncedSearch,
         availability: selectedFilters.availability,
         difficulty_id: selectedFilters.difficulty_id,
         language_id: selectedFilters.language_id,
@@ -191,7 +213,7 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
 
   useEffect(() => {
     fetchQuestions();
-  }, [currentPage, pageSize, searchQuery, selectedFilters, categoryType]);
+  }, [currentPage, pageSize, debouncedSearch, selectedFilters, categoryType]);
 
   const handleClearFilters = () => {
     setSelectedFilters({ availability: "all" });
@@ -215,46 +237,8 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
       if (activeModal?.type === "add") {
         const res = await createQuestion(formData);
         if (res.success) {
-          if (role === "expert" && formData.session_type === "mock") {
-            const bucketCode = res.bucketCode || res.bucket_code;
-            toast.success(
-              (t) => (
-                <div className="flex flex-col gap-1.5 p-0.5 text-left">
-                  <div className="font-semibold text-sm text-emerald-400 flex items-center gap-1.5">
-                    <span>Question added to Mock Bucket!</span>
-                    {bucketCode && (
-                      <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-500/30 text-emerald-300">
-                        {bucketCode}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-slate-300">
-                    This Mock question has been placed in your open draft bucket. Submit the bucket for Admin review when ready.
-                  </p>
-                  <div className="flex items-center gap-2 mt-1">
-                    <button
-                      onClick={() => {
-                        toast.dismiss(t.id);
-                        setBucketReviewModalOpen(true);
-                      }}
-                      className="px-2.5 py-1 text-xs font-medium rounded-md bg-indigo-600 hover:bg-indigo-500 text-white shadow transition-colors"
-                    >
-                      Review Bucket Queue
-                    </button>
-                    <button
-                      onClick={() => {
-                        toast.dismiss(t.id);
-                        router.push("/expert/mock-buckets");
-                      }}
-                      className="px-2.5 py-1 text-xs font-medium rounded-md bg-slate-700 hover:bg-slate-600 text-slate-200 transition-colors"
-                    >
-                      Go to Mock Buckets →
-                    </button>
-                  </div>
-                </div>
-              ),
-              { duration: 8000 }
-            );
+          if (role === "expert") {
+            toast.success("Question submitted successfully for Admin review!");
           } else {
             toast.success("Question created successfully!");
           }
@@ -333,6 +317,29 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
 
 
   // --- UI BADGE STYLES ---
+  const getQuestionTypeBadge = (qType?: string) => {
+    const normalized = (qType || "single_choice").toLowerCase();
+    if (normalized === "true_false") {
+      return (
+        <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 text-[8.5px] font-bold border border-emerald-500/25 shrink-0">
+          True/False
+        </span>
+      );
+    }
+    if (normalized === "multiple_choice") {
+      return (
+        <span className="px-1.5 py-0.5 rounded-md bg-purple-500/15 text-purple-300 text-[8.5px] font-bold border border-purple-500/25 shrink-0">
+          Multi-Select
+        </span>
+      );
+    }
+    return (
+      <span className="px-1.5 py-0.5 rounded-md bg-sky-500/15 text-sky-300 text-[8.5px] font-bold border border-sky-500/25 shrink-0">
+        MCQ
+      </span>
+    );
+  };
+
   const getStatusBadge = (status: QuestionStatus) => {
     const style: Record<string, string> = {
       approved: "bg-emerald-500/10 text-emerald-500 border-emerald-500/20",
@@ -380,67 +387,169 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
       </div>
 
       {/* ── KPI Grid (Row 1) ────────────────────────────────────────── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-5 shrink-0 select-none">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4 shrink-0 select-none">
         {/* KPI Card 1: Total Questions */}
-        <div className="p-3.5 border border-slate-200/85 dark:border-slate-800/85 bg-white dark:bg-[#162032] rounded-xl flex items-center justify-between shadow-sm relative group overflow-hidden">
+        <div 
+          onClick={() => handleApplyFilter("availability", "all")}
+          className="p-3 border border-slate-200/85 dark:border-slate-800/85 bg-white dark:bg-[#162032] rounded-xl flex items-center justify-between shadow-sm relative group overflow-hidden cursor-pointer hover:border-indigo-500/40 transition-all"
+        >
           <div className="space-y-1">
             <span className="text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider block">
-              {role === "expert" ? "My Total Questions" : "Questions"}
+              {role === "expert" ? "My Total" : "Total"}
             </span>
             <span className="text-lg sm:text-xl font-black tracking-tight text-slate-850 dark:text-white leading-none block">
               {stats.total}
             </span>
           </div>
           <div className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-550 dark:bg-indigo-500/15 dark:text-indigo-400">
-            <BookOpen size={15} />
+            <BookOpen size={14} />
           </div>
         </div>
 
         {/* KPI Card 2: Approved */}
-        <div className="p-3.5 border border-slate-200/85 dark:border-slate-800/85 bg-white dark:bg-[#162032] rounded-xl flex items-center justify-between shadow-sm relative group overflow-hidden">
+        <div 
+          onClick={() => handleApplyFilter("availability", "available")}
+          className="p-3 border border-slate-200/85 dark:border-slate-800/85 bg-white dark:bg-[#162032] rounded-xl flex items-center justify-between shadow-sm relative group overflow-hidden cursor-pointer hover:border-emerald-500/40 transition-all"
+        >
           <div className="space-y-1">
             <span className="text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider block">
               Approved
             </span>
-            <span className="text-lg sm:text-xl font-black tracking-tight text-slate-850 dark:text-white leading-none block">
+            <span className="text-lg sm:text-xl font-black tracking-tight text-emerald-600 dark:text-emerald-400 leading-none block">
               {stats.approved}
             </span>
           </div>
           <div className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-550 dark:bg-emerald-500/15 dark:text-emerald-400">
-            <CheckCircle2 size={15} />
+            <CheckCircle2 size={14} />
           </div>
         </div>
 
-        {/* KPI Card 3: Pending */}
-        <div className="p-3.5 border border-slate-200/85 dark:border-slate-800/85 bg-white dark:bg-[#162032] rounded-xl flex items-center justify-between shadow-sm relative group overflow-hidden">
+        {/* KPI Card 3: Expert Queue / In Review */}
+        <div 
+          onClick={() => {
+            if (role === "admin") {
+              setExpertQueueModalOpen(true);
+            } else {
+              handleApplyFilter("availability", "in_review");
+            }
+          }}
+          className="p-3 border border-amber-500/30 dark:border-amber-500/30 bg-amber-500/[0.04] dark:bg-amber-500/[0.06] rounded-xl flex items-center justify-between shadow-sm relative group overflow-hidden cursor-pointer hover:border-amber-500/60 hover:bg-amber-500/[0.08] transition-all"
+        >
           <div className="space-y-1">
-            <span className="text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider block">
-              {role === "expert" ? "Pending Review" : "Pending"}
+            <span className="text-[10px] font-bold text-amber-500 dark:text-amber-400 uppercase tracking-wider block">
+              {role === "expert" ? "In Review" : "Expert Queue"}
             </span>
-            <span className="text-lg sm:text-xl font-black tracking-tight text-slate-850 dark:text-white leading-none block">
-              {stats.pending}
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-lg sm:text-xl font-black tracking-tight text-amber-500 dark:text-amber-300 leading-none block">
+                {role === "admin" ? (stats.expert_pending ?? stats.pending) : stats.pending}
+              </span>
+              {role === "admin" && (stats.expert_pending ?? stats.pending) > 0 && (
+                <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
+              )}
+            </div>
           </div>
-          <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-550 dark:bg-amber-500/15 dark:text-amber-400">
-            <HelpCircle size={15} />
+          <div className="p-1.5 rounded-lg bg-amber-500/15 text-amber-500 dark:bg-amber-500/20 dark:text-amber-300">
+            <Clock size={14} />
           </div>
         </div>
 
-        {/* KPI Card 4: Suspended / Needs Revision */}
-        <div className="p-3.5 border border-slate-200/85 dark:border-slate-800/85 bg-white dark:bg-[#162032] rounded-xl flex items-center justify-between shadow-sm relative group overflow-hidden">
+        {/* KPI Card 4: Drafts */}
+        <div 
+          onClick={() => handleApplyFilter("availability", "draft")}
+          className="p-3 border border-slate-200/85 dark:border-slate-800/85 bg-white dark:bg-[#162032] rounded-xl flex items-center justify-between shadow-sm relative group overflow-hidden cursor-pointer hover:border-blue-500/40 transition-all"
+        >
           <div className="space-y-1">
             <span className="text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider block">
-              {role === "expert" ? "Needs Revision" : "Suspend"}
+              Drafts
             </span>
-            <span className="text-lg sm:text-xl font-black tracking-tight text-slate-850 dark:text-white leading-none block">
-              {stats.suspended}
+            <span className="text-lg sm:text-xl font-black tracking-tight text-slate-700 dark:text-slate-200 leading-none block">
+              {stats.draft || 0}
+            </span>
+          </div>
+          <div className="p-1.5 rounded-lg bg-blue-500/10 text-blue-500 dark:bg-blue-500/15 dark:text-blue-400">
+            <FileText size={14} />
+          </div>
+        </div>
+
+        {/* KPI Card 5: Needs Revision */}
+        <div 
+          onClick={() => {
+            if (role === "admin") {
+              setExpertQueueModalOpen(true);
+            } else {
+              handleApplyFilter("availability", "rejected");
+            }
+          }}
+          className="p-3 border border-purple-500/25 dark:border-purple-500/25 bg-white dark:bg-[#162032] rounded-xl flex items-center justify-between shadow-sm relative group overflow-hidden cursor-pointer hover:border-purple-500/50 transition-all"
+        >
+          <div className="space-y-1">
+            <span className="text-[10px] font-bold text-purple-400 uppercase tracking-wider block">
+              Revision
+            </span>
+            <span className="text-lg sm:text-xl font-black tracking-tight text-purple-400 leading-none block">
+              {stats.revision_requested || 0}
+            </span>
+          </div>
+          <div className="p-1.5 rounded-lg bg-purple-500/10 text-purple-400 dark:bg-purple-500/15 dark:text-purple-300">
+            <MessageSquare size={14} />
+          </div>
+        </div>
+
+        {/* KPI Card 6: Suspended / Rejected */}
+        <div 
+          onClick={() => handleApplyFilter("availability", role === "admin" ? "archived" : "rejected")}
+          className="p-3 border border-slate-200/85 dark:border-slate-800/85 bg-white dark:bg-[#162032] rounded-xl flex items-center justify-between shadow-sm relative group overflow-hidden cursor-pointer hover:border-rose-500/40 transition-all"
+        >
+          <div className="space-y-1">
+            <span className="text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider block">
+              {role === "expert" ? "Rejected" : "Suspended"}
+            </span>
+            <span className="text-lg sm:text-xl font-black tracking-tight text-rose-500 dark:text-rose-400 leading-none block">
+              {(stats.rejected || 0) + (stats.suspended || 0)}
             </span>
           </div>
           <div className="p-1.5 rounded-lg bg-rose-500/10 text-rose-550 dark:bg-rose-500/15 dark:text-rose-455">
-            <AlertTriangle size={15} />
+            <AlertTriangle size={14} />
           </div>
         </div>
       </div>
+
+      {/* ── Centralized Expert Review Queue Banner (Admin Only) ─────── */}
+      {role === "admin" && (
+        <div className="mb-4 p-3 rounded-2xl bg-gradient-to-r from-amber-500/10 via-indigo-500/10 to-transparent border border-amber-500/25 flex flex-wrap items-center justify-between gap-3 shadow-sm select-none">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/30 flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-black text-white">Centralized Expert Question Review Queue</span>
+                {(stats.expert_pending ?? stats.pending) > 0 ? (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-black">
+                    {stats.expert_pending ?? stats.pending} Awaiting Review
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                    All Moderated
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-400">
+                Single centralized queue for all expert questions submitted via Single Entry, Bulk Entry, and Bulk Upload.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setExpertQueueModalOpen(true)}
+            className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-md shadow-amber-500/20 transition-all cursor-pointer active:scale-95"
+          >
+            <span>Open Review Queue</span>
+            <ArrowRight size={13} />
+          </button>
+        </div>
+      )}
 
       {/* 2. Top Toolbar */}
       <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between pb-4 border-b border-border dark:border-slate-800/80 shrink-0">
@@ -493,23 +602,30 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
             <span className="whitespace-nowrap">New Question</span>
           </button>
 
-          {/* Mock Queue / Buckets */}
-          <button
-            onClick={() => setBucketReviewModalOpen(true)}
-            className="flex-1 md:flex-none bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-500/30 px-3.5 py-2 rounded-xl font-bold text-[10px] sm:text-xs flex items-center justify-center gap-1.5 hover:bg-amber-100 dark:hover:bg-amber-500/20 transition-all shadow-sm h-9 active:scale-95 cursor-pointer"
-          >
-            <Layers className="w-3.5 h-3.5 text-amber-500" />
-            <span className="whitespace-nowrap">{role === "admin" ? "Expert Mock Queue" : "Mock Buckets"}</span>
-          </button>
+          {/* Expert Review Queue (Admin only) */}
+          {role === "admin" && (
+            <button
+              onClick={() => setExpertQueueModalOpen(true)}
+              className="flex-1 md:flex-none bg-amber-500/15 text-amber-400 border border-amber-500/35 px-3.5 py-2 rounded-xl font-bold text-[10px] sm:text-xs flex items-center justify-center gap-1.5 hover:bg-amber-500/25 transition-all shadow-sm h-9 active:scale-95 cursor-pointer"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
+              <span className="whitespace-nowrap">Expert Queue</span>
+              {(stats.expert_pending ?? stats.pending) > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-amber-500 text-black text-[9px] font-black">
+                  {stats.expert_pending ?? stats.pending}
+                </span>
+              )}
+            </button>
+          )}
 
-          {/* Builder Tool */}
+          {/* Bulk Question Upload */}
           <button
-            onClick={() => router.push(role === "expert" ? "/expert/question-bank/bulk-entry" : "/admin/question-bank/bulk-entry")}
-            className="flex-1 md:flex-none bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30 px-3.5 py-2 rounded-xl font-bold text-[10px] sm:text-xs flex items-center justify-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 transition-all shadow-sm h-9 active:scale-95 cursor-pointer"
-            title="Open Builder Tool"
+            onClick={() => setBulkUploadModalOpen(true)}
+            className="flex-1 md:flex-none bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-500/30 px-3.5 py-2 rounded-xl font-bold text-[10px] sm:text-xs flex items-center justify-center gap-1.5 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 transition-all shadow-sm h-9 active:scale-95 cursor-pointer"
+            title="Bulk Question Upload"
           >
-            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" /></svg>
-            <span className="whitespace-nowrap">Builder Tool</span>
+            <Upload className="w-3.5 h-3.5 text-indigo-500" />
+            <span className="whitespace-nowrap">Bulk Upload</span>
           </button>
         </div>
       </div>
@@ -686,6 +802,23 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
                 </select>
               </div>
 
+              {/* Question Type Filter */}
+              <div className="space-y-1">
+                <label className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                  Question Type
+                </label>
+                <select
+                  value={selectedFilters.question_type || ""}
+                  onChange={(e) => handleApplyFilter("question_type", e.target.value)}
+                  className="w-full h-9 px-3 text-xs bg-white dark:bg-slate-900 border border-border dark:border-slate-800 rounded-lg text-foreground dark:text-slate-100 focus:outline-none cursor-pointer"
+                >
+                  <option value="">All Question Types</option>
+                  <option value="single_choice">Single Choice (MCQ)</option>
+                  <option value="multiple_choice">Multiple Choice (Multi-Select)</option>
+                  <option value="true_false">True / False</option>
+                </select>
+              </div>
+
             </div>
           </motion.div>
         )}
@@ -766,19 +899,44 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
               return (
                 <div
                   key={q.id}
-                  className="group relative flex flex-col justify-between h-[150px] p-3.5 border border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0c1424] rounded-xl hover:border-indigo-500/50 hover:shadow-lg hover:shadow-indigo-500/5 transition-all duration-200 box-border overflow-hidden select-text cursor-default"
+                  className="group relative flex flex-col justify-between min-h-[155px] p-3.5 border border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0c1424] rounded-xl hover:border-indigo-500/50 hover:shadow-lg hover:shadow-indigo-500/5 transition-all duration-200 box-border select-text cursor-default"
                 >
-                  {/* Card Header: Serial, Session Type, Audience, Subject, Language, Action Buttons */}
+                  {/* Card Header: Serial, Code, Type, Session Type, Audience, Subject, Language, Action Buttons */}
                   <div className="flex items-center justify-between gap-2 shrink-0">
                     <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                       <span className="text-[9px] font-black tracking-wider text-indigo-500 dark:text-indigo-300 bg-indigo-500/10 px-2 py-0.5 rounded border border-indigo-500/20 shrink-0">
                         {serialNo}
                       </span>
 
+                      {/* Question Code Badge */}
+                      {q.question_code && (
+                        <span className="text-[8.5px] font-mono font-bold text-slate-400 dark:text-slate-400 px-1.5 py-0.5 rounded bg-black/20 border border-white/[0.05] shrink-0 hidden sm:inline">
+                          {q.question_code}
+                        </span>
+                      )}
+
+                      {/* Question Type Badge */}
+                      {getQuestionTypeBadge(q.question_type)}
+
                       {/* Session Type Badge */}
-                      <span className="px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 text-[8.5px] font-bold border border-indigo-500/25 shrink-0 capitalize">
+                      <span className="px-1.5 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 text-[8.5px] font-bold border border-indigo-500/25 shrink-0 capitalize">
                         {q.session_type === "mock" ? "Mock" : "Quiz"}
                       </span>
+
+                      {/* Content Format Badge */}
+                      {parsedStmt.image && parsedStmt.text ? (
+                        <span className="px-1.5 py-0.5 rounded-md bg-purple-500/15 text-purple-300 text-[8.5px] font-bold border border-purple-500/25 shrink-0 flex items-center gap-0.5">
+                          <Sparkles size={9} /> Mixed
+                        </span>
+                      ) : parsedStmt.image ? (
+                        <span className="px-1.5 py-0.5 rounded-md bg-sky-500/15 text-sky-300 text-[8.5px] font-bold border border-sky-500/25 shrink-0 flex items-center gap-0.5">
+                          <ImageIcon size={9} /> Image
+                        </span>
+                      ) : (
+                        <span className="px-1.5 py-0.5 rounded-md bg-white/[0.05] text-slate-400 text-[8.5px] font-bold border border-white/[0.08] shrink-0 flex items-center gap-0.5">
+                          <FileText size={9} /> Text
+                        </span>
+                      )}
 
                       {/* Audience / Class / Exam badge */}
                       {(q.class_name || q.exam_name || q.exam_category_name) && (
@@ -800,13 +958,14 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
                       )}
                     </div>
 
-                    {/* Top-Right action options */}
-                    <div className="flex items-center gap-0.5 shrink-0">
+                    {/* Top-Right action options with hover emphasis and accessible labels */}
+                    <div className="flex items-center gap-1 shrink-0 opacity-90 sm:opacity-75 sm:group-hover:opacity-100 transition-opacity">
                       {/* View Details */}
                       <button
                         onClick={() => setActiveModal({ type: "view", question: q })}
                         title="View Details"
-                        className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.08] text-slate-400 hover:text-white transition-colors cursor-pointer"
+                        aria-label="View Details"
+                        className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.08] text-slate-400 hover:text-white transition-colors cursor-pointer"
                       >
                         <Eye className="w-3.5 h-3.5" />
                       </button>
@@ -816,7 +975,8 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
                         <button
                           onClick={() => setActiveModal({ type: "edit", question: q })}
                           title="Edit Question"
-                          className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.08] text-slate-400 hover:text-indigo-400 transition-colors cursor-pointer"
+                          aria-label="Edit Question"
+                          className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.08] text-slate-400 hover:text-indigo-400 transition-colors cursor-pointer"
                         >
                           <Edit2 className="w-3.5 h-3.5" />
                         </button>
@@ -827,7 +987,8 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
                         <button
                           onClick={() => setDeleteConfirmQId(q.id)}
                           title="Delete Question"
-                          className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.08] text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
+                          aria-label="Delete Question"
+                          className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.08] text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -836,11 +997,20 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
                   </div>
 
                   {/* Card Body: Question Statement (truncated) */}
-                  <div className="flex-1 my-1.5 overflow-hidden flex items-center min-w-0">
+                  <div className="flex-1 my-1.5 overflow-hidden flex items-center gap-2.5 min-w-0">
+                    {parsedStmt.image && (
+                      <div className="shrink-0 w-11 h-11 rounded-lg border border-white/[0.08] bg-black/40 overflow-hidden flex items-center justify-center">
+                        <img
+                          src={parsedStmt.image}
+                          alt="Thumbnail"
+                          className="w-full h-full object-contain"
+                        />
+                      </div>
+                    )}
                     <p
                       onClick={() => setActiveModal({ type: "view", question: q })}
                       title="Click to view full statement details"
-                      className="text-[12px] font-semibold leading-normal text-slate-700 dark:text-slate-200 hover:text-indigo-500 dark:hover:text-indigo-400 cursor-pointer transition-colors line-clamp-2 w-full break-words select-text"
+                      className="text-[12px] font-semibold leading-normal text-slate-700 dark:text-slate-200 hover:text-indigo-500 dark:hover:text-indigo-400 cursor-pointer transition-colors line-clamp-2 flex-1 break-words select-text"
                     >
                       {parsedStmt.text || (parsedStmt.image ? "(Image Diagram Question)" : "(Question content)")}
                     </p>
@@ -926,6 +1096,15 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
             mode={activeModal.type === "add" ? "create" : "edit"}
             question={activeModal.question}
             metadata={metadata}
+            role={role}
+            onOpenBulkUpload={() => {
+              setActiveModal(null);
+              setBulkUploadModalOpen(true);
+            }}
+            onBulkCreateSuccess={() => {
+              fetchQuestions();
+              fetchStats();
+            }}
           />
         )}
       </AnimatePresence>
@@ -1133,15 +1312,33 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
         )}
       </AnimatePresence>
 
-      {/* ── EXPERT MOCK BUCKET QUEUE MODAL ── */}
-      {bucketReviewModalOpen && (
-        <ExpertBucketReviewModal
-          isOpen={bucketReviewModalOpen}
+      {/* ── CENTRALIZED EXPERT QUESTION REVIEW QUEUE MODAL ── */}
+      {expertQueueModalOpen && (
+        <ExpertQueueReviewModal
+          isOpen={expertQueueModalOpen}
           onClose={() => {
-            setBucketReviewModalOpen(false);
+            setExpertQueueModalOpen(false);
             fetchQuestions();
             fetchStats();
           }}
+          onQuestionUpdated={() => {
+            fetchQuestions();
+            fetchStats();
+          }}
+          metadata={metadata}
+        />
+      )}
+
+      {/* ── BULK QUESTION UPLOAD MODAL ── */}
+      {bulkUploadModalOpen && (
+        <BulkQuestionUploadModal
+          isOpen={bulkUploadModalOpen}
+          onClose={() => setBulkUploadModalOpen(false)}
+          onImportSuccess={() => {
+            fetchQuestions();
+            fetchStats();
+          }}
+          metadata={metadata}
           role={role}
         />
       )}

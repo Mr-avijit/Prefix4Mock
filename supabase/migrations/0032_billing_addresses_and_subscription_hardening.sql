@@ -36,21 +36,33 @@ CREATE INDEX IF NOT EXISTS idx_billing_addresses_user
 ALTER TABLE public.billing_addresses ENABLE ROW LEVEL SECURITY;
 
 -- Users can only manage their own billing addresses
-CREATE POLICY policy_billing_addresses_user
-    ON public.billing_addresses FOR ALL
-    TO authenticated
-    USING (user_id = auth.uid())
-    WITH CHECK (user_id = auth.uid());
-
--- Admins can read all
-CREATE POLICY policy_billing_addresses_admin_read
-    ON public.billing_addresses FOR SELECT
-    TO authenticated
-    USING (EXISTS (
-        SELECT 1 FROM public.user_roles ur
-        JOIN public.roles r ON ur.role_id = r.id
-        WHERE ur.user_id = auth.uid() AND r.code = 'admin'
-    ));
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policies 
+        WHERE tablename = 'billing_addresses' 
+          AND policyname = 'policy_billing_addresses_user'
+    ) THEN
+        CREATE POLICY policy_billing_addresses_user
+            ON public.billing_addresses FOR ALL
+            TO authenticated
+            USING (user_id = auth.uid())
+            WITH CHECK (user_id = auth.uid());
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policies 
+        WHERE tablename = 'billing_addresses' 
+          AND policyname = 'policy_billing_addresses_admin_read'
+    ) THEN
+        CREATE POLICY policy_billing_addresses_admin_read
+            ON public.billing_addresses FOR SELECT
+            TO authenticated
+            USING (EXISTS (
+                SELECT 1 FROM public.user_roles ur
+                JOIN public.roles r ON ur.role_id = r.id
+                WHERE ur.user_id = auth.uid() AND r.code = 'admin'
+            ));
+    END IF;
+END $$;
 
 -- 3. Enrich subscription_audit_logs with admin action tracking
 ALTER TABLE public.subscription_audit_logs

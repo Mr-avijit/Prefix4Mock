@@ -22,6 +22,9 @@ questionRouter.get("/stats", requireRole(["expert", "admin"]), QuestionControlle
 // Single question detail with strict Quiz and Mock access isolation
 questionRouter.get("/:id", requireRole(["expert", "admin"]), QuestionController.getQuestionById);
 
+// Bulk question creation (Admins exempt, Experts require active approval)
+questionRouter.post("/bulk", requireRole(["expert", "admin"]), requireExpertApproved, QuestionController.bulkCreateQuestions);
+
 // Question modifications (Admins exempt, Experts require active approval)
 questionRouter.post("/", requireRole(["expert", "admin"]), requireExpertApproved, QuestionController.createQuestion);
 questionRouter.put("/:id", requireRole(["expert", "admin"]), requireExpertApproved, QuestionController.updateQuestion);

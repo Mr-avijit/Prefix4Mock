@@ -11,7 +11,9 @@ import {
   Check, 
   AlertCircle,
   UploadCloud,
-  FileText
+  FileText,
+  Sparkles,
+  HelpCircle
 } from "lucide-react";
 import { motion } from "framer-motion";
 import toast from "react-hot-toast";
@@ -55,7 +57,7 @@ interface QuestionContentWorkspaceProps {
 }
 
 // ─── Liquid Glass Image Uploader with Cloudflare R2 Storage Backend ───────────
-interface UploaderProps {
+export interface UploaderProps {
   imageUrl: string | null;
   onUpload: (url: string, mediaId?: string) => void;
   onClear: () => void;
@@ -64,7 +66,7 @@ interface UploaderProps {
   context?: "statement" | "option" | "explanation";
 }
 
-function ImageUploader({
+export function ImageUploader({
   imageUrl,
   onUpload,
   onClear,
@@ -194,11 +196,11 @@ function ImageUploader({
 }
 
 // ─── Option Letter Colors ──────────────────────────────────────────────────
-const OPTION_COLORS: Record<string, string> = {
-  A: "bg-indigo-500/20 text-indigo-300 border-indigo-500/30",
-  B: "bg-sky-500/20 text-sky-300 border-sky-500/30",
-  C: "bg-amber-500/20 text-amber-300 border-amber-500/30",
-  D: "bg-purple-500/20 text-purple-300 border-purple-500/30",
+const OPTION_COLORS: Record<string, { bg: string; text: string; border: string }> = {
+  A: { bg: "bg-indigo-500/15", text: "text-indigo-300", border: "border-indigo-500/30" },
+  B: { bg: "bg-sky-500/15", text: "text-sky-300", border: "border-sky-500/30" },
+  C: { bg: "bg-amber-500/15", text: "text-amber-300", border: "border-amber-500/30" },
+  D: { bg: "bg-purple-500/15", text: "text-purple-300", border: "border-purple-500/30" },
 };
 
 export default function QuestionContentWorkspace({
@@ -224,20 +226,23 @@ export default function QuestionContentWorkspace({
   isSubmitting,
   mode,
   validationMessage,
-  showCloseButton = true,
+  showCloseButton = false,
 }: QuestionContentWorkspaceProps) {
   const correctKey = options.find(o => o.is_correct)?.option_key ?? null;
 
   return (
     <div className="w-full text-slate-100">
-      <div className="p-6 space-y-6">
+      <div className="p-6 space-y-6 max-w-[1000px] mx-auto">
 
-        {/* ── Top bar: Content Type selector + close button ───────── */}
+        {/* ── Top bar: Content Format Segmented Control ───────────── */}
         <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/[0.08]">
           <div className="flex items-center gap-3 flex-1 min-w-0">
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest shrink-0">
-              Content Format
-            </p>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <FileText className="w-3.5 h-3.5 text-indigo-400" />
+              <p className="text-[10px] font-black text-slate-300 uppercase tracking-widest">
+                Content Format
+              </p>
+            </div>
             <div className="inline-flex items-center p-1 bg-white/[0.04] rounded-xl border border-white/[0.08]">
               {(["text", "image", "mixed"] as const).map(m => (
                 <button
@@ -270,10 +275,16 @@ export default function QuestionContentWorkspace({
 
         {/* ── 1. Question Statement ──────────────────────────────────── */}
         <section className="space-y-2">
-          <div className="flex items-center gap-2">
-            <Pencil className="w-3.5 h-3.5 text-indigo-400" />
-            <span className="text-[11px] font-black text-slate-300 uppercase tracking-widest">
-              Question Statement
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Pencil className="w-3.5 h-3.5 text-indigo-400" />
+              <span className="text-[11px] font-black text-slate-200 uppercase tracking-widest">
+                Question Statement
+              </span>
+              <span className="text-[9px] text-rose-400 font-bold">*</span>
+            </div>
+            <span className="text-[9.5px] text-slate-500 font-mono">
+              Supports LaTeX ($...$) and Markdown
             </span>
           </div>
 
@@ -282,11 +293,11 @@ export default function QuestionContentWorkspace({
               <textarea
                 value={questionText}
                 onChange={e => setQuestionText(e.target.value)}
-                placeholder="Type question statement here (supports LaTeX/markdown text)..."
-                rows={contentMode === "mixed" ? 2 : 3}
-                className={`w-full resize-none px-3.5 py-2.5 text-xs sm:text-sm bg-[#111928] border rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/30 transition-all font-medium leading-relaxed ${
+                placeholder="Enter question statement here... e.g. 'Calculate the electric field at distance r...'"
+                rows={contentMode === "mixed" ? 3 : 4}
+                className={`w-full resize-none px-4 py-3 text-xs sm:text-sm bg-[#111928] border rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-all font-medium leading-relaxed ${
                   hasAttemptedSubmit && errors.questionText
-                    ? "border-rose-500"
+                    ? "border-rose-500 ring-1 ring-rose-500/30"
                     : "border-white/[0.1]"
                 }`}
               />
@@ -297,57 +308,63 @@ export default function QuestionContentWorkspace({
                 imageUrl={questionImage}
                 onUpload={(url, mediaId) => setQuestionImage(url, mediaId)}
                 onClear={() => setQuestionImage(null)}
-                hint="Upload Question statement diagram or image (Max 5MB)"
+                hint="Upload Question statement diagram or image (Max 15MB)"
                 compact={contentMode === "mixed"}
                 context="statement"
               />
             )}
 
             {hasAttemptedSubmit && errors.questionText && (
-              <p className="text-[10px] text-rose-400 font-bold">{errors.questionText}</p>
+              <p className="text-[10px] text-rose-400 font-bold flex items-center gap-1">
+                <AlertCircle className="w-3 h-3" /> {errors.questionText}
+              </p>
             )}
             {hasAttemptedSubmit && errors.questionImage && (
-              <p className="text-[10px] text-rose-400 font-bold">{errors.questionImage}</p>
+              <p className="text-[10px] text-rose-400 font-bold flex items-center gap-1">
+                <AlertCircle className="w-3 h-3" /> {errors.questionImage}
+              </p>
             )}
           </div>
         </section>
 
         {/* ── 2. Answer Options (2×2 Grid) ───────────────────────────── */}
-        <section className="space-y-2">
+        <section className="space-y-2.5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <CheckCircle2 className="w-3.5 h-3.5 text-indigo-400" />
-              <span className="text-[11px] font-black text-slate-300 uppercase tracking-widest">
-                Answer Options (Single Correct)
+              <span className="text-[11px] font-black text-slate-200 uppercase tracking-widest">
+                Answer Options (Single Correct MCQ)
               </span>
+              <span className="text-[9px] text-rose-400 font-bold">*</span>
             </div>
-            <span className="text-[10px] text-slate-400 font-semibold">
-              Click any card to mark as correct answer
+            <span className="text-[10px] text-slate-400 font-semibold flex items-center gap-1">
+              Click any card or checkmark to select correct answer
             </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             {options.map(opt => {
               const isCorrect = opt.is_correct;
               const hasError = hasAttemptedSubmit && errors[`option_${opt.option_key}`];
+              const optStyle = OPTION_COLORS[opt.option_key] || OPTION_COLORS.A;
 
               return (
                 <div
                   key={opt.option_key}
                   onClick={() => handleCorrectOptionSelect(opt.option_key)}
-                  className={`group relative flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-all duration-200 ${
+                  className={`group relative flex items-start gap-3 p-3.5 rounded-2xl border cursor-pointer transition-all duration-200 ${
                     isCorrect
-                      ? "border-emerald-500/60 bg-emerald-500/[0.08] text-white shadow-md shadow-emerald-500/10"
+                      ? "border-emerald-500/70 bg-emerald-500/[0.08] ring-1 ring-emerald-500/30 text-white shadow-lg shadow-emerald-500/10"
                       : hasError
                         ? "border-rose-500/60 bg-rose-500/[0.04]"
                         : "border-white/[0.08] bg-white/[0.02] hover:border-white/[0.18] hover:bg-white/[0.04]"
                   }`}
                 >
                   {/* Option Badge */}
-                  <span className={`shrink-0 w-7 h-7 rounded-lg text-xs font-black flex items-center justify-center border mt-0.5 select-none ${
+                  <span className={`shrink-0 w-8 h-8 rounded-xl text-xs font-black flex items-center justify-center border mt-0.5 select-none transition-all ${
                     isCorrect
-                      ? "bg-emerald-500 text-white border-emerald-400"
-                      : OPTION_COLORS[opt.option_key]
+                      ? "bg-emerald-500 text-white border-emerald-400 shadow-md shadow-emerald-500/30"
+                      : `${optStyle.bg} ${optStyle.text} ${optStyle.border}`
                   }`}>
                     {opt.option_key}
                   </span>
@@ -360,7 +377,9 @@ export default function QuestionContentWorkspace({
                         value={opt.option_text}
                         onChange={e => handleOptionTextChange(opt.option_key, e.target.value)}
                         placeholder={`Option ${opt.option_key} text...`}
-                        className="w-full h-8 px-2.5 bg-black/30 border border-white/[0.08] rounded-lg text-xs font-semibold text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
+                        className={`w-full h-9 px-3 bg-black/40 border rounded-xl text-xs font-semibold text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/30 transition-all ${
+                          hasError ? "border-rose-500/80" : "border-white/[0.08]"
+                        }`}
                       />
                     )}
 
@@ -376,24 +395,37 @@ export default function QuestionContentWorkspace({
                     )}
                   </div>
 
-                  {/* Selected checkmark indicator */}
-                  {isCorrect && (
-                    <div className="flex items-center gap-1 text-emerald-400 shrink-0 mt-1">
-                      <CheckCircle2 className="w-5 h-5 fill-emerald-500/20" />
-                    </div>
-                  )}
+                  {/* Correct Toggle Indicator */}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleCorrectOptionSelect(opt.option_key);
+                    }}
+                    title={isCorrect ? "Correct answer selected" : "Click to mark as correct answer"}
+                    className={`shrink-0 w-7 h-7 rounded-xl flex items-center justify-center transition-all cursor-pointer ${
+                      isCorrect
+                        ? "bg-emerald-500 text-white shadow-md shadow-emerald-500/30"
+                        : "bg-white/[0.04] text-slate-400 hover:text-white hover:bg-white/[0.08] border border-white/[0.08]"
+                    }`}
+                  >
+                    <Check className="w-4 h-4 stroke-[2.5]" />
+                  </button>
                 </div>
               );
             })}
           </div>
 
           {hasAttemptedSubmit && errors.correctAnswer && (
-            <p className="text-[10px] text-rose-400 font-bold">{errors.correctAnswer}</p>
+            <p className="text-[10px] text-rose-400 font-bold flex items-center gap-1 pt-0.5">
+              <AlertCircle className="w-3 h-3" /> {errors.correctAnswer}
+            </p>
           )}
           {correctKey && (
-            <p className="text-[10px] text-emerald-400 font-bold flex items-center gap-1.5 pt-1">
-              <Check size={13} /> Option {correctKey} is marked as the correct answer.
-            </p>
+            <div className="flex items-center gap-2 p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-xs font-bold">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>Option {correctKey} is marked as the correct answer.</span>
+            </div>
           )}
         </section>
 
@@ -401,10 +433,10 @@ export default function QuestionContentWorkspace({
         <section className="space-y-2">
           <div className="flex items-center gap-2">
             <Lightbulb className="w-3.5 h-3.5 text-amber-400" />
-            <span className="text-[11px] font-black text-slate-300 uppercase tracking-widest">
+            <span className="text-[11px] font-black text-slate-200 uppercase tracking-widest">
               Step-by-Step Explanation
             </span>
-            <span className="text-[9px] text-slate-500 font-semibold uppercase tracking-wider">
+            <span className="text-[9px] text-slate-400 font-semibold px-2 py-0.5 rounded-full bg-white/[0.04] border border-white/[0.06] uppercase tracking-wider">
               Optional
             </span>
           </div>
@@ -414,9 +446,9 @@ export default function QuestionContentWorkspace({
               <textarea
                 value={explanationText}
                 onChange={e => setExplanationText(e.target.value)}
-                placeholder="Explain the solution and concepts behind the correct answer..."
-                rows={2}
-                className="w-full resize-none px-3.5 py-2.5 text-xs bg-[#111928] border border-white/[0.1] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 transition-all font-medium leading-relaxed"
+                placeholder="Explain the detailed solution and conceptual steps behind the correct answer..."
+                rows={3}
+                className="w-full resize-none px-4 py-3 text-xs bg-[#111928] border border-white/[0.1] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/20 transition-all font-medium leading-relaxed"
               />
             )}
             {(contentMode === "image" || contentMode === "mixed") && (
@@ -435,7 +467,7 @@ export default function QuestionContentWorkspace({
         {/* ── 4. Action Buttons & Feedback ────────────────────────────── */}
         <div className="pt-2 space-y-3">
           {validationMessage && (
-            <div className="flex items-center gap-2 text-xs text-rose-400 font-bold bg-rose-500/10 p-2.5 rounded-xl border border-rose-500/20">
+            <div className="flex items-center gap-2 text-xs text-rose-400 font-bold bg-rose-500/10 p-3 rounded-xl border border-rose-500/20">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{validationMessage}</span>
             </div>

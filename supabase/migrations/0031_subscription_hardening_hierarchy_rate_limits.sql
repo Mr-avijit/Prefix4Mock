@@ -28,14 +28,22 @@ ON public.api_rate_limits(endpoint, user_id, ip_address, created_at DESC);
 -- Enable RLS on rate limit logs (Admin access only)
 ALTER TABLE public.api_rate_limits ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY policy_rate_limits_admin 
-ON public.api_rate_limits FOR ALL 
-TO authenticated 
-USING (EXISTS (
-    SELECT 1 FROM public.user_roles ur 
-    JOIN public.roles r ON ur.role_id = r.id 
-    WHERE ur.user_id = auth.uid() AND r.code = 'admin'
-));
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policies 
+        WHERE tablename = 'api_rate_limits' 
+          AND policyname = 'policy_rate_limits_admin'
+    ) THEN
+        CREATE POLICY policy_rate_limits_admin 
+        ON public.api_rate_limits FOR ALL 
+        TO authenticated 
+        USING (EXISTS (
+            SELECT 1 FROM public.user_roles ur 
+            JOIN public.roles r ON ur.role_id = r.id 
+            WHERE ur.user_id = auth.uid() AND r.code = 'admin'
+        ));
+    END IF;
+END $$;
 
 -- 4. Create check_api_rate_limit function
 CREATE OR REPLACE FUNCTION public.check_api_rate_limit(

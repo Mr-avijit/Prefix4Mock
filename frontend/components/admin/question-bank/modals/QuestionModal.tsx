@@ -1,14 +1,47 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ArrowLeftRight, X, Sparkles } from "lucide-react";
+import { 
+  ArrowLeftRight, 
+  X, 
+  Sparkles, 
+  Pencil, 
+  Layers, 
+  UploadCloud, 
+  Plus, 
+  Trash2, 
+  Copy, 
+  ChevronDown, 
+  ChevronUp, 
+  CheckCircle2, 
+  AlertCircle, 
+  Check, 
+  Loader2, 
+  Lightbulb,
+  FileText,
+  Eye,
+  Sliders,
+  ImageIcon
+} from "lucide-react";
 import { Question, QuestionType } from "@/types/question";
 import toast from "react-hot-toast";
+import { bulkCreateQuestions } from "@/lib/actions/question";
 
 // Sub-components
 import QuestionParametersPanel from "./question-creator/QuestionParametersPanel";
-import QuestionContentWorkspace, { ContentMode } from "./question-creator/QuestionContentWorkspace";
+import QuestionContentWorkspace, { ContentMode, ImageUploader } from "./question-creator/QuestionContentWorkspace";
+import BulkQuestionUploadModal from "./BulkQuestionUploadModal";
+import BulkQuestionNavigator from "./question-creator/BulkQuestionNavigator";
+import BulkQuestionPreview from "./question-creator/BulkQuestionPreview";
+import { 
+  BulkDraftQuestion, 
+  getBulkQuestionDetailedStatus, 
+  ContentFormat,
+  CONTENT_FORMAT_OPTIONS 
+} from "./question-creator/bulk-types";
+
+export type WorkflowMode = "single" | "bulk" | "import";
 
 interface QuestionModalProps {
   isOpen: boolean;
@@ -28,6 +61,9 @@ interface QuestionModalProps {
     topics: Array<{ id: string; name: string; parent_id: string | null; subject_id: string }>;
     mocks?: Array<{ id: string; title: string; mock_code: string; scheduled_at?: string; starts_at?: string; status?: string }>;
   };
+  onOpenBulkUpload?: () => void;
+  onBulkCreateSuccess?: () => void;
+  role?: "admin" | "expert";
 }
 
 // Helper to parse content which might be serialized JSON or plain text
@@ -55,9 +91,15 @@ export default function QuestionModal({
   isSubmitting,
   mode,
   question,
-  metadata
+  metadata,
+  onOpenBulkUpload,
+  onBulkCreateSuccess,
+  role = "admin"
 }: QuestionModalProps) {
-  // --- STATE ---
+  // --- WORKFLOW MODE ---
+  const [workflowMode, setWorkflowMode] = useState<WorkflowMode>("single");
+
+  // --- COMMON PARAMETERS STATE ---
   // Step A: Question Session Type
   const [sessionType, setSessionType] = useState<"quiz" | "mock">("quiz");
   const [mockId, setMockId] = useState("");
@@ -83,10 +125,10 @@ export default function QuestionModal({
   const [marks, setMarks] = useState(1.00);
   const [negativeMarks, setNegativeMarks] = useState(0.25);
 
-  // Step D: Collapsible Parameters Panel state
+  // Collapsible Parameters Panel state
   const [isParamsCollapsed, setIsParamsCollapsed] = useState(false);
 
-  // Content Mode
+  // --- SINGLE ENTRY WORKSPACE STATE ---
   const [contentMode, setContentMode] = useState<ContentMode>("text");
   const [pendingModeChange, setPendingModeChange] = useState<ContentMode | null>(null);
 
@@ -95,7 +137,7 @@ export default function QuestionModal({
   const [questionImage, setQuestionImage] = useState<string | null>(null);
   const [questionImageMediaId, setQuestionImageMediaId] = useState<string | null>(null);
 
-  // Options inputs
+  // Options inputs for Single Entry
   const [options, setOptions] = useState<Array<{
     option_key: string;
     option_text: string;
@@ -115,6 +157,46 @@ export default function QuestionModal({
   const [explanationImage, setExplanationImage] = useState<string | null>(null);
   const [explanationImageMediaId, setExplanationImageMediaId] = useState<string | null>(null);
 
+  // --- MULTI-QUESTION BULK ENTRY STATE ---
+  const [bulkViewMode, setBulkViewMode] = useState<"editor" | "preview">("editor");
+  const [activeBulkIndex, setActiveBulkIndex] = useState<number>(0);
+  const [bulkQuestions, setBulkQuestions] = useState<BulkDraftQuestion[]>([
+    {
+      id: "q_1",
+      content_format: "text",
+      statement: "",
+      image_url: null,
+      image_media_id: null,
+      options: [
+        { option_key: "A", option_text: "", option_image_url: null, media_id: null },
+        { option_key: "B", option_text: "", option_image_url: null, media_id: null },
+        { option_key: "C", option_text: "", option_image_url: null, media_id: null },
+        { option_key: "D", option_text: "", option_image_url: null, media_id: null },
+      ],
+      correct_option: "",
+      explanation: "",
+      isExpanded: true
+    },
+    {
+      id: "q_2",
+      content_format: "text",
+      statement: "",
+      image_url: null,
+      image_media_id: null,
+      options: [
+        { option_key: "A", option_text: "", option_image_url: null, media_id: null },
+        { option_key: "B", option_text: "", option_image_url: null, media_id: null },
+        { option_key: "C", option_text: "", option_image_url: null, media_id: null },
+        { option_key: "D", option_text: "", option_image_url: null, media_id: null },
+      ],
+      correct_option: "",
+      explanation: "",
+      isExpanded: false
+    }
+  ]);
+  const [isBulkSubmitting, setIsBulkSubmitting] = useState(false);
+  const [bulkAttemptedSubmit, setBulkAttemptedSubmit] = useState(false);
+
   const handleQuestionImageChange = (url: string | null, mediaId?: string) => {
     setQuestionImage(url);
     if (mediaId) setQuestionImageMediaId(mediaId);
@@ -133,9 +215,13 @@ export default function QuestionModal({
   // --- Reset / Prepopulate State logic ---
   useEffect(() => {
     setHasAttemptedSubmit(false);
+    setBulkAttemptedSubmit(false);
     setIsParamsCollapsed(false);
+    setBulkViewMode("editor");
+    setActiveBulkIndex(0);
 
     if (mode === "edit" && question) {
+      setWorkflowMode("single");
       setSessionType((question.session_type as any) === "mock" ? "mock" : "quiz");
       setMockId((question as any).mock_id || (question as any).bucket_id || "");
       setLanguageId(question.language_id || "");
@@ -197,9 +283,9 @@ export default function QuestionModal({
 
     } else {
       // Defaults for create mode
+      setWorkflowMode("single");
       setSessionType("quiz");
       setMockId("");
-      // Default to first active language if available
       setLanguageId(metadata.languages[0]?.id || "");
       setDifficultyId(metadata.difficulties[1]?.id || metadata.difficulties[0]?.id || "");
       setAudience("student");
@@ -222,6 +308,42 @@ export default function QuestionModal({
       ]);
       setMarks(1.00);
       setNegativeMarks(0.25);
+
+      // Reset bulk draft questions
+      setBulkQuestions([
+        {
+          id: `q_${Date.now()}_1`,
+          content_format: "text",
+          statement: "",
+          image_url: null,
+          image_media_id: null,
+          options: [
+            { option_key: "A", option_text: "", option_image_url: null, media_id: null },
+            { option_key: "B", option_text: "", option_image_url: null, media_id: null },
+            { option_key: "C", option_text: "", option_image_url: null, media_id: null },
+            { option_key: "D", option_text: "", option_image_url: null, media_id: null },
+          ],
+          correct_option: "",
+          explanation: "",
+          isExpanded: true
+        },
+        {
+          id: `q_${Date.now()}_2`,
+          content_format: "text",
+          statement: "",
+          image_url: null,
+          image_media_id: null,
+          options: [
+            { option_key: "A", option_text: "", option_image_url: null, media_id: null },
+            { option_key: "B", option_text: "", option_image_url: null, media_id: null },
+            { option_key: "C", option_text: "", option_image_url: null, media_id: null },
+            { option_key: "D", option_text: "", option_image_url: null, media_id: null },
+          ],
+          correct_option: "",
+          explanation: "",
+          isExpanded: false
+        }
+      ]);
     }
   }, [mode, question, isOpen, metadata.languages, metadata.classes, metadata.difficulties]);
 
@@ -239,7 +361,7 @@ export default function QuestionModal({
     }
   }, [examCategoryId, audience, mode, metadata.examCategories]);
 
-  // Option Handlers
+  // Option Handlers for Single Entry
   const handleOptionTextChange = (key: string, text: string) => {
     setOptions(prev => prev.map(o => o.option_key === key ? { ...o, option_text: text } : o));
   };
@@ -255,7 +377,7 @@ export default function QuestionModal({
     })));
   };
 
-  // Warning check when switching Content Mode
+  // Warning check when switching Content Mode in Single Entry
   const handleModeSwitchRequest = (targetMode: ContentMode) => {
     if (contentMode === targetMode) return;
 
@@ -279,7 +401,7 @@ export default function QuestionModal({
     }
   };
 
-  // Construct Validation Error Map
+  // Construct Validation Error Map for Single Entry
   const getErrorsMap = (): Record<string, string> => {
     const errs: Record<string, string> = {};
     if (!languageId) errs.languageId = "Language selection is required.";
@@ -325,6 +447,7 @@ export default function QuestionModal({
   const hasErrors = Object.keys(errors).length > 0;
   const validationErrorText = (hasAttemptedSubmit && hasErrors) ? "Please resolve all fields marked in red." : null;
 
+  // Single Question Submit Handler
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setHasAttemptedSubmit(true);
@@ -333,19 +456,16 @@ export default function QuestionModal({
       return;
     }
 
-    // Package serialized statement JSON
     const serializedStatement = JSON.stringify({
       text: (contentMode === "text" || contentMode === "mixed") ? questionText.trim() : "",
       image: (contentMode === "image" || contentMode === "mixed") ? questionImage || "" : ""
     });
 
-    // Package serialized explanation JSON
     const serializedExplanation = JSON.stringify({
       text: (contentMode === "text" || contentMode === "mixed") ? explanationText.trim() : "",
       image: (contentMode === "image" || contentMode === "mixed") ? explanationImage || "" : ""
     });
 
-    // Collect uploaded media IDs for atomic association
     const mediaIds: string[] = [];
     if (questionImageMediaId) mediaIds.push(questionImageMediaId);
     if (explanationImageMediaId) mediaIds.push(explanationImageMediaId);
@@ -381,7 +501,276 @@ export default function QuestionModal({
     await onSubmit(payload);
   };
 
+  // --- BULK ENTRY HANDLERS & CONTENT FORMAT ---
+  const handleAddBulkQuestion = () => {
+    const newIdx = bulkQuestions.length;
+    const newQ: BulkDraftQuestion = {
+      id: `q_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      content_format: "text",
+      statement: "",
+      image_url: null,
+      image_media_id: null,
+      options: [
+        { option_key: "A", option_text: "", option_image_url: null, media_id: null },
+        { option_key: "B", option_text: "", option_image_url: null, media_id: null },
+        { option_key: "C", option_text: "", option_image_url: null, media_id: null },
+        { option_key: "D", option_text: "", option_image_url: null, media_id: null },
+      ],
+      correct_option: "",
+      explanation: "",
+      isExpanded: true
+    };
+    setBulkQuestions(prev => [...prev, newQ]);
+    setActiveBulkIndex(newIdx);
+
+    // Scroll to the new card
+    setTimeout(() => {
+      document.getElementById(`bulk-card-${newQ.id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }, 100);
+  };
+
+  const handleDuplicateBulkQuestion = (index: number) => {
+    const source = bulkQuestions[index];
+    const duplicated: BulkDraftQuestion = {
+      id: `q_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      content_format: source.content_format || "text",
+      statement: source.statement,
+      image_url: source.image_url ?? null,
+      image_media_id: source.image_media_id ?? null,
+      options: source.options.map(o => ({ ...o })),
+      correct_option: source.correct_option,
+      explanation: source.explanation,
+      isExpanded: true
+    };
+    setBulkQuestions(prev => [
+      ...prev.slice(0, index + 1),
+      duplicated,
+      ...prev.slice(index + 1)
+    ]);
+    setActiveBulkIndex(index + 1);
+    toast.success(`Duplicated Question #${index + 1}`);
+  };
+
+  const handleDeleteBulkQuestion = (index: number) => {
+    if (bulkQuestions.length <= 1) {
+      toast.error("At least one question is required in bulk entry.");
+      return;
+    }
+    setBulkQuestions(prev => prev.filter((_, idx) => idx !== index));
+    setActiveBulkIndex(prev => Math.min(prev, bulkQuestions.length - 2));
+  };
+
+  const handleToggleExpandBulkQuestion = (index: number) => {
+    setBulkQuestions(prev => prev.map((q, idx) => idx === index ? { ...q, isExpanded: !q.isExpanded } : q));
+    setActiveBulkIndex(index);
+  };
+
+  const handleSelectNavigatorQuestion = (index: number) => {
+    setActiveBulkIndex(index);
+    setBulkQuestions(prev => prev.map((q, idx) => idx === index ? { ...q, isExpanded: true } : q));
+    const targetQ = bulkQuestions[index];
+    if (targetQ) {
+      document.getElementById(`bulk-card-${targetQ.id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  };
+
+  const handleUpdateBulkContentFormat = (index: number, format: ContentFormat) => {
+    setBulkQuestions(prev => prev.map((q, idx) => {
+      if (idx !== index) return q;
+      return {
+        ...q,
+        content_format: format
+      };
+    }));
+  };
+
+  const handleUpdateBulkImage = (index: number, url: string | null, mediaId?: string | null) => {
+    setBulkQuestions(prev => prev.map((q, idx) => {
+      if (idx !== index) return q;
+      return {
+        ...q,
+        image_url: url,
+        image_media_id: mediaId || null
+      };
+    }));
+  };
+
+  const handleUpdateBulkStatement = (index: number, text: string) => {
+    setBulkQuestions(prev => prev.map((q, idx) => idx === index ? { ...q, statement: text } : q));
+  };
+
+  const handleUpdateBulkOptionText = (qIndex: number, optKey: string, text: string) => {
+    setBulkQuestions(prev => prev.map((q, idx) => {
+      if (idx !== qIndex) return q;
+      return {
+        ...q,
+        options: q.options.map(o => o.option_key === optKey ? { ...o, option_text: text } : o)
+      };
+    }));
+  };
+
+  const handleUpdateBulkOptionImage = (qIndex: number, optKey: string, url: string | null, mediaId?: string | null) => {
+    setBulkQuestions(prev => prev.map((q, idx) => {
+      if (idx !== qIndex) return q;
+      return {
+        ...q,
+        options: q.options.map(o => o.option_key === optKey ? { ...o, option_image_url: url, media_id: mediaId || null } : o)
+      };
+    }));
+  };
+
+  const handleSelectBulkCorrectOption = (qIndex: number, optKey: string) => {
+    setBulkQuestions(prev => prev.map((q, idx) => {
+      if (idx !== qIndex) return q;
+      return {
+        ...q,
+        correct_option: optKey
+      };
+    }));
+  };
+
+  const handleUpdateBulkExplanation = (index: number, text: string) => {
+    setBulkQuestions(prev => prev.map((q, idx) => idx === index ? { ...q, explanation: text } : q));
+  };
+
+  // Bulk Submit to Real Backend API
+  const handleBulkSubmit = async () => {
+    setBulkAttemptedSubmit(true);
+
+    // 1. Validate Common Parameters
+    if (!languageId || !difficultyId || (audience === "student" ? (!classId || !subjectId) : (!examCategoryId || !examSubjectId))) {
+      toast.error("Please configure all required assessment parameters in the left panel.");
+      setIsParamsCollapsed(false);
+      return;
+    }
+
+    // 2. Validate all Bulk Questions
+    let firstInvalidIndex = -1;
+    for (let i = 0; i < bulkQuestions.length; i++) {
+      const status = getBulkQuestionDetailedStatus(bulkQuestions[i]);
+      if (!status.isReady) {
+        firstInvalidIndex = i;
+        break;
+      }
+    }
+
+    if (firstInvalidIndex !== -1) {
+      const invalidStatus = getBulkQuestionDetailedStatus(bulkQuestions[firstInvalidIndex]);
+      toast.error(`Question #${firstInvalidIndex + 1} is incomplete: ${invalidStatus.statusLabel}`);
+      setBulkViewMode("editor");
+      setBulkQuestions(prev => prev.map((q, idx) => idx === firstInvalidIndex ? { ...q, isExpanded: true } : q));
+      setActiveBulkIndex(firstInvalidIndex);
+      setTimeout(() => {
+        document.getElementById(`bulk-card-${bulkQuestions[firstInvalidIndex].id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }, 100);
+      return;
+    }
+
+    // 3. Construct Payload for Backend
+    const targetSubjectId = audience === "student" ? subjectId : examSubjectId;
+    const payloadQuestions = bulkQuestions.map((q) => {
+      const format = q.content_format || "text";
+
+      let serializedStatement: string;
+      if (format === "image") {
+        serializedStatement = JSON.stringify({
+          text: "",
+          image: q.image_url || ""
+        });
+      } else if (format === "mixed") {
+        serializedStatement = JSON.stringify({
+          text: q.statement.trim(),
+          image: q.image_url || ""
+        });
+      } else {
+        serializedStatement = q.statement.trim();
+      }
+
+      const mediaIds: string[] = [];
+      if (q.image_media_id) {
+        mediaIds.push(q.image_media_id);
+      }
+      q.options.forEach(opt => {
+        if (opt.media_id) mediaIds.push(opt.media_id);
+      });
+
+      const mappedOptions = q.options.slice(0, 4).map((o) => ({
+        option_key: o.option_key,
+        option_text: o.option_text ? o.option_text.trim() : "",
+        option_image_url: o.option_image_url || null,
+        media_id: o.media_id || null,
+        is_correct: o.option_key === q.correct_option
+      }));
+
+      return {
+        question_type: "single_choice" as QuestionType,
+        session_type: sessionType,
+        mock_id: sessionType === "mock" ? (mockId || undefined) : undefined,
+        statement: serializedStatement,
+        image_url: q.image_url || undefined,
+        media_ids: mediaIds.length > 0 ? mediaIds : undefined,
+        explanation: q.explanation.trim() || undefined,
+        language_id: languageId,
+        difficulty_id: difficultyId,
+        marks,
+        negative_marks: negativeMarks,
+        subject_id: targetSubjectId,
+        class_id: audience === "student" ? classId : null,
+        exam_id: audience === "aspirant" ? examCategoryId : null,
+        options: mappedOptions
+      };
+    });
+
+    setIsBulkSubmitting(true);
+    try {
+      const res = await bulkCreateQuestions({
+        questions: payloadQuestions,
+        autoApprove: false,
+        source: "bulk_entry"
+      });
+
+      if (!res.success) {
+        toast.error(res.error || "Failed to create questions in bulk.");
+        return;
+      }
+
+      const importedCount = res.imported ?? payloadQuestions.length;
+      toast.success(`Successfully created ${importedCount} question${importedCount === 1 ? "" : "s"}!`);
+      
+      if (onBulkCreateSuccess) {
+        onBulkCreateSuccess();
+      }
+      onClose();
+    } catch (err: any) {
+      console.error("[QuestionModal] Bulk create error:", err);
+      toast.error(err.message || "Failed to submit questions.");
+    } finally {
+      setIsBulkSubmitting(false);
+    }
+  };
+
+  // Import File Workflow trigger
+  const handleTriggerImportFile = () => {
+    if (onOpenBulkUpload) {
+      onOpenBulkUpload();
+    } else {
+      setWorkflowMode("import");
+    }
+  };
+
   if (!isOpen) return null;
+
+  // Compute bulk summary metrics
+  const bulkTotal = bulkQuestions.length;
+  const bulkReadyCount = bulkQuestions.filter(q => getBulkQuestionDetailedStatus(q).isReady).length;
+  const bulkIncompleteCount = bulkTotal - bulkReadyCount;
+
+  // Lookups for common parameter badges
+  const currentLangName = metadata.languages.find(l => l.id === languageId)?.name || "English";
+  const currentDiffName = metadata.difficulties.find(d => d.id === difficultyId)?.name || "Medium";
+  const currentSubName = metadata.subjects.find(s => s.id === (audience === "student" ? subjectId : examSubjectId))?.name || "Subject";
+  const currentClassName = metadata.classes.find(c => c.id === classId)?.name;
+  const currentExamCatName = metadata.examCategories.find(c => c.id === examCategoryId)?.name;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 select-text">
@@ -391,7 +780,7 @@ export default function QuestionModal({
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         onClick={onClose}
-        className="fixed inset-0 bg-slate-950/75 backdrop-blur-md transition-opacity duration-200"
+        className="fixed inset-0 bg-slate-950/80 backdrop-blur-md transition-opacity duration-200"
       />
 
       {/* Main Workspace Dialog */}
@@ -400,34 +789,95 @@ export default function QuestionModal({
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.98, y: 15 }}
         transition={{ type: "spring", stiffness: 350, damping: 25 }}
-        className="relative w-[95vw] max-w-[1400px] h-[90vh] max-h-[920px] bg-[#0c1322] border border-white/[0.08] rounded-2xl flex flex-col shadow-[0_32px_64px_rgba(0,0,0,0.6)] z-10 overflow-hidden text-slate-100"
+        className="relative w-[96vw] max-w-[1440px] h-[92vh] max-h-[960px] bg-[#0a0f1d] border border-white/[0.08] rounded-2xl flex flex-col shadow-[0_32px_64px_rgba(0,0,0,0.7)] z-10 overflow-hidden text-slate-100"
       >
-        {/* Header bar */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-white/[0.08] bg-white/[0.02] shrink-0">
+        {/* Header Bar */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between px-6 py-3.5 border-b border-white/[0.08] bg-white/[0.02] shrink-0 gap-3">
           <div className="flex items-center gap-3">
             <div className="p-2 bg-indigo-500/15 border border-indigo-500/25 rounded-xl text-indigo-400">
               <Sparkles size={18} />
             </div>
             <div>
-              <h3 className="text-sm sm:text-base font-bold text-white tracking-tight flex items-center gap-2">
-                {mode === "create" ? "Add New Question" : "Edit Question"}
-                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/25 capitalize">
-                  {sessionType} Session
-                </span>
-              </h3>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm sm:text-base font-bold text-white tracking-tight">
+                  {mode === "create" ? "Question Authoring Studio" : "Edit Question"}
+                </h3>
+                {mode === "create" ? (
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/25 capitalize">
+                    {sessionType === "mock" ? "Mock Test" : "Quiz"}
+                  </span>
+                ) : question?.question_code ? (
+                  <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                    {question.question_code}
+                  </span>
+                ) : null}
+              </div>
               <p className="text-[11px] text-slate-400">
-                Configure parameters first, then author statement, answer options, and explanation.
+                {mode === "create" 
+                  ? "Configure taxonomy parameters on the left, then draft or import questions." 
+                  : "Modify question parameters, statement, options, or step-by-step explanation."}
               </p>
             </div>
           </div>
 
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg hover:bg-white/[0.08] text-slate-400 hover:text-white transition-all cursor-pointer"
-            title="Close"
-          >
-            <X size={18} />
-          </button>
+          <div className="flex items-center gap-3 self-end sm:self-auto">
+            {/* Top Workflow Mode Selector (Only in Create Mode) */}
+            {mode === "create" && (
+              <div className="flex items-center p-1 bg-black/40 border border-white/[0.08] rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setWorkflowMode("single")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                    workflowMode === "single"
+                      ? "bg-indigo-600 text-white shadow-md shadow-indigo-500/25 border border-indigo-400/40"
+                      : "text-slate-400 hover:text-white hover:bg-white/[0.04]"
+                  }`}
+                >
+                  <Pencil size={13} />
+                  <span>Single Entry</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setWorkflowMode("bulk")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                    workflowMode === "bulk"
+                      ? "bg-indigo-600 text-white shadow-md shadow-indigo-500/25 border border-indigo-400/40"
+                      : "text-slate-400 hover:text-white hover:bg-white/[0.04]"
+                  }`}
+                >
+                  <Layers size={13} />
+                  <span>Bulk Entry</span>
+                  {bulkTotal > 0 && (
+                    <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-indigo-400/30 text-indigo-200">
+                      {bulkTotal}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleTriggerImportFile}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                    workflowMode === "import"
+                      ? "bg-indigo-600 text-white shadow-md shadow-indigo-500/25 border border-indigo-400/40"
+                      : "text-slate-400 hover:text-white hover:bg-white/[0.04]"
+                  }`}
+                >
+                  <UploadCloud size={13} />
+                  <span>Import File</span>
+                </button>
+              </div>
+            )}
+
+            <button
+              onClick={onClose}
+              className="p-1.5 rounded-lg hover:bg-white/[0.08] text-slate-400 hover:text-white transition-all cursor-pointer"
+              title="Close"
+            >
+              <X size={18} />
+            </button>
+          </div>
         </div>
 
         {/* Rejection Alert in Edit Mode */}
@@ -447,73 +897,596 @@ export default function QuestionModal({
           </div>
         )}
 
-        {/* Body — Left parameters panel, Right content workspace */}
+        {/* Body Layout */}
         <div className="flex-1 min-h-0 overflow-hidden relative">
-          <div className="h-full grid grid-cols-1 lg:grid-cols-[300px_1fr]">
+          
+          {/* WORKFLOW 1 & 2: Grid with Left Parameters and Right Workspace */}
+          {workflowMode !== "import" ? (
+            <div className="h-full grid grid-cols-1 lg:grid-cols-[320px_1fr]">
 
-            {/* Left sidebar: Question Parameters */}
-            <div className="lg:border-r border-white/[0.08] overflow-y-auto bg-white/[0.01]" style={{ scrollbarWidth: "none" }}>
-              <QuestionParametersPanel
-                sessionType={sessionType}
-                setSessionType={setSessionType}
-                languageId={languageId}
-                setLanguageId={setLanguageId}
-                difficultyId={difficultyId}
-                setDifficultyId={setDifficultyId}
-                mockId={mockId}
-                setMockId={setMockId}
-                audience={audience}
-                setAudience={setAudience}
-                classId={classId}
-                setClassId={setClassId}
-                subjectId={subjectId}
-                setSubjectId={setSubjectId}
-                examCategoryId={examCategoryId}
-                setExamCategoryId={setExamCategoryId}
-                examSubjectId={examSubjectId}
-                setExamSubjectId={setExamSubjectId}
+              {/* Left sidebar: Question Parameters Panel */}
+              <div className="lg:border-r border-white/[0.08] overflow-y-auto bg-black/20" style={{ scrollbarWidth: "none" }}>
+                <QuestionParametersPanel
+                  sessionType={sessionType}
+                  setSessionType={setSessionType}
+                  languageId={languageId}
+                  setLanguageId={setLanguageId}
+                  difficultyId={difficultyId}
+                  setDifficultyId={setDifficultyId}
+                  mockId={mockId}
+                  setMockId={setMockId}
+                  audience={audience}
+                  setAudience={setAudience}
+                  classId={classId}
+                  setClassId={setClassId}
+                  subjectId={subjectId}
+                  setSubjectId={setSubjectId}
+                  examCategoryId={examCategoryId}
+                  setExamCategoryId={setExamCategoryId}
+                  examSubjectId={examSubjectId}
+                  setExamSubjectId={setExamSubjectId}
+                  metadata={metadata}
+                  errors={errors}
+                  hasAttemptedSubmit={hasAttemptedSubmit || bulkAttemptedSubmit}
+                  marks={marks}
+                  setMarks={setMarks}
+                  negativeMarks={negativeMarks}
+                  setNegativeMarks={setNegativeMarks}
+                  isCollapsed={isParamsCollapsed}
+                  setIsCollapsed={setIsParamsCollapsed}
+                />
+              </div>
+
+              {/* Right workspace: Single Entry OR Bulk Entry */}
+              {workflowMode === "single" ? (
+                /* SINGLE ENTRY WORKSPACE */
+                <div className="overflow-y-auto bg-white/[0.005]" style={{ scrollbarWidth: "thin", scrollbarColor: "rgba(255,255,255,0.1) transparent" }}>
+                  <QuestionContentWorkspace
+                    contentMode={contentMode}
+                    setContentMode={handleModeSwitchRequest}
+                    questionText={questionText}
+                    setQuestionText={setQuestionText}
+                    questionImage={questionImage}
+                    setQuestionImage={handleQuestionImageChange}
+                    options={options}
+                    handleOptionTextChange={handleOptionTextChange}
+                    handleOptionImageChange={handleOptionImageChange}
+                    handleCorrectOptionSelect={handleCorrectOptionSelect}
+                    explanationText={explanationText}
+                    setExplanationText={setExplanationText}
+                    explanationImage={explanationImage}
+                    setExplanationImage={handleExplanationImageChange}
+                    errors={errors}
+                    hasAttemptedSubmit={hasAttemptedSubmit}
+                    onClose={onClose}
+                    onSubmit={handleFormSubmit}
+                    onCancel={onClose}
+                    isSubmitting={isSubmitting}
+                    mode={mode}
+                    validationMessage={validationErrorText}
+                    showCloseButton={false}
+                  />
+                </div>
+              ) : (
+                /* MULTI-QUESTION BULK ENTRY WORKSPACE */
+                <div className="flex flex-col h-full overflow-hidden bg-white/[0.005]">
+                  
+                  {/* Bulk Entry Navigator Component */}
+                  <BulkQuestionNavigator
+                    questions={bulkQuestions}
+                    activeQuestionIndex={activeBulkIndex}
+                    onSelectQuestion={handleSelectNavigatorQuestion}
+                    onAddQuestion={handleAddBulkQuestion}
+                    onSwitchToPreview={() => setBulkViewMode("preview")}
+                    mode={bulkViewMode}
+                  />
+
+                  {/* Sub-header Toolbar: View Mode Toggle & Top Metrics */}
+                  <div className="px-6 py-3 border-b border-white/[0.08] bg-white/[0.02] flex flex-wrap items-center justify-between gap-3 shrink-0 select-none">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-white">
+                        {bulkViewMode === "editor" ? "Drafting Mode" : "Preview Mode"}
+                      </span>
+                      <span className="text-slate-600">•</span>
+                      <span className="text-[11px] text-slate-400">
+                        {bulkTotal} Questions ({bulkReadyCount} Ready)
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {/* View Mode Toggle: [ Editor ] [ Live Preview ] */}
+                      <div className="flex items-center p-0.5 bg-black/40 border border-white/[0.08] rounded-xl">
+                        <button
+                          type="button"
+                          onClick={() => setBulkViewMode("editor")}
+                          className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                            bulkViewMode === "editor"
+                              ? "bg-indigo-600 text-white shadow-sm"
+                              : "text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          <Pencil size={12} />
+                          Editor
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBulkViewMode("preview")}
+                          className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                            bulkViewMode === "preview"
+                              ? "bg-indigo-600 text-white shadow-sm"
+                              : "text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          <Eye size={12} />
+                          Live Preview
+                        </button>
+                      </div>
+
+                      {bulkViewMode === "editor" && (
+                        <button
+                          type="button"
+                          onClick={handleAddBulkQuestion}
+                          className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-md shadow-indigo-500/20 flex items-center gap-1.5 transition-all cursor-pointer"
+                        >
+                          <Plus size={13} />
+                          Add Question
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Bulk View Mode Content: Editor View vs Preview View */}
+                  {bulkViewMode === "preview" ? (
+                    <BulkQuestionPreview
+                      questions={bulkQuestions}
+                      initialIndex={activeBulkIndex}
+                      onEditQuestion={(idx) => {
+                        setActiveBulkIndex(idx);
+                        setBulkQuestions(prev => prev.map((q, i) => i === idx ? { ...q, isExpanded: true } : q));
+                        setBulkViewMode("editor");
+                        setTimeout(() => {
+                          document.getElementById(`bulk-card-${bulkQuestions[idx]?.id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                        }, 100);
+                      }}
+                      onBackToEditor={() => setBulkViewMode("editor")}
+                      commonParameters={{
+                        sessionType,
+                        languageName: currentLangName,
+                        difficultyName: currentDiffName,
+                        subjectName: currentSubName,
+                        className: currentClassName,
+                        examCategoryName: currentExamCatName,
+                        marks,
+                        negativeMarks
+                      }}
+                    />
+                  ) : (
+                    /* Scrollable Question Cards List */
+                    <div className="flex-1 overflow-y-auto p-6 space-y-4" style={{ scrollbarWidth: "thin", scrollbarColor: "rgba(255,255,255,0.1) transparent" }}>
+                      {bulkQuestions.map((q, qIdx) => {
+                        const status = getBulkQuestionDetailedStatus(q);
+                        const isReady = status.isReady;
+                        const isCardActive = activeBulkIndex === qIdx;
+                        const format = q.content_format || "text";
+
+                        return (
+                          <div
+                            key={q.id}
+                            id={`bulk-card-${q.id}`}
+                            onClick={() => setActiveBulkIndex(qIdx)}
+                            className={`rounded-2xl border transition-all duration-200 overflow-hidden ${
+                              isCardActive
+                                ? "ring-2 ring-indigo-500/30 border-indigo-500/50 shadow-lg shadow-indigo-500/5"
+                                : ""
+                            } ${
+                              bulkAttemptedSubmit && !isReady
+                                ? "border-rose-500/50 bg-rose-500/[0.02]"
+                                : isReady
+                                ? "border-white/[0.08] bg-white/[0.02]"
+                                : "border-white/[0.06] bg-black/20"
+                            }`}
+                          >
+                            {/* Card Header */}
+                            <div 
+                              onClick={() => handleToggleExpandBulkQuestion(qIdx)}
+                              className="px-5 py-3.5 flex flex-wrap items-center justify-between cursor-pointer hover:bg-white/[0.02] transition-colors select-none gap-2"
+                            >
+                              <div className="flex items-center gap-3">
+                                <span className={`w-7 h-7 rounded-lg font-mono font-bold text-xs flex items-center justify-center border transition-all ${
+                                  isCardActive
+                                    ? "bg-indigo-600 text-white border-indigo-400"
+                                    : "bg-indigo-500/20 text-indigo-300 border-indigo-500/30"
+                                }`}>
+                                  {qIdx + 1}
+                                </span>
+
+                                <div className="space-y-0.5">
+                                  <div className="flex items-center gap-2">
+                                    <h5 className="text-xs font-bold text-white">
+                                      Question #{qIdx + 1}
+                                    </h5>
+
+                                    {/* Content Format Badge */}
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-white/[0.05] border border-white/[0.1] text-indigo-300 flex items-center gap-1">
+                                      {format === "text" && <FileText size={10} />}
+                                      {format === "image" && <ImageIcon size={10} />}
+                                      {format === "mixed" && <Sparkles size={10} />}
+                                      <span>{format === "text" ? "Text Only" : format === "image" ? "Image Only" : "Text + Image"}</span>
+                                    </span>
+                                  </div>
+
+                                  {(q.statement.trim() || q.image_url) && (
+                                    <p className="text-[11px] text-slate-400 truncate max-w-[280px] sm:max-w-[400px]">
+                                      {q.statement.trim() || (q.image_url ? "(Diagram Image)" : "")}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2" onClick={e => e.stopPropagation()}>
+                                {/* Completion badge */}
+                                {isReady ? (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[10px] font-bold">
+                                    <CheckCircle2 size={12} /> Ready
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-400 text-[10px] font-bold">
+                                    <AlertCircle size={12} /> {status.statusLabel}
+                                  </span>
+                                )}
+
+                                {/* Duplicate Action */}
+                                <button
+                                  type="button"
+                                  onClick={() => handleDuplicateBulkQuestion(qIdx)}
+                                  title="Duplicate this question"
+                                  className="p-1.5 rounded-lg hover:bg-white/[0.08] text-slate-400 hover:text-white transition-colors cursor-pointer"
+                                >
+                                  <Copy size={13} />
+                                </button>
+
+                                {/* Delete Action */}
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteBulkQuestion(qIdx)}
+                                  disabled={bulkQuestions.length <= 1}
+                                  title={bulkQuestions.length <= 1 ? "At least one question required" : "Delete question"}
+                                  className="p-1.5 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+
+                                {/* Expand/Collapse Chevron */}
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleExpandBulkQuestion(qIdx)}
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+                                >
+                                  {q.isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Card Body (When Expanded) */}
+                            <AnimatePresence>
+                              {q.isExpanded && (
+                                <motion.div
+                                  initial={{ opacity: 0, height: 0 }}
+                                  animate={{ opacity: 1, height: "auto" }}
+                                  exit={{ opacity: 0, height: 0 }}
+                                  transition={{ duration: 0.15 }}
+                                  className="px-5 pb-5 pt-3 border-t border-white/[0.06] space-y-4"
+                                >
+                                  {/* ── Content Format Segmented Control (Requirement 1 & 4) ── */}
+                                  <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/[0.08]">
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <FileText className="w-3.5 h-3.5 text-indigo-400" />
+                                      <span className="text-[10px] font-black text-slate-300 uppercase tracking-widest">
+                                        Content Format
+                                      </span>
+                                    </div>
+                                    <div className="inline-flex items-center p-1 bg-white/[0.04] rounded-xl border border-white/[0.08] flex-wrap gap-1">
+                                      {(["text", "image", "mixed"] as const).map(fmt => {
+                                        const isSelected = format === fmt;
+                                        return (
+                                          <button
+                                            key={fmt}
+                                            type="button"
+                                            onClick={() => handleUpdateBulkContentFormat(qIdx, fmt)}
+                                            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-[10.5px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                                              isSelected
+                                                ? "bg-indigo-600 text-white shadow-md shadow-indigo-500/25 border border-indigo-400/30"
+                                                : "text-slate-400 hover:text-white hover:bg-white/[0.04]"
+                                            }`}
+                                          >
+                                            {fmt === "text" && <FileText className="w-3 h-3" />}
+                                            {fmt === "image" && <ImageIcon className="w-3 h-3" />}
+                                            {fmt === "mixed" && <Sparkles className="w-3 h-3" />}
+                                            <span>
+                                              {fmt === "text" ? "Text Only" : fmt === "image" ? "Image Only" : "Text + Image"}
+                                            </span>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+
+                                  {/* ── Dynamic Statement & Image Editor (Requirement 3) ── */}
+                                  <div className="space-y-2">
+                                    {(format === "text" || format === "mixed") && (
+                                      <div className="space-y-1.5">
+                                        <div className="flex items-center justify-between">
+                                          <label className="text-[10px] font-black text-slate-300 uppercase tracking-wider flex items-center gap-1">
+                                            <Pencil size={11} className="text-indigo-400" />
+                                            Question Statement <span className="text-rose-400">*</span>
+                                          </label>
+                                          <span className="text-[9px] text-slate-500 font-mono">
+                                            LaTeX ($...$) and Markdown supported
+                                          </span>
+                                        </div>
+                                        <textarea
+                                          value={q.statement}
+                                          onChange={(e) => handleUpdateBulkStatement(qIdx, e.target.value)}
+                                          placeholder="Type question statement here... e.g. 'Calculate the electric field at distance r...'"
+                                          rows={format === "mixed" ? 2 : 3}
+                                          className="w-full resize-none px-3.5 py-2.5 bg-[#111928] border border-white/[0.1] rounded-xl text-xs sm:text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 transition-all font-medium leading-relaxed"
+                                        />
+                                      </div>
+                                    )}
+
+                                    {(format === "image" || format === "mixed") && (
+                                      <div className="space-y-1.5">
+                                        <div className="flex items-center justify-between">
+                                          <label className="text-[10px] font-black text-slate-300 uppercase tracking-wider flex items-center gap-1">
+                                            <ImageIcon size={11} className="text-sky-400" />
+                                            Question Diagram / Image <span className="text-rose-400">*</span>
+                                          </label>
+                                          <span className="text-[9px] text-slate-500">
+                                            Max 15MB • JPG, PNG, WebP
+                                          </span>
+                                        </div>
+                                        <ImageUploader
+                                          imageUrl={q.image_url ?? null}
+                                          onUpload={(url, mediaId) => handleUpdateBulkImage(qIdx, url, mediaId)}
+                                          onClear={() => handleUpdateBulkImage(qIdx, null, null)}
+                                          hint="Upload Question statement diagram or image (Max 15MB)"
+                                          compact={format === "mixed"}
+                                          context="statement"
+                                        />
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  {/* ── Answer Options (4 Options Single Choice MCQ) ── */}
+                                  <div className="space-y-2">
+                                    <div className="flex items-center justify-between">
+                                      <label className="text-[10px] font-black text-slate-300 uppercase tracking-wider flex items-center gap-1">
+                                        <CheckCircle2 size={11} className="text-indigo-400" />
+                                        Answer Options (Select 1 Correct)
+                                        <span className="text-rose-400">*</span>
+                                      </label>
+
+                                      <div className="flex items-center gap-1 text-[10px] font-bold text-slate-400">
+                                        <span>Correct:</span>
+                                        {q.options.slice(0, 4).map(opt => {
+                                          const isCorrect = q.correct_option === opt.option_key;
+                                          return (
+                                            <button
+                                              key={opt.option_key}
+                                              type="button"
+                                              onClick={() => handleSelectBulkCorrectOption(qIdx, opt.option_key)}
+                                              className={`w-5 h-5 rounded-md font-mono font-bold text-[10px] flex items-center justify-center transition-all cursor-pointer ${
+                                                isCorrect
+                                                  ? "bg-emerald-500 text-white shadow-sm shadow-emerald-500/30"
+                                                  : "bg-white/[0.05] text-slate-400 hover:text-white hover:bg-white/[0.1]"
+                                              }`}
+                                            >
+                                              {opt.option_key}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+
+                                    {/* Options Inputs Grid */}
+                                    <div className="grid gap-2.5 grid-cols-1 md:grid-cols-2">
+                                      {q.options.slice(0, 4).map((opt) => {
+                                        const isCorrect = q.correct_option === opt.option_key;
+
+                                        return (
+                                          <div
+                                            key={opt.option_key}
+                                            onClick={() => handleSelectBulkCorrectOption(qIdx, opt.option_key)}
+                                            className={`flex items-start gap-2.5 p-3 rounded-2xl border transition-all cursor-pointer ${
+                                              isCorrect
+                                                ? "border-emerald-500/60 bg-emerald-500/[0.08] ring-1 ring-emerald-500/30"
+                                                : "border-white/[0.08] bg-white/[0.02] hover:border-white/[0.15]"
+                                            }`}
+                                          >
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleSelectBulkCorrectOption(qIdx, opt.option_key);
+                                              }}
+                                              title={isCorrect ? "Correct answer selected" : "Click to select as correct"}
+                                              className={`w-7 h-7 rounded-xl text-xs font-black font-mono flex items-center justify-center shrink-0 border select-none transition-all mt-0.5 ${
+                                                isCorrect
+                                                  ? "bg-emerald-500 text-white border-emerald-400 shadow-sm"
+                                                  : "bg-white/[0.08] text-slate-300 border-white/[0.1]"
+                                              }`}
+                                            >
+                                              {opt.option_key}
+                                            </button>
+
+                                            <div className="flex-1 min-w-0 space-y-2" onClick={e => e.stopPropagation()}>
+                                              {(format === "text" || format === "mixed") && (
+                                                <input
+                                                  type="text"
+                                                  value={opt.option_text}
+                                                  onChange={(e) => handleUpdateBulkOptionText(qIdx, opt.option_key, e.target.value)}
+                                                  placeholder={`Option ${opt.option_key} text...`}
+                                                  className="w-full h-8 px-2.5 bg-black/40 border border-white/[0.08] rounded-xl text-xs font-semibold text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
+                                                />
+                                              )}
+
+                                              {(format === "image" || format === "mixed") && (
+                                                <ImageUploader
+                                                  imageUrl={opt.option_image_url ?? null}
+                                                  onUpload={(url, mediaId) => handleUpdateBulkOptionImage(qIdx, opt.option_key, url, mediaId)}
+                                                  onClear={() => handleUpdateBulkOptionImage(qIdx, opt.option_key, null, null)}
+                                                  hint={`Option ${opt.option_key} image`}
+                                                  compact
+                                                  context="option"
+                                                />
+                                              )}
+                                            </div>
+
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleSelectBulkCorrectOption(qIdx, opt.option_key);
+                                              }}
+                                              title={isCorrect ? "Correct answer selected" : "Click to mark as correct"}
+                                              className={`shrink-0 w-6 h-6 rounded-lg flex items-center justify-center transition-all cursor-pointer mt-0.5 ${
+                                                isCorrect
+                                                  ? "bg-emerald-500 text-white shadow-sm"
+                                                  : "bg-white/[0.04] text-slate-500 hover:text-white border border-white/[0.06]"
+                                              }`}
+                                            >
+                                              <Check size={13} className={isCorrect ? "stroke-[2.5]" : "opacity-40"} />
+                                            </button>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+
+                                  {/* Optional Explanation */}
+                                  <div className="space-y-1">
+                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider flex items-center gap-1">
+                                      <Lightbulb size={11} className="text-amber-400" />
+                                      Explanation <span className="text-[8.5px] text-slate-500 font-semibold">(Optional)</span>
+                                    </label>
+                                    <textarea
+                                      value={q.explanation}
+                                      onChange={(e) => handleUpdateBulkExplanation(qIdx, e.target.value)}
+                                      placeholder="Explain the solution concept..."
+                                      rows={1}
+                                      className="w-full resize-none px-3 py-2 bg-[#111928] border border-white/[0.08] rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 transition-all"
+                                    />
+                                  </div>
+
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
+                          </div>
+                        );
+                      })}
+
+                      {/* Bottom Add Question Button */}
+                      <button
+                        type="button"
+                        onClick={handleAddBulkQuestion}
+                        className="w-full py-3 rounded-2xl border border-dashed border-white/[0.15] hover:border-indigo-400/50 hover:bg-indigo-500/[0.03] text-slate-400 hover:text-indigo-300 text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer"
+                      >
+                        <Plus size={15} />
+                        Add Another Question
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Bulk Actions Sticky Bottom Bar */}
+                  <div className="px-6 py-3.5 border-t border-white/[0.08] bg-black/40 flex items-center justify-between shrink-0 select-none">
+                    <div className="flex items-center gap-3 text-xs">
+                      <span className="font-bold text-white">
+                        {bulkTotal} Questions
+                      </span>
+                      <span className="text-slate-500">•</span>
+                      <span className="text-emerald-400 font-semibold">
+                        {bulkReadyCount} Ready
+                      </span>
+                      {bulkIncompleteCount > 0 && (
+                        <>
+                          <span className="text-slate-500">•</span>
+                          <span className="text-amber-400 font-semibold">
+                            {bulkIncompleteCount} Incomplete
+                          </span>
+                        </>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      {bulkViewMode === "editor" ? (
+                        <button
+                          type="button"
+                          onClick={() => setBulkViewMode("preview")}
+                          className="px-3.5 py-2 rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.08] text-slate-300 hover:text-white text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5"
+                        >
+                          <Eye size={13} />
+                          Preview All
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setBulkViewMode("editor")}
+                          className="px-3.5 py-2 rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.08] text-slate-300 hover:text-white text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5"
+                        >
+                          <Pencil size={13} />
+                          Return to Editor
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={onClose}
+                        disabled={isBulkSubmitting}
+                        className="px-4 py-2 rounded-xl border border-white/[0.1] bg-white/[0.03] hover:bg-white/[0.08] text-slate-300 hover:text-white text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleBulkSubmit}
+                        disabled={isBulkSubmitting || bulkTotal === 0}
+                        className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black uppercase tracking-wider shadow-lg shadow-indigo-500/25 flex items-center gap-2 transition-all cursor-pointer disabled:opacity-60"
+                      >
+                        {isBulkSubmitting ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            Creating Questions...
+                          </>
+                        ) : (
+                          <>
+                            <Check className="w-4 h-4" />
+                            Create All ({bulkTotal}) Questions
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                </div>
+              )}
+
+            </div>
+          ) : (
+            /* WORKFLOW 3: IMPORT FILE (Fallback when onOpenBulkUpload is not handled externally) */
+            <div className="h-full">
+              <BulkQuestionUploadModal
+                isOpen={true}
+                onClose={() => setWorkflowMode("single")}
+                onImportSuccess={() => {
+                  if (onBulkCreateSuccess) onBulkCreateSuccess();
+                  onClose();
+                }}
                 metadata={metadata}
-                errors={errors}
-                hasAttemptedSubmit={hasAttemptedSubmit}
-                marks={marks}
-                setMarks={setMarks}
-                negativeMarks={negativeMarks}
-                setNegativeMarks={setNegativeMarks}
-                isCollapsed={isParamsCollapsed}
-                setIsCollapsed={setIsParamsCollapsed}
+                role={role}
               />
             </div>
-
-            {/* Right workspace: Question Content Editor */}
-            <div className="overflow-y-auto bg-white/[0.005]" style={{ scrollbarWidth: "thin", scrollbarColor: "rgba(255,255,255,0.1) transparent" }}>
-              <QuestionContentWorkspace
-                contentMode={contentMode}
-                setContentMode={handleModeSwitchRequest}
-                questionText={questionText}
-                setQuestionText={setQuestionText}
-                questionImage={questionImage}
-                setQuestionImage={handleQuestionImageChange}
-                options={options}
-                handleOptionTextChange={handleOptionTextChange}
-                handleOptionImageChange={handleOptionImageChange}
-                handleCorrectOptionSelect={handleCorrectOptionSelect}
-                explanationText={explanationText}
-                setExplanationText={setExplanationText}
-                explanationImage={explanationImage}
-                setExplanationImage={handleExplanationImageChange}
-                errors={errors}
-                hasAttemptedSubmit={hasAttemptedSubmit}
-                onClose={onClose}
-                onSubmit={handleFormSubmit}
-                onCancel={onClose}
-                isSubmitting={isSubmitting}
-                mode={mode}
-                validationMessage={validationErrorText}
-                showCloseButton={false}
-              />
-            </div>
-
-          </div>
+          )}
 
           {/* Mode switch confirmation modal */}
           <AnimatePresence>

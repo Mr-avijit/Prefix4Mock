@@ -115,10 +115,20 @@ export interface Question {
 export interface QuestionFilter {
   search?: string;
   availability?: string; // 'all' | 'available' | 'in_review' | 'scheduled' | 'archived'
+  status?: string;
   subject_id?: string;
   class_id?: string;
   board_id?: string;
   exam_id?: string;
+  exam_category_id?: string;
   difficulty_id?: string;
   language_id?: string;
+  question_type?: string;
+  session_type?: string;
+  audience?: string;
+  expert_only?: boolean;
+  mine?: boolean | string;
+  exclude_reserved?: boolean | string;
+  session_builder_id?: string;
+  sort_by?: string;
 }

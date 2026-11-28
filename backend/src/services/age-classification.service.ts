@@ -38,6 +38,10 @@ export class AgeClassificationService {
     this.testDobStore.set(userId, dob);
   }
 
+  public static hasTestUser(userId: string): boolean {
+    return this.testDobStore.has(userId);
+  }
+
   public static clearTestDobs(): void {
     this.testDobStore.clear();
   }

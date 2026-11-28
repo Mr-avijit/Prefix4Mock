@@ -9,6 +9,8 @@ export interface AuthenticatedUser {
   role: UserRole;
   accountStatus: string;
   onboardingCompleted: boolean;
+  isAdminVerified?: boolean;
+  adminProfile?: { id: string; admin_level: string } | null;
 }
 
 export interface AuthenticatedRequest extends Request {

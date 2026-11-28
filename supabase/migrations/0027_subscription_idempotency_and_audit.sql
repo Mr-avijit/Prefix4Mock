@@ -27,11 +27,19 @@ CREATE INDEX IF NOT EXISTS idx_idempotency_lookup
 ALTER TABLE public.subscription_idempotency_keys ENABLE ROW LEVEL SECURITY;
 
 -- Add RLS Policies: Admin has full access, users have no direct select/insert access (server-side only)
-CREATE POLICY "Admin full access on idempotency keys" ON public.subscription_idempotency_keys
-    FOR ALL USING (
-        EXISTS (
-            SELECT 1 FROM public.user_roles ur
-            JOIN public.roles r ON ur.role_id = r.id
-            WHERE ur.user_id = auth.uid() AND r.code = 'admin'
-        )
-    );
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policies 
+        WHERE tablename = 'subscription_idempotency_keys' 
+          AND policyname = 'Admin full access on idempotency keys'
+    ) THEN
+        CREATE POLICY "Admin full access on idempotency keys" ON public.subscription_idempotency_keys
+            FOR ALL USING (
+                EXISTS (
+                    SELECT 1 FROM public.user_roles ur
+                    JOIN public.roles r ON ur.role_id = r.id
+                    WHERE ur.user_id = auth.uid() AND r.code = 'admin'
+                )
+            );
+    END IF;
+END $$;

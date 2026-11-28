@@ -108,6 +108,14 @@ interface RotationGraceCacheEntry {
   rotatedAt: number;
 }
 
+interface VerifiedSessionCacheEntry {
+  user: AuthenticatedUser;
+  sessionId: string;
+  userId: string;
+  cachedAt: number;
+  expiresAt: number;
+}
+
 export class SessionService {
   private static ACCESS_TOKEN_DURATION_MINUTES = 15;
   private static REFRESH_TOKEN_DURATION_DAYS = 7;
@@ -116,6 +124,25 @@ export class SessionService {
   // 60-second in-memory grace cache for concurrent refresh race-conditions
   private static recentRotationCache = new Map<string, RotationGraceCacheEntry>();
   private static inFlightRefreshes = new Map<string, Promise<RefreshResult>>();
+
+  // 30-second cryptographically verified session cache for reducing DB auth roundtrips
+  private static verifiedSessionCache = new Map<string, VerifiedSessionCacheEntry>();
+  private static VERIFIED_CACHE_TTL_MS = 30 * 1000;
+
+  public static invalidateSessionCache(options?: { sessionId?: string; userId?: string }): void {
+    if (!options) {
+      this.verifiedSessionCache.clear();
+      return;
+    }
+    for (const [key, entry] of this.verifiedSessionCache.entries()) {
+      if (
+        (options.sessionId && entry.sessionId === options.sessionId) ||
+        (options.userId && entry.userId === options.userId)
+      ) {
+        this.verifiedSessionCache.delete(key);
+      }
+    }
+  }
 
   public static ACCESS_COOKIE_NAME = "app_access_token";
   public static COOKIE_NAME = "app_session"; // Backward compatibility cookie alias
@@ -489,6 +516,17 @@ export class SessionService {
         return null;
       }
 
+      // Check short-lived cryptographically hashed session cache
+      const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+      const cached = this.verifiedSessionCache.get(tokenHash);
+      if (cached) {
+        if (Date.now() < cached.expiresAt) {
+          return { ...cached.user };
+        } else {
+          this.verifiedSessionCache.delete(tokenHash);
+        }
+      }
+
       let decoded: AppJwtPayload | null = null;
 
       // 1. Try verifying with primary JWT_ACCESS_SECRET
@@ -519,7 +557,7 @@ export class SessionService {
         return null;
       }
 
-      // 2. Validate session in public.user_sessions directly via Prisma
+      // 2. Validate session & resolve user, roles, and admin authorization in ONE consolidated Prisma query
       const sessionRow = await prisma.user_sessions.findUnique({
         where: { id: decoded.sid },
         select: {
@@ -527,6 +565,25 @@ export class SessionService {
           revoked_at: true,
           is_revoked: true,
           expires_at: true,
+          users: {
+            select: {
+              id: true,
+              account_status: true,
+              onboarding_completed: true,
+              admin_profiles: {
+                select: { id: true, admin_level: true },
+              },
+              user_roles: {
+                orderBy: { is_primary: "desc" },
+                select: {
+                  is_primary: true,
+                  roles: {
+                    select: { code: true },
+                  },
+                },
+              },
+            },
+          },
         },
       });
 
@@ -535,64 +592,39 @@ export class SessionService {
         sessionRow.user_id !== decoded.sub ||
         sessionRow.revoked_at ||
         sessionRow.is_revoked === true ||
-        sessionRow.expires_at <= new Date()
+        sessionRow.expires_at <= new Date() ||
+        !sessionRow.users
       ) {
         return null;
       }
 
-      // 3. Resolve fresh role, account status, and profile directly from DB via Prisma
-      const [userRecord, roleRecord, profileRecord] = await Promise.all([
-        prisma.public_users.findUnique({
-          where: { id: decoded.sub },
-          select: { account_status: true },
-        }),
-        prisma.user_roles.findFirst({
-          where: {
-            user_id: decoded.sub,
-            ...(decoded.role ? { roles: { code: decoded.role } } : {}),
-          },
-          orderBy: { is_primary: "desc" },
-          include: { roles: true },
-        }),
-        prisma.user_profiles.findFirst({
-          where: { user_id: decoded.sub },
-          select: { onboarding_completed: true },
-        }),
-      ]);
-
-      if (!userRecord) {
-        logger.warn(`[verifySessionToken] User record ${decoded.sub} not found in database.`);
-        return null;
-      }
-
+      const userRecord = sessionRow.users;
       const accountStatus = userRecord.account_status || decoded.accountStatus || "active";
-      if (
-        accountStatus === "suspended" ||
-        accountStatus === "blocked" ||
-        accountStatus === "rejected" ||
-        accountStatus === "deleted"
-      ) {
+      const blockedStatuses = ["suspended", "blocked", "rejected", "deleted"];
+      if (blockedStatuses.includes(accountStatus.toLowerCase())) {
         logger.warn(`[verifySessionToken] User ${decoded.sub} account is ${accountStatus}. Access denied.`);
         return null;
       }
 
-      let activeRole = roleRecord?.roles?.code;
-      if (!activeRole) {
-        const primaryRoleRecord = await prisma.user_roles.findFirst({
-          where: { user_id: decoded.sub },
-          orderBy: { is_primary: "desc" },
-          include: { roles: true },
-        });
-        activeRole = primaryRoleRecord?.roles?.code;
-      }
-
-      if (!activeRole) {
+      const userRoles = userRecord.user_roles || [];
+      if (userRoles.length === 0) {
         logger.warn(`[verifySessionToken] User ${decoded.sub} has no assigned roles in public.user_roles`);
         return null;
       }
 
-      const role: UserRole = activeRole as UserRole;
-      const onboardingCompleted = profileRecord?.onboarding_completed ?? decoded.onboardingCompleted ?? false;
+      // Resolve matching or primary role
+      const matchedRole = decoded.role ? userRoles.find((r) => r.roles?.code === decoded.role) : null;
+      const activeRoleCode = matchedRole?.roles?.code || userRoles[0]?.roles?.code;
+      if (!activeRoleCode) {
+        logger.warn(`[verifySessionToken] User ${decoded.sub} has no resolvable role code`);
+        return null;
+      }
+
+      const role: UserRole = activeRoleCode as UserRole;
+      const onboardingCompleted = userRecord.onboarding_completed ?? decoded.onboardingCompleted ?? false;
+      const adminProfile = userRecord.admin_profiles || null;
+      const hasAdminRole = userRoles.some((r) => r.roles?.code === "admin");
+      const isAdminVerified = Boolean(adminProfile || hasAdminRole);
 
       // Touch last_seen_at asynchronously via Prisma (updateMany prevents P2025 error if session was cleaned up)
       prisma.user_sessions
@@ -602,13 +634,30 @@ export class SessionService {
         })
         .catch(() => {});
 
-      return {
+      const authenticatedUser: AuthenticatedUser = {
         id: decoded.sub,
         email: decoded.email,
         role,
         accountStatus,
         onboardingCompleted,
+        isAdminVerified,
+        adminProfile,
       };
+
+      // Cache verified session for 30s or until token expiry (whichever is earlier)
+      const tokenExpMs = decoded.exp ? decoded.exp * 1000 : Date.now() + this.VERIFIED_CACHE_TTL_MS;
+      const cacheExpiresAt = Math.min(Date.now() + this.VERIFIED_CACHE_TTL_MS, tokenExpMs);
+      if (cacheExpiresAt > Date.now()) {
+        this.verifiedSessionCache.set(tokenHash, {
+          user: authenticatedUser,
+          sessionId: decoded.sid,
+          userId: decoded.sub,
+          cachedAt: Date.now(),
+          expiresAt: cacheExpiresAt,
+        });
+      }
+
+      return authenticatedUser;
     } catch {
       return null;
     }
@@ -742,6 +791,7 @@ export class SessionService {
    */
   static async revokeSession(sessionId: string, reason: string = "user_logout"): Promise<void> {
     try {
+      this.invalidateSessionCache({ sessionId });
       await prisma.user_sessions.update({
         where: { id: sessionId },
         data: {
@@ -764,6 +814,7 @@ export class SessionService {
     reason: string = "user_logout_all"
   ): Promise<void> {
     try {
+      this.invalidateSessionCache({ userId });
       await prisma.user_sessions.updateMany({
         where: {
           user_id: userId,

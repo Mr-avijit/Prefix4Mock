@@ -70,6 +70,18 @@ export async function createQuestion(questionData: any) {
   });
 }
 
+export async function bulkCreateQuestions(payload: {
+  questions: any[];
+  autoApprove?: boolean;
+  source?: string;
+  isUpload?: boolean;
+}) {
+  return fetchBackend(`/api/questions/bulk`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function updateQuestion(id: string, questionData: any) {
   return fetchBackend(`/api/questions/${id}`, {
     method: "PUT",

@@ -5,6 +5,27 @@ import { WalletService } from "../services/wallet.service";
 import { MathGuard } from "../services/mathguard.service";
 import { sendSuccess, sendError } from "../utils/response";
 import { logger } from "../utils/logger";
+import {
+  WalletTableMissingError,
+  DatabaseOutageError,
+  isDatabaseConnectionError,
+  isTableMissingError,
+} from "../utils/db-error-classifier";
+
+function handleWalletError(res: Response, err: any, action: string): void {
+  if (err instanceof WalletTableMissingError || isTableMissingError(err)) {
+    logger.warn(`[WalletController.${action}] Wallet table missing:`, err.message);
+    sendError(res, "Wallet infrastructure unavailable: database migration 0055 pending.", 503, "WALLET_TABLE_NOT_FOUND");
+    return;
+  }
+  if (err instanceof DatabaseOutageError || isDatabaseConnectionError(err)) {
+    logger.warn(`[WalletController.${action}] Database unavailable:`, err.message);
+    sendError(res, "Database service temporarily unavailable. Please retry.", 503, "DATABASE_UNAVAILABLE");
+    return;
+  }
+  logger.error(`[WalletController.${action}] Failed:`, err.message);
+  sendError(res, err.message, 500);
+}
 
 export class WalletController {
   /**
@@ -34,8 +55,7 @@ export class WalletController {
         updated_at: wallet.updated_at,
       }, "Wallet retrieved successfully.");
     } catch (err: any) {
-      logger.error("[WalletController.getMyWallet] Failed:", err.message);
-      sendError(res, err.message, 500);
+      handleWalletError(res, err, "getMyWallet");
     }
   }
 
@@ -57,8 +77,7 @@ export class WalletController {
 
       sendSuccess(res, statement, "Wallet statement retrieved successfully.");
     } catch (err: any) {
-      logger.error("[WalletController.getMyStatement] Failed:", err.message);
-      sendError(res, err.message, 500);
+      handleWalletError(res, err, "getMyStatement");
     }
   }
 
@@ -83,8 +102,7 @@ export class WalletController {
         formattedMaxEarnings: MathGuard.formatINR(progress.maxEarningsPaise),
       }, "Monthly quota progress retrieved successfully.");
     } catch (err: any) {
-      logger.error("[WalletController.getMyQuotaProgress] Failed:", err.message);
-      sendError(res, err.message, 500);
+      handleWalletError(res, err, "getMyQuotaProgress");
     }
   }
 }

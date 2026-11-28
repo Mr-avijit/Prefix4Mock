@@ -1660,6 +1660,32 @@ export class MockService {
           }
         }
 
+        // Strict assessment eligibility: active sessions (scheduled, live, approved) must contain ONLY approved questions
+        if (['scheduled', 'live', 'approved'].includes(nextStatus)) {
+          const targetQIds = Array.isArray(payload.question_ids)
+            ? payload.question_ids
+            : (await tx.mock_questions.findMany({
+                where: { mock_id: id },
+                select: { question_id: true }
+              })).map((mq: any) => mq.question_id);
+
+          if (targetQIds.length > 0) {
+            const unapproved = await tx.questions.findFirst({
+              where: {
+                id: { in: targetQIds },
+                status: { not: 'approved' }
+              },
+              select: { id: true, question_code: true, status: true }
+            });
+
+            if (unapproved) {
+              throw new ReservationBadRequestError(
+                `Question ${unapproved.question_code} cannot be published in an active session because its status is '${unapproved.status}'. Only Admin-approved questions are eligible for scheduled or live assessments.`
+              );
+            }
+          }
+        }
+
         const updateData: any = { updated_at: new Date() };
         if (payload.title !== undefined) updateData.title = payload.title;
         if (payload.description !== undefined) updateData.description = payload.description;

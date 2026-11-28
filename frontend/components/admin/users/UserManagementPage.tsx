@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   Users,
   Search,
@@ -52,6 +52,7 @@ export default function UserManagementPage() {
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  const [isPageSizeReady, setIsPageSizeReady] = useState(false);
   
   // Tab Role Counts & Badges
   const [userStats, setUserStats] = useState<{
@@ -139,49 +140,53 @@ export default function UserManagementPage() {
   }, [searchQuery]);
 
   // --- VIEWPORT AWARE ROW CALCULATION ---
+  const calculatePageSize = useCallback(() => {
+    if (typeof window === "undefined") return 10;
+
+    const windowHeight = window.innerHeight;
+    const containerRect = containerRef.current?.getBoundingClientRect();
+    const containerTop = containerRect?.top || 150;
+
+    // Heights of static sections
+    const headerHeight = headerSectionRef.current?.getBoundingClientRect().height || 0;
+    const toolbarHeight = toolbarSectionRef.current?.getBoundingClientRect().height || 0;
+    const filterHeight = filtersExpanded ? (filterSectionRef.current?.getBoundingClientRect().height || 140) : 0;
+    const paginationHeight = paginationSectionRef.current?.getBoundingClientRect().height || 60;
+    
+    const nonTableHeight = headerHeight + toolbarHeight + filterHeight + paginationHeight + 40; // Gaps and paddings
+    const tableHeaderHeight = 44;
+    const availableHeight = windowHeight - containerTop - nonTableHeight - tableHeaderHeight - 20; // Margin buffer
+    
+    const rowHeight = 56; // Standard comfortable height of a compact avatar row
+    return Math.max(3, Math.min(25, Math.floor(availableHeight / rowHeight)));
+  }, [filtersExpanded]);
+
+  // Initial page-size stabilization on mount (ensures EXACTLY ONE fetch with final stable page size)
+  useEffect(() => {
+    const initialSize = calculatePageSize();
+    setPageSize(initialSize);
+    setIsPageSizeReady(true);
+  }, [calculatePageSize]);
+
+  // Debounced window resize handler (prevents ResizeObserver feedback loops from DOM table mutations)
   useEffect(() => {
     if (typeof window === "undefined") return;
 
-    const calculatePageSize = () => {
-      const windowHeight = window.innerHeight;
-      const containerRect = containerRef.current?.getBoundingClientRect();
-      const containerTop = containerRect?.top || 150;
-
-      // Heights of static sections
-      const headerHeight = headerSectionRef.current?.getBoundingClientRect().height || 0;
-      const toolbarHeight = toolbarSectionRef.current?.getBoundingClientRect().height || 0;
-      const filterHeight = filtersExpanded ? (filterSectionRef.current?.getBoundingClientRect().height || 140) : 0;
-      const paginationHeight = paginationSectionRef.current?.getBoundingClientRect().height || 60;
-      
-      const nonTableHeight = headerHeight + toolbarHeight + filterHeight + paginationHeight + 40; // Gaps and paddings
-      const tableHeaderHeight = 44;
-      const availableHeight = windowHeight - containerTop - nonTableHeight - tableHeaderHeight - 20; // Margin buffer
-      
-      const rowHeight = 56; // Standard comfortable height of a compact avatar row
-      const computedPageSize = Math.max(3, Math.floor(availableHeight / rowHeight));
-      
-      setPageSize((prev) => (prev === computedPageSize ? prev : computedPageSize));
+    let resizeTimer: NodeJS.Timeout;
+    const handleResize = () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        const computed = calculatePageSize();
+        setPageSize((prev) => (computed !== prev ? computed : prev));
+      }, 200);
     };
 
-    calculatePageSize();
-
-    const timer = setTimeout(calculatePageSize, 300);
-
-    const resizeObserver = new ResizeObserver(() => {
-      calculatePageSize();
-    });
-
-    if (containerRef.current) {
-      resizeObserver.observe(containerRef.current);
-    }
-
-    window.addEventListener("resize", calculatePageSize);
+    window.addEventListener("resize", handleResize);
     return () => {
-      clearTimeout(timer);
-      resizeObserver.disconnect();
-      window.removeEventListener("resize", calculatePageSize);
+      clearTimeout(resizeTimer);
+      window.removeEventListener("resize", handleResize);
     };
-  }, [filtersExpanded, activeTab]);
+  }, [calculatePageSize]);
 
   // --- FETCHING TAB BADGE COUNTS ---
   const fetchStats = async () => {
@@ -198,6 +203,9 @@ export default function UserManagementPage() {
   // --- FETCHING DATA ---
   const fetchUsers = async () => {
     const targetTab = activeTab;
+    activeRequestIdRef.current += 1;
+    const requestId = activeRequestIdRef.current;
+
     setIsLoading(true);
     setIsError(false);
     setErrorMessage("");
@@ -212,8 +220,8 @@ export default function UserManagementPage() {
         filters: selectedFilters,
       });
 
-      // Guard: Discard response if user switched to another tab while this request was in-flight
-      if (activeTabRef.current !== targetTab) {
+      // Guard: Discard response if newer request was launched or tab switched
+      if (activeRequestIdRef.current !== requestId || activeTabRef.current !== targetTab) {
         return;
       }
 
@@ -227,22 +235,23 @@ export default function UserManagementPage() {
         toast.error(response.error || "Failed to fetch users");
       }
     } catch (err: any) {
-      if (activeTabRef.current !== targetTab) return;
+      if (activeRequestIdRef.current !== requestId || activeTabRef.current !== targetTab) return;
       setIsError(true);
       setErrorMessage(err.message || "An unexpected error occurred.");
       setErrorCode("NETWORK_ERROR");
       console.error(err);
     } finally {
-      if (activeTabRef.current === targetTab) {
+      if (activeRequestIdRef.current === requestId && activeTabRef.current === targetTab) {
         setIsLoading(false);
       }
     }
   };
 
-  // Fetch users when tab, debounced search, pagination, page size, or filters change
+  // Fetch users only once page size is stabilized, and when relevant state changes
   useEffect(() => {
+    if (!isPageSizeReady) return;
     fetchUsers();
-  }, [activeTab, debouncedSearchQuery, currentPage, pageSize, selectedFilters]);
+  }, [isPageSizeReady, activeTab, debouncedSearchQuery, currentPage, pageSize, selectedFilters]);
 
   // Fetch filter options, stats, and bulk queue counts on mount
   useEffect(() => {

@@ -1964,7 +1964,12 @@ export class StudentController {
         questionIds = (mq || []).map((r: any) => r.question_id);
       }
 
-      const { data: questions } = await adminClient.from("questions").select("id, statement, statement_html, marks, negative_marks").in("id", questionIds);
+      const { data: questions } = await adminClient
+        .from("questions")
+        .select("id, statement, statement_html, marks, negative_marks")
+        .in("id", questionIds)
+        .eq("status", "approved")
+        .eq("is_active", true);
       const { data: options } = await adminClient.from("question_options").select("id, question_id, option_key, option_text, sort_order").in("question_id", questionIds);
 
       const optionsByQ: Record<string, any[]> = {};

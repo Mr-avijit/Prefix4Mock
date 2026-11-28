@@ -17,7 +17,7 @@ export class QuestionController {
       if (req.query.filters) {
         try {
           filters = typeof req.query.filters === "string" ? JSON.parse(req.query.filters) : req.query.filters;
-        } catch (_) {}
+        } catch (_) { }
       } else {
         filters = {
           search: req.query.search as string,
@@ -36,6 +36,12 @@ export class QuestionController {
           sort_by: req.query.sort_by as string,
           mine: req.query.mine as string,
         };
+      }
+
+      // Explicit query parameters always take precedence to ensure server-side isolation
+      if (req.query.expert_only !== undefined) {
+        if (!filters) filters = {};
+        filters.expert_only = String(req.query.expert_only) === "true";
       }
 
       const result = await QuestionService.getQuestionsList(
@@ -65,8 +71,8 @@ export class QuestionController {
           result.error?.includes("Forbidden") || result.error?.includes("isolated")
             ? 403
             : result.error?.includes("not found")
-            ? 404
-            : 400;
+              ? 404
+              : 400;
         sendError(res, result.error || "Failed to load question", statusCode);
         return;
       }
@@ -126,6 +132,36 @@ export class QuestionController {
     }
   }
 
+  static async bulkCreateQuestions(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, "Unauthorized", 401);
+        return;
+      }
+      const { questions, autoApprove, source, isUpload } = req.body || {};
+      if (!Array.isArray(questions) || questions.length === 0) {
+        sendError(res, "Invalid request. An array of questions is required.", 400);
+        return;
+      }
+      const result = await QuestionService.bulkCreateQuestions(
+        { userId: req.user.id, role: req.user.role },
+        {
+          questions,
+          autoApprove: Boolean(autoApprove && req.user.role === "admin"),
+          source: source || (isUpload ? "bulk_upload" : "bulk_entry")
+        }
+      );
+      if (!result.success) {
+        sendError(res, result.error || "Failed to bulk import questions", 400);
+        return;
+      }
+      sendSuccess(res, result, `Successfully processed bulk question upload: ${result.imported} imported, ${result.skipped} skipped.`);
+    } catch (err: any) {
+      logger.error("[QuestionController.bulkCreateQuestions] Error:", err.message || err);
+      sendError(res, err.message || "Failed to bulk upload questions", 500);
+    }
+  }
+
   static async updateQuestion(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       if (!req.user) {
@@ -143,8 +179,8 @@ export class QuestionController {
           result.error?.includes("Unauthorized") || result.error?.includes("read-only")
             ? 403
             : result.error?.includes("not found")
-            ? 404
-            : 400;
+              ? 404
+              : 400;
         sendError(res, result.error || "Failed to update question", statusCode);
         return;
       }
@@ -171,8 +207,8 @@ export class QuestionController {
           result.error?.includes("Unauthorized") || result.error?.includes("cannot be deleted")
             ? 403
             : result.error?.includes("not found")
-            ? 404
-            : 400;
+              ? 404
+              : 400;
         sendError(res, result.error || "Failed to delete question", statusCode);
         return;
       }
@@ -202,8 +238,8 @@ export class QuestionController {
           result.error?.includes("Unauthorized") || result.error?.includes("administrators")
             ? 403
             : result.error?.includes("not found")
-            ? 404
-            : 400;
+              ? 404
+              : 400;
         sendError(res, result.error || "Failed to update question status", statusCode);
         return;
       }

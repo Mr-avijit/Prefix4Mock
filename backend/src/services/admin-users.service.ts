@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { getDbPool, query } from "../config/db";
+import { SessionService } from "./session.service";
 import { EmailService } from "./email.service";
 import { AgeClassificationService } from "./age-classification.service";
 import { GuardianVerificationService } from "./guardian-verification.service";
@@ -141,6 +142,28 @@ export interface AdminUserDetails {
 }
 
 export class AdminUsersService {
+  private static filterOptionsCache: {
+    data: {
+      boards: Array<{ id: string; name: string; code: string }>;
+      classes: Array<{ id: string; name: string; code: string }>;
+      exams: Array<{ id: string; name: string; code: string }>;
+    };
+    cachedAt: number;
+  } | null = null;
+  private static FILTER_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+
+  private static userStatsCache: {
+    data: {
+      student: number;
+      aspirant: number;
+      expert: number;
+      admin: number;
+      total: number;
+    };
+    cachedAt: number;
+  } | null = null;
+  private static STATS_CACHE_TTL_MS = 15 * 1000; // 15 seconds
+
   /**
    * Fetch paginated users filtered by role, search term, and role-specific taxonomy criteria.
    * Uses direct PostgreSQL join via pg.Pool without Supabase client or GoTrue.
@@ -165,7 +188,7 @@ export class AdminUsersService {
     const roleParam = `$${paramIndex++}`;
 
     const whereClauses: string[] = [
-      `upr.role_code = ${roleParam}`,
+      `COALESCE(urr.role_code, 'student') = ${roleParam}`,
       `u.account_status != 'deleted'`,
     ];
 
@@ -229,24 +252,116 @@ export class AdminUsersService {
 
     const sortOrder = params.order?.toLowerCase() === "asc" ? "ASC" : "DESC";
 
-    values.push(limit);
-    const limitParam = `$${paramIndex++}`;
-    values.push(offset);
-    const offsetParam = `$${paramIndex++}`;
+    // Optimized Role-Specific Joins and Projections (prevents unneeded table scanning)
+    let roleJoins = "";
+    let roleSelects = "";
 
-    const sql = `
+    if (role === "student") {
+      roleJoins = `
+        LEFT JOIN public.student_profiles sp ON sp.user_id = u.id
+        LEFT JOIN public.boards b ON sp.board_id = b.id
+        LEFT JOIN public.classes c ON sp.class_id = c.id
+      `;
+      roleSelects = `
+        sp.school_name,
+        sp.roll_number,
+        sp.target_academic_year,
+        sp.board_id,
+        sp.class_id,
+        b.name AS board_name,
+        c.name AS class_name,
+        NULL::uuid AS target_exam_id,
+        NULL::int AS target_year,
+        NULL::varchar AS preparation_level,
+        NULL::varchar AS exam_name,
+        NULL::varchar AS designation,
+        NULL::varchar AS qualification,
+        NULL::varchar AS specialization,
+        NULL::jsonb AS teaching_languages,
+        NULL::int AS experience_years,
+        NULL::varchar AS verification_status,
+        NULL::varchar AS verification_document_url
+      `;
+    } else if (role === "aspirant") {
+      roleJoins = `
+        LEFT JOIN public.aspirant_profiles ap ON ap.user_id = u.id
+        LEFT JOIN public.exams e ON ap.target_exam_id = e.id
+      `;
+      roleSelects = `
+        NULL::varchar AS school_name,
+        NULL::varchar AS roll_number,
+        NULL::varchar AS target_academic_year,
+        NULL::uuid AS board_id,
+        NULL::uuid AS class_id,
+        NULL::varchar AS board_name,
+        NULL::varchar AS class_name,
+        ap.target_exam_id,
+        ap.target_year,
+        ap.preparation_level,
+        e.name AS exam_name,
+        NULL::varchar AS designation,
+        NULL::varchar AS qualification,
+        NULL::varchar AS specialization,
+        NULL::jsonb AS teaching_languages,
+        NULL::int AS experience_years,
+        NULL::varchar AS verification_status,
+        NULL::varchar AS verification_document_url
+      `;
+    } else {
+      // expert
+      roleJoins = `
+        LEFT JOIN public.expert_profiles ep ON ep.user_id = u.id
+      `;
+      roleSelects = `
+        NULL::varchar AS school_name,
+        NULL::varchar AS roll_number,
+        NULL::varchar AS target_academic_year,
+        NULL::uuid AS board_id,
+        NULL::uuid AS class_id,
+        NULL::varchar AS board_name,
+        NULL::varchar AS class_name,
+        NULL::uuid AS target_exam_id,
+        NULL::int AS target_year,
+        NULL::varchar AS preparation_level,
+        NULL::varchar AS exam_name,
+        ep.designation,
+        ep.qualification,
+        ep.specialization,
+        ep.teaching_languages,
+        ep.experience_years,
+        ep.verification_status,
+        ep.verification_document_url
+      `;
+    }
+
+    // Count query executed concurrently without ORDER BY or window function materialization
+    const countValues = [...values];
+    const countSql = `
       WITH user_roles_ranked AS (
         SELECT DISTINCT ON (ur.user_id) ur.user_id, r.code AS role_code
         FROM public.user_roles ur
         JOIN public.roles r ON ur.role_id = r.id
         ORDER BY ur.user_id, ur.is_primary DESC, ur.created_at ASC
-      ),
-      user_effective_role AS (
-        SELECT 
-          u.id AS user_id,
-          COALESCE(urr.role_code, 'student') AS role_code
-        FROM public.users u
-        LEFT JOIN user_roles_ranked urr ON urr.user_id = u.id
+      )
+      SELECT COUNT(*)::int AS full_count
+      FROM public.users u
+      LEFT JOIN user_roles_ranked urr ON urr.user_id = u.id
+      LEFT JOIN public.user_profiles up ON up.user_id = u.id
+      ${roleJoins}
+      WHERE ${whereClauses.join(" AND ")};
+    `;
+
+    values.push(limit);
+    const limitParam = `$${paramIndex++}`;
+    values.push(offset);
+    const offsetParam = `$${paramIndex++}`;
+
+    const dataSql = `
+      WITH user_roles_ranked AS (
+        SELECT DISTINCT ON (ur.user_id) ur.user_id, r.code AS role_code
+        FROM public.user_roles ur
+        JOIN public.roles r ON ur.role_id = r.id
+        ORDER BY ur.user_id, ur.is_primary DESC, ur.created_at ASC
       )
       SELECT 
         u.id,
@@ -254,7 +369,7 @@ export class AdminUsersService {
         u.phone,
         u.account_status,
         u.created_at,
-        upr.role_code AS role,
+        COALESCE(urr.role_code, 'student') AS role,
         up.first_name,
         up.last_name,
         up.display_name,
@@ -263,42 +378,23 @@ export class AdminUsersService {
         up.city,
         up.state,
         up.bio,
-        sp.school_name,
-        sp.roll_number,
-        sp.target_academic_year,
-        sp.board_id,
-        sp.class_id,
-        b.name AS board_name,
-        c.name AS class_name,
-        ap.target_exam_id,
-        ap.target_year,
-        ap.preparation_level,
-        e.name AS exam_name,
-        ep.designation,
-        ep.qualification,
-        ep.specialization,
-        ep.teaching_languages,
-        ep.experience_years,
-        ep.verification_status,
-        ep.verification_document_url,
-        COUNT(*) OVER() AS full_count
+        ${roleSelects}
       FROM public.users u
-      JOIN user_effective_role upr ON upr.user_id = u.id
+      LEFT JOIN user_roles_ranked urr ON urr.user_id = u.id
       LEFT JOIN public.user_profiles up ON up.user_id = u.id
-      LEFT JOIN public.student_profiles sp ON sp.user_id = u.id
-      LEFT JOIN public.boards b ON sp.board_id = b.id
-      LEFT JOIN public.classes c ON sp.class_id = c.id
-      LEFT JOIN public.aspirant_profiles ap ON ap.user_id = u.id
-      LEFT JOIN public.exams e ON ap.target_exam_id = e.id
-      LEFT JOIN public.expert_profiles ep ON ep.user_id = u.id
+      ${roleJoins}
       WHERE ${whereClauses.join(" AND ")}
       ORDER BY ${sortColumn} ${sortOrder}
       LIMIT ${limitParam} OFFSET ${offsetParam};
     `;
 
-    const { rows } = await query(sql, values);
+    const [dataRes, countRes] = await Promise.all([
+      query(dataSql, values),
+      query(countSql, countValues),
+    ]);
 
-    const totalCount = rows.length > 0 ? parseInt(rows[0].full_count, 10) : 0;
+    const rows = dataRes.rows;
+    const totalCount = countRes.rows.length > 0 ? parseInt(countRes.rows[0].full_count, 10) : 0;
     const totalPages = Math.ceil(totalCount / limit);
 
     const users: UserListItem[] = rows.map((r) => ({
@@ -362,26 +458,24 @@ export class AdminUsersService {
     admin: number;
     total: number;
   }> {
+    if (this.userStatsCache && Date.now() - this.userStatsCache.cachedAt < this.STATS_CACHE_TTL_MS) {
+      return { ...this.userStatsCache.data };
+    }
+
     const sql = `
       WITH user_roles_ranked AS (
         SELECT DISTINCT ON (ur.user_id) ur.user_id, r.code AS role_code
         FROM public.user_roles ur
         JOIN public.roles r ON ur.role_id = r.id
         ORDER BY ur.user_id, ur.is_primary DESC, ur.created_at ASC
-      ),
-      user_effective_role AS (
-        SELECT 
-          u.id AS user_id,
-          COALESCE(urr.role_code, 'student') AS role_code
-        FROM public.users u
-        LEFT JOIN user_roles_ranked urr ON urr.user_id = u.id
-        WHERE u.account_status != 'deleted'
       )
       SELECT 
-        role_code,
+        COALESCE(urr.role_code, 'student') AS role_code,
         COUNT(*)::int AS count
-      FROM user_effective_role
-      GROUP BY role_code;
+      FROM public.users u
+      LEFT JOIN user_roles_ranked urr ON urr.user_id = u.id
+      WHERE u.account_status != 'deleted'
+      GROUP BY COALESCE(urr.role_code, 'student');
     `;
 
     const { rows } = await query(sql);
@@ -400,13 +494,15 @@ export class AdminUsersService {
       total += r.count;
     }
 
-    return {
+    const result = {
       student: counts.student,
       aspirant: counts.aspirant,
       expert: counts.expert,
       admin: counts.admin,
       total,
     };
+    this.userStatsCache = { data: result, cachedAt: Date.now() };
+    return result;
   }
 
   /**
@@ -417,17 +513,23 @@ export class AdminUsersService {
     classes: Array<{ id: string; name: string; code: string }>;
     exams: Array<{ id: string; name: string; code: string }>;
   }> {
+    if (this.filterOptionsCache && Date.now() - this.filterOptionsCache.cachedAt < this.FILTER_CACHE_TTL_MS) {
+      return this.filterOptionsCache.data;
+    }
+
     const [boardsRes, classesRes, examsRes] = await Promise.all([
       query(`SELECT id, name, code FROM public.boards WHERE status = 'active' ORDER BY name ASC`),
       query(`SELECT id, name, code FROM public.classes WHERE status = 'active' ORDER BY sort_order ASC, name ASC`),
       query(`SELECT id, name, code FROM public.exams WHERE status = 'active' ORDER BY name ASC`),
     ]);
 
-    return {
+    const data = {
       boards: boardsRes.rows,
       classes: classesRes.rows,
       exams: examsRes.rows,
     };
+    this.filterOptionsCache = { data, cachedAt: Date.now() };
+    return data;
   }
 
   /**
@@ -841,6 +943,7 @@ export class AdminUsersService {
       }
 
       await client.query("COMMIT");
+      this.userStatsCache = null;
       return { userId };
     } catch (err) {
       await client.query("ROLLBACK");
@@ -1107,6 +1210,8 @@ export class AdminUsersService {
       }
 
       await client.query("COMMIT");
+      this.userStatsCache = null;
+      SessionService.invalidateSessionCache({ userId });
 
       // 5. Send status transition email asynchronously
       if (prevUser.email && nextStatus !== prevStatus) {
@@ -1224,6 +1329,8 @@ export class AdminUsersService {
       }
 
       await client.query("COMMIT");
+      this.userStatsCache = null;
+      SessionService.invalidateSessionCache({ userId });
 
       // Send transactional notification email asynchronously
       if (prevUser.email && status !== prevStatus) {
@@ -1298,6 +1405,8 @@ export class AdminUsersService {
       }
 
       await client.query("COMMIT");
+      this.userStatsCache = null;
+      SessionService.invalidateSessionCache({ userId });
     } catch (err) {
       await client.query("ROLLBACK");
       throw err;
