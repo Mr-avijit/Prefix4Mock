@@ -1638,7 +1638,7 @@ export class QuestionService {
               : `Question updated by ${role}. Status set to ${nextStatus}.`
           }
         });
-      });
+      }, { timeout: 15000, maxWait: 10000 });
 
       // Post-commit: safely clean up any replaced media keys if they are no longer referenced
       if (oldMediaKeys.length > 0) {

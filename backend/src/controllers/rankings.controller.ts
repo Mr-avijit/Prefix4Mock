@@ -41,15 +41,18 @@ export class RankingsController {
         };
       }
 
-      const result = await RankingsService.getRankingsList({
-        role,
-        search,
-        page,
-        limit,
-        sortBy,
-        sortOrder,
-        filters,
-      });
+      const result = await RankingsService.getRankingsList(
+        {
+          role,
+          search,
+          page,
+          limit,
+          sortBy,
+          sortOrder,
+          filters,
+        },
+        req.user
+      );
 
       sendSuccess(res, result);
     } catch (err: any) {

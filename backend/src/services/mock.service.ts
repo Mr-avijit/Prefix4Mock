@@ -603,6 +603,10 @@ export class MockService {
         joinedCount,
         completedCount,
         rejection_reason: m.rejection_reason,
+        rejection_instruction: (m as any).rejection_instruction || null,
+        rejection_priority: (m as any).rejection_priority || null,
+        rejection_category: (m as any).rejection_category || null,
+        rejection_notes: (m as any).rejection_notes || null,
       };
     });
 
@@ -754,6 +758,9 @@ export class MockService {
               id: q.id,
               question_code: q.question_code,
               statement: q.statement || '',
+              statement_html: (q as any).statement_html || null,
+              explanation: q.explanation || null,
+              status: q.status,
               question_type: q.question_type,
               marks: Number(q.marks || 1),
               negative_marks: Number(q.negative_marks || 0),
@@ -765,6 +772,7 @@ export class MockService {
                 id: o.id,
                 option_key: o.option_key,
                 option_text: o.option_text,
+                option_image_url: (o as any).option_image_url || null,
                 is_correct: Boolean(o.is_correct),
                 sort_order: o.sort_order,
               })),
@@ -2086,7 +2094,16 @@ export class MockService {
       async (tx) => {
         const mock = await tx.mocks.findUnique({
           where: { id },
-          include: { mock_schedules: true },
+          include: {
+            mock_schedules: true,
+            mock_questions: {
+              include: {
+                questions: {
+                  select: { id: true, status: true, is_active: true }
+                }
+              }
+            }
+          },
         });
         if (!mock) throw new ReservationNotFoundError('Mock test not found.');
 
@@ -2100,6 +2117,29 @@ export class MockService {
           throw new ReservationConflictError(
             `Mock is not in a reviewable status. Current status: ${mock.status}`
           );
+        }
+
+        // Safety Invariant: Check attached questions
+        const attachedQuestions = mock.mock_questions || [];
+        const rejectedQuestions = attachedQuestions.filter(
+          (mq) => mq.questions && mq.questions.status === 'rejected'
+        );
+        if (rejectedQuestions.length > 0) {
+          throw new ReservationConflictError(
+            `Cannot approve session: ${rejectedQuestions.length} attached question(s) are currently marked as Rejected. Please edit or replace rejected questions before approval.`
+          );
+        }
+
+        // Auto-approve any attached questions in pending_review or draft state so live session has only approved questions
+        const pendingQuestionIds = attachedQuestions
+          .filter((mq) => mq.questions && ['pending_review', 'draft'].includes(mq.questions.status))
+          .map((mq) => mq.question_id);
+
+        if (pendingQuestionIds.length > 0) {
+          await tx.questions.updateMany({
+            where: { id: { in: pendingQuestionIds } },
+            data: { status: 'approved', updated_at: new Date() },
+          });
         }
 
         let newStatus: MockStatus = 'approved';
@@ -2139,6 +2179,15 @@ export class MockService {
             changed_by: adminId,
             user_role: 'admin',
             notes: `Admin approved mock test. Transitioned status to: ${newStatus}`,
+          },
+        });
+
+        await tx.mock_reviews.create({
+          data: {
+            mock_id: id,
+            reviewer_id: adminId,
+            action: 'approved',
+            comment: 'Admin approved mock test for platform usage.',
           },
         });
 
@@ -2210,6 +2259,15 @@ export class MockService {
             changed_by: adminId,
             user_role: 'admin',
             notes: `Rejected by Admin. Reason: ${feedback.reason.trim()}. Released ${releasedCount} reserved question(s).`,
+          },
+        });
+
+        await tx.mock_reviews.create({
+          data: {
+            mock_id: id,
+            reviewer_id: adminId,
+            action: 'rejected',
+            comment: feedback.reason.trim(),
           },
         });
 

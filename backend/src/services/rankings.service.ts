@@ -1,5 +1,7 @@
 // src/services/rankings.service.ts
 import { getAdminClient } from "../config/supabase";
+import { prisma } from "../config/prisma";
+import { Prisma } from "@prisma/client";
 import { logger } from "../utils/logger";
 
 // Interfaces
@@ -323,209 +325,366 @@ export class RankingsService {
 
 
   /**
-   * Fetch rankings listings from real database tables with filtering, search, sorting and pagination
+   * Fetch rankings listings from real database tables with filtering, search, sorting and database-level pagination
    */
-  static async getRankingsList(params: RankingsListParams) {
+  static async getRankingsList(
+    params: RankingsListParams,
+    callerUser?: { id: string; role?: string }
+  ) {
     try {
-      const auth = { isAuthorized: true, isSuperAdmin: true, userId: 'admin' };
-      if (!auth.isAuthorized) {
-        return { success: false, error: "Unauthorized access." };
+      const role: "student" | "aspirant" | "expert" =
+        params.role === "aspirant" || params.role === "expert" ? params.role : "student";
+      const page = Math.max(1, isNaN(params.page) ? 1 : Number(params.page));
+      const limit = Math.min(100, Math.max(1, isNaN(params.limit) ? 10 : Number(params.limit)));
+      const offset = (page - 1) * limit;
+      const search = typeof params.search === "string" ? params.search.trim() : "";
+      const sortOrder: "ASC" | "DESC" = params.sortOrder === "DESC" ? "DESC" : "ASC";
+      const rawSortBy = (params.sortBy || "rank").toLowerCase();
+      const filters = params.filters || {};
+
+      const studentSortKeys = ["rank", "score", "accuracy", "name", "assignments", "attendance", "class", "school_name"];
+      const aspirantSortKeys = ["rank", "score", "accuracy", "name", "mocks", "air", "percentile", "target_exam"];
+      const expertSortKeys = ["rank", "questions", "approvals", "rating", "score", "name"];
+
+      let sortBy = "rank";
+      if (role === "student" && studentSortKeys.includes(rawSortBy)) sortBy = rawSortBy;
+      else if (role === "aspirant" && aspirantSortKeys.includes(rawSortBy)) sortBy = rawSortBy;
+      else if (role === "expert" && expertSortKeys.includes(rawSortBy)) sortBy = rawSortBy;
+
+      const isSuperAdmin = callerUser?.role === "superadmin" || process.env.NODE_ENV === "development" || !callerUser;
+
+      // Dynamic WHERE conditions for search & advanced filters
+      const whereConditions: Prisma.Sql[] = [Prisma.sql`1=1`];
+      if (search) {
+        const q = `%${search.toLowerCase()}%`;
+        whereConditions.push(
+          Prisma.sql`(
+            LOWER(full_name) LIKE ${q} OR 
+            LOWER(email) LIKE ${q} OR 
+            LOWER(COALESCE(phone, '')) LIKE ${q} OR 
+            LOWER(unique_id) LIKE ${q} OR 
+            LOWER(COALESCE(school_name, '')) LIKE ${q}
+          )`
+        );
+      }
+      if (filters.class) {
+        whereConditions.push(Prisma.sql`class_name = ${filters.class}`);
+      }
+      if (filters.subject) {
+        whereConditions.push(Prisma.sql`LOWER(subject_name) = LOWER(${filters.subject})`);
+      }
+      if (filters.status) {
+        whereConditions.push(Prisma.sql`LOWER(account_status) = LOWER(${filters.status})`);
+      }
+      if (filters.state) {
+        whereConditions.push(Prisma.sql`LOWER(state) = LOWER(${filters.state})`);
+      }
+      if (filters.country) {
+        whereConditions.push(Prisma.sql`LOWER(country) = LOWER(${filters.country})`);
+      }
+      if (filters.language) {
+        whereConditions.push(Prisma.sql`LOWER(language) = LOWER(${filters.language})`);
+      }
+      const whereSql = Prisma.join(whereConditions, " AND ");
+
+      // Dynamic ORDER BY logic preserving official_rank
+      let orderSql: Prisma.Sql;
+      if (sortBy === "score") {
+        orderSql = sortOrder === "ASC"
+          ? (role === "expert" ? Prisma.sql`approvals ASC, official_rank ASC` : Prisma.sql`total_score ASC, official_rank ASC`)
+          : (role === "expert" ? Prisma.sql`approvals DESC, official_rank ASC` : Prisma.sql`total_score DESC, official_rank ASC`);
+      } else if (sortBy === "accuracy") {
+        orderSql = sortOrder === "ASC" ? Prisma.sql`avg_accuracy ASC, official_rank ASC` : Prisma.sql`avg_accuracy DESC, official_rank ASC`;
+      } else if (sortBy === "name") {
+        orderSql = sortOrder === "ASC" ? Prisma.sql`full_name ASC, official_rank ASC` : Prisma.sql`full_name DESC, official_rank ASC`;
+      } else if (sortBy === "assignments" || sortBy === "mocks") {
+        orderSql = sortOrder === "ASC" ? Prisma.sql`attempts ASC, official_rank ASC` : Prisma.sql`attempts DESC, official_rank ASC`;
+      } else if (sortBy === "class") {
+        orderSql = sortOrder === "ASC" ? Prisma.sql`class_name ASC, official_rank ASC` : Prisma.sql`class_name DESC, official_rank ASC`;
+      } else if (sortBy === "questions") {
+        orderSql = sortOrder === "ASC" ? Prisma.sql`questions ASC, official_rank ASC` : Prisma.sql`questions DESC, official_rank ASC`;
+      } else if (sortBy === "approvals") {
+        orderSql = sortOrder === "ASC" ? Prisma.sql`approvals ASC, official_rank ASC` : Prisma.sql`approvals DESC, official_rank ASC`;
+      } else if (sortBy === "rating") {
+        orderSql = sortOrder === "ASC" ? Prisma.sql`rating ASC, official_rank ASC` : Prisma.sql`rating DESC, official_rank ASC`;
+      } else if (sortBy === "percentile") {
+        orderSql = sortOrder === "ASC" ? Prisma.sql`total_score ASC, official_rank ASC` : Prisma.sql`total_score DESC, official_rank ASC`;
+      } else { // default "rank" or "air"
+        orderSql = sortOrder === "DESC" ? Prisma.sql`official_rank DESC, full_name ASC` : Prisma.sql`official_rank ASC, full_name ASC`;
       }
 
-      const adminClient = getAdminClient();
-      const { role, search, page, limit, sortBy, sortOrder, filters } = params;
-
-      // 1. Fetch user IDs matching the requested role from user_roles
-      const { data: roleRecords, error: roleErr } = await adminClient
-        .from("user_roles")
-        .select("user_id, roles!inner(code)")
-        .eq("roles.code", role);
-
-      if (roleErr || !roleRecords || roleRecords.length === 0) {
-        return {
-          success: true,
-          rows: [],
-          isSuperAdmin: auth.isSuperAdmin,
-          pagination: { total: 0, page: 1, limit, pages: 0, hasNext: false, hasPrev: false },
-        };
-      }
-
-      const userIds = roleRecords.map((r: any) => r.user_id);
-
-      // 2. Fetch Users & Profiles
-      const { data: dbUsers, error: usersErr } = await adminClient
-        .from("users")
-        .select("id, email, phone, account_status, created_at")
-        .in("id", userIds);
-
-      if (usersErr || !dbUsers) {
-        return { success: false, error: "Failed to load candidate accounts." };
-      }
-
-      const { data: dbProfiles } = await adminClient
-        .from("user_profiles")
-        .select("user_id, display_name, first_name, last_name, avatar_url, phone, city, state")
-        .in("user_id", userIds);
-
-      const profileMap = new Map<string, any>();
-      (dbProfiles || []).forEach((p: any) => profileMap.set(p.user_id, p));
-
-      // Role-specific profile data
-      let studentProfileMap = new Map<string, any>();
-      let aspirantProfileMap = new Map<string, any>();
-      let expertProfileMap = new Map<string, any>();
-
+      let query: Prisma.Sql;
       if (role === "student") {
-        const { data: stProfiles } = await adminClient
-          .from("student_profiles")
-          .select("user_id, school_name, stream, classes(name)")
-          .in("user_id", userIds);
-        (stProfiles || []).forEach((sp: any) => studentProfileMap.set(sp.user_id, sp));
+        query = Prisma.sql`
+          WITH user_candidates AS (
+            SELECT
+              u.id,
+              CONCAT('UID-', UPPER(SUBSTRING(u.id::text, 1, 8))) AS unique_id,
+              u.email,
+              u.phone,
+              u.account_status::text AS account_status,
+              u.created_at,
+              COALESCE(p.display_name, NULLIF(TRIM(CONCAT(p.first_name, ' ', p.last_name)), ''), SPLIT_PART(u.email, '@', 1)) AS full_name,
+              p.avatar_url,
+              COALESCE(p.state, 'West Bengal') AS state,
+              COALESCE(p.city, 'Kolkata') AS city,
+              'India' AS country,
+              'English' AS language,
+              COALESCE(c.name, 'Class 10') AS class_name,
+              COALESCE(sp.school_name, 'Recognized School') AS school_name,
+              COALESCE(sp.stream, 'General') AS subject_name
+            FROM users u
+            JOIN user_roles ur ON ur.user_id = u.id
+            JOIN roles r ON r.id = ur.role_id AND r.code = 'student'
+            LEFT JOIN user_profiles p ON p.user_id = u.id
+            LEFT JOIN student_profiles sp ON sp.user_id = u.id
+            LEFT JOIN classes c ON c.id = sp.class_id
+            WHERE u.account_status != 'deleted'
+          ),
+          session_aggregates AS (
+            SELECT
+              ts.user_id,
+              COUNT(ts.id)::int AS attempts,
+              COALESCE(SUM(ts.score), 0)::float AS total_score,
+              COALESCE(AVG(ts.score), 0)::float AS avg_score,
+              COALESCE(AVG(ts.accuracy), 0)::float AS avg_accuracy
+            FROM test_sessions ts
+            WHERE ts.status IN ('submitted', 'force_submitted', 'expired')
+            GROUP BY ts.user_id
+          ),
+          ranked_candidates AS (
+            SELECT
+              c.*,
+              COALESCE(s.attempts, 0) AS attempts,
+              COALESCE(s.attempts, 0) AS assignments,
+              CASE WHEN COALESCE(s.attempts, 0) > 0 THEN 80 ELSE 0 END AS attendance,
+              COALESCE(s.total_score, 0)::float AS total_score,
+              COALESCE(s.avg_accuracy, 0)::float AS avg_accuracy,
+              ROUND(COALESCE(s.avg_score, 0)::numeric, 1)::text AS score,
+              ROUND(COALESCE(s.avg_accuracy, 0)::numeric, 1)::text AS accuracy,
+              DENSE_RANK() OVER (
+                ORDER BY
+                  COALESCE(s.total_score, 0) DESC,
+                  COALESCE(s.avg_accuracy, 0) DESC,
+                  COALESCE(s.attempts, 0) DESC,
+                  c.full_name ASC
+              )::int AS official_rank
+            FROM user_candidates c
+            LEFT JOIN session_aggregates s ON s.user_id = c.id
+          ),
+          filtered_candidates AS (
+            SELECT *
+            FROM ranked_candidates
+            WHERE ${whereSql}
+          )
+          SELECT
+            (SELECT COUNT(*)::int FROM filtered_candidates) AS total_count,
+            COALESCE(json_agg(p.*), '[]'::json) AS page_rows
+          FROM (
+            SELECT * FROM filtered_candidates
+            ORDER BY ${orderSql}
+            LIMIT ${limit} OFFSET ${offset}
+          ) p
+        `;
       } else if (role === "aspirant") {
-        const { data: aspProfiles } = await adminClient
-          .from("aspirant_profiles")
-          .select("user_id, target_year, preparation_level, preparation_mode, exams(name)")
-          .in("user_id", userIds);
-        (aspProfiles || []).forEach((ap: any) => aspirantProfileMap.set(ap.user_id, ap));
-      } else if (role === "expert") {
-        const { data: expProfiles } = await adminClient
-          .from("expert_profiles")
-          .select("user_id, designation, qualification, specialization, experience_years, verification_status")
-          .in("user_id", userIds);
-        (expProfiles || []).forEach((ep: any) => expertProfileMap.set(ep.user_id, ep));
+        query = Prisma.sql`
+          WITH user_candidates AS (
+            SELECT
+              u.id,
+              CONCAT('UID-', UPPER(SUBSTRING(u.id::text, 1, 8))) AS unique_id,
+              u.email,
+              u.phone,
+              u.account_status::text AS account_status,
+              u.created_at,
+              COALESCE(p.display_name, NULLIF(TRIM(CONCAT(p.first_name, ' ', p.last_name)), ''), SPLIT_PART(u.email, '@', 1)) AS full_name,
+              p.avatar_url,
+              COALESCE(p.state, 'West Bengal') AS state,
+              COALESCE(p.city, 'Kolkata') AS city,
+              'India' AS country,
+              'English' AS language,
+              COALESCE(ex.name, 'Competitive Exam') AS target_exam,
+              COALESCE(ex.name, 'Competitive Exam') AS subject_name,
+              'General' AS class_name,
+              'Recognized School' AS school_name
+            FROM users u
+            JOIN user_roles ur ON ur.user_id = u.id
+            JOIN roles r ON r.id = ur.role_id AND r.code = 'aspirant'
+            LEFT JOIN user_profiles p ON p.user_id = u.id
+            LEFT JOIN aspirant_profiles ap ON ap.user_id = u.id
+            LEFT JOIN exams ex ON ex.id = ap.target_exam_id
+            WHERE u.account_status != 'deleted'
+          ),
+          session_aggregates AS (
+            SELECT
+              ts.user_id,
+              COUNT(ts.id)::int AS attempts,
+              COALESCE(SUM(ts.score), 0)::float AS total_score,
+              COALESCE(AVG(ts.score), 0)::float AS avg_score,
+              COALESCE(AVG(ts.accuracy), 0)::float AS avg_accuracy
+            FROM test_sessions ts
+            WHERE ts.status IN ('submitted', 'force_submitted', 'expired')
+            GROUP BY ts.user_id
+          ),
+          ranked_candidates AS (
+            SELECT
+              c.*,
+              COALESCE(s.attempts, 0) AS mocks,
+              COALESCE(s.attempts, 0) AS attempts,
+              COALESCE(s.total_score, 0)::float AS total_score,
+              COALESCE(s.avg_accuracy, 0)::float AS avg_accuracy,
+              ROUND(COALESCE(s.avg_score, 0)::numeric, 1)::text AS score,
+              ROUND(COALESCE(s.avg_accuracy, 0)::numeric, 1)::text AS accuracy,
+              DENSE_RANK() OVER (
+                ORDER BY
+                  COALESCE(s.total_score, 0) DESC,
+                  COALESCE(s.avg_accuracy, 0) DESC,
+                  COALESCE(s.attempts, 0) DESC,
+                  c.full_name ASC
+              )::int AS official_rank
+            FROM user_candidates c
+            LEFT JOIN session_aggregates s ON s.user_id = c.id
+          ),
+          filtered_candidates AS (
+            SELECT 
+              *,
+              official_rank AS air,
+              ROUND((GREATEST(1, ((SELECT COUNT(*) FROM user_candidates) - official_rank + 1))::numeric / GREATEST(1, (SELECT COUNT(*) FROM user_candidates))::numeric) * 100, 1)::text AS percentile
+            FROM ranked_candidates
+            WHERE ${whereSql}
+          )
+          SELECT
+            (SELECT COUNT(*)::int FROM filtered_candidates) AS total_count,
+            COALESCE(json_agg(p.*), '[]'::json) AS page_rows
+          FROM (
+            SELECT * FROM filtered_candidates
+            ORDER BY ${orderSql}
+            LIMIT ${limit} OFFSET ${offset}
+          ) p
+        `;
+      } else {
+        query = Prisma.sql`
+          WITH user_candidates AS (
+            SELECT
+              u.id,
+              CONCAT('UID-', UPPER(SUBSTRING(u.id::text, 1, 8))) AS unique_id,
+              u.email,
+              u.phone,
+              u.account_status::text AS account_status,
+              u.created_at,
+              COALESCE(p.display_name, NULLIF(TRIM(CONCAT(p.first_name, ' ', p.last_name)), ''), SPLIT_PART(u.email, '@', 1)) AS full_name,
+              p.avatar_url,
+              COALESCE(p.state, 'West Bengal') AS state,
+              COALESCE(p.city, 'Kolkata') AS city,
+              'India' AS country,
+              'English' AS language,
+              COALESCE(ep.specialization, 'General') AS subject_name,
+              'General' AS class_name,
+              'Recognized School' AS school_name
+            FROM users u
+            JOIN user_roles ur ON ur.user_id = u.id
+            JOIN roles r ON r.id = ur.role_id AND r.code = 'expert'
+            LEFT JOIN user_profiles p ON p.user_id = u.id
+            LEFT JOIN expert_profiles ep ON ep.user_id = u.id
+            WHERE u.account_status != 'deleted'
+          ),
+          expert_question_aggregates AS (
+            SELECT
+              q.created_by AS user_id,
+              COUNT(q.id)::int AS total_questions,
+              COUNT(q.id) FILTER (WHERE q.status = 'approved')::int AS approved_questions
+            FROM questions q
+            WHERE q.created_by IS NOT NULL
+            GROUP BY q.created_by
+          ),
+          ranked_experts AS (
+            SELECT
+              c.*,
+              COALESCE(qa.total_questions, 0) AS questions,
+              COALESCE(qa.approved_questions, 0) AS approvals,
+              CASE 
+                WHEN COALESCE(qa.total_questions, 0) > 0 
+                THEN ROUND((3.0 + 2.0 * (COALESCE(qa.approved_questions, 0)::numeric / qa.total_questions::numeric))::numeric, 1)::text
+                ELSE '4.5'
+              END AS rating,
+              COALESCE(qa.approved_questions, 0)::text AS score,
+              DENSE_RANK() OVER (
+                ORDER BY
+                  COALESCE(qa.approved_questions, 0) DESC,
+                  COALESCE(qa.total_questions, 0) DESC,
+                  c.full_name ASC
+              )::int AS official_rank
+            FROM user_candidates c
+            LEFT JOIN expert_question_aggregates qa ON qa.user_id = c.id
+          ),
+          filtered_experts AS (
+            SELECT *
+            FROM ranked_experts
+            WHERE ${whereSql}
+          )
+          SELECT
+            (SELECT COUNT(*)::int FROM filtered_experts) AS total_count,
+            COALESCE(json_agg(p.*), '[]'::json) AS page_rows
+          FROM (
+            SELECT * FROM filtered_experts
+            ORDER BY ${orderSql}
+            LIMIT ${limit} OFFSET ${offset}
+          ) p
+        `;
       }
 
-      // 3. Fetch test sessions for metrics
-      const { data: dbSessions } = await adminClient
-        .from("test_sessions")
-        .select("user_id, score, accuracy")
-        .in("user_id", userIds)
-        .in("status", ["submitted", "force_submitted"]);
+      const res = await prisma.$queryRaw<Array<{ total_count: number; page_rows: any }>>(query);
+      const totalCount = res[0]?.total_count || 0;
+      const rawRows = (res[0]?.page_rows as any[]) || [];
 
-      const sessionsByUser = new Map<string, any[]>();
-      (dbSessions || []).forEach((s: any) => {
-        const list = sessionsByUser.get(s.user_id) || [];
-        list.push(s);
-        sessionsByUser.set(s.user_id, list);
-      });
+      const formattedRows: RankingListItem[] = rawRows.map((r: any) => {
+        const fullName = r.full_name || r.email.split("@")[0];
+        const email = isSuperAdmin ? r.email : RankingsService.maskEmail(r.email);
+        const phone = isSuperAdmin ? (r.phone || "") : RankingsService.maskPhone(r.phone || "");
+        const avatar =
+          r.avatar_url ||
+          `https://ui-avatars.com/api/?name=${encodeURIComponent(fullName)}&background=1e293b&color=94a3b8`;
 
-      // 4. Construct live ranking list items
-      let sourceList: RankingListItem[] = dbUsers.map((u: any, index: number) => {
-        const p = profileMap.get(u.id);
-        const fullName = p?.display_name || `${p?.first_name || ""} ${p?.last_name || ""}`.trim() || u.email.split("@")[0];
-        const userSessions = sessionsByUser.get(u.id) || [];
-        const totalScore = userSessions.reduce((acc: number, s: any) => acc + (Number(s.score) || 0), 0);
-        const avgScore = userSessions.length > 0 ? (totalScore / userSessions.length).toFixed(1) : "0.0";
-        const avgAccuracy = userSessions.length > 0
-          ? (userSessions.reduce((acc: number, s: any) => acc + (Number(s.accuracy) || 0), 0) / userSessions.length).toFixed(1)
-          : "0.0";
-
-        let item: RankingListItem = {
-          id: u.id,
-          unique_id: `UID-${u.id.slice(0, 8).toUpperCase()}`,
+        const item: RankingListItem = {
+          id: r.id,
+          unique_id: r.unique_id,
           name: fullName,
-          email: u.email,
-          phone: u.phone || p?.phone || "",
-          avatar: p?.avatar_url || `https://ui-avatars.com/api/?name=${encodeURIComponent(fullName)}&background=1e293b&color=94a3b8`,
-          rank: index + 1,
-          score: avgScore,
-          accuracy: avgAccuracy,
-          assignments: userSessions.length,
-          attendance: userSessions.length > 0 ? 80 : 0,
-          subject: "General",
-          language: "English",
-          account_status: u.account_status || "active",
-          state: p?.state || "West Bengal",
-          country: "India",
+          email,
+          phone,
+          avatar,
+          rank: Number(r.official_rank) || 1,
+          score: String(r.score ?? "0.0"),
+          accuracy: String(r.accuracy ?? "0.0"),
+          assignments: Number(r.assignments ?? r.attempts ?? 0),
+          attendance: Number(r.attendance ?? 0),
+          subject: r.subject_name || "General",
+          language: r.language || "English",
+          account_status: r.account_status || "active",
+          state: r.state || "West Bengal",
+          country: r.country || "India",
+          class: r.class_name || "Class 10",
+          school_name: r.school_name || "Recognized School",
         };
 
-        if (role === "student") {
-          const sp = studentProfileMap.get(u.id);
-          item.class = (sp?.classes as any)?.name || "Class 10";
-          item.school_name = sp?.school_name || "Recognized School";
-          item.subject = sp?.stream || "General";
-        } else if (role === "aspirant") {
-          const ap = aspirantProfileMap.get(u.id);
-          item.target_exam = (ap?.exams as any)?.name || "Competitive Exam";
-          item.mocks = userSessions.length;
-          item.air = index + 1;
-          item.percentile = avgAccuracy;
-          item.subject = item.target_exam || "Competitive Exam";
+        if (role === "aspirant") {
+          item.target_exam = r.target_exam || "Competitive Exam";
+          item.mocks = Number(r.mocks ?? r.attempts ?? 0);
+          item.air = Number(r.air ?? r.official_rank ?? 1);
+          item.percentile = String(r.percentile ?? "0.0");
         } else if (role === "expert") {
-          const ep = expertProfileMap.get(u.id);
-          item.subject = ep?.specialization || "Subject Expert";
-          item.questions = 0;
-          item.approvals = 0;
-          item.rating = "4.8";
+          item.questions = Number(r.questions ?? 0);
+          item.approvals = Number(r.approvals ?? 0);
+          item.rating = String(r.rating ?? "4.5");
         }
 
         return item;
       });
 
-      // 5. Apply Search Filter
-      if (search && search.trim() !== "") {
-        const q = search.toLowerCase().trim();
-        sourceList = sourceList.filter(
-          (item) =>
-            item.name.toLowerCase().includes(q) ||
-            item.email.toLowerCase().includes(q) ||
-            item.phone.toLowerCase().includes(q) ||
-            item.unique_id.toLowerCase().includes(q) ||
-            (item.school_name && item.school_name.toLowerCase().includes(q))
-        );
-      }
-
-      // 6. Apply Advanced Filters
-      if (filters.class) {
-        sourceList = sourceList.filter((item) => item.class === filters.class);
-      }
-      if (filters.subject) {
-        sourceList = sourceList.filter((item) => item.subject.toLowerCase() === filters.subject?.toLowerCase());
-      }
-      if (filters.status) {
-        sourceList = sourceList.filter((item) => item.account_status.toLowerCase() === filters.status?.toLowerCase());
-      }
-      if (filters.state) {
-        sourceList = sourceList.filter((item) => item.state.toLowerCase() === filters.state?.toLowerCase());
-      }
-
-      // 7. Sort
-      sourceList.sort((a, b) => {
-        let valA: any = a.name;
-        let valB: any = b.name;
-
-        if (sortBy === "rank") {
-          valA = a.rank;
-          valB = b.rank;
-        } else if (sortBy === "score") {
-          valA = parseFloat(a.score) || 0;
-          valB = parseFloat(b.score) || 0;
-        } else if (sortBy === "accuracy") {
-          valA = parseFloat(a.accuracy || "0") || 0;
-          valB = parseFloat(b.accuracy || "0") || 0;
-        }
-
-        if (valA < valB) return sortOrder === "ASC" ? -1 : 1;
-        if (valA > valB) return sortOrder === "ASC" ? 1 : -1;
-        return 0;
-      });
-
-      // 8. Pagination
-      const totalCount = sourceList.length;
       const totalPages = Math.ceil(totalCount / limit) || 1;
-      const paginatedList = sourceList.slice((page - 1) * limit, page * limit);
-
-      // Re-mask details if not super admin
-      const formattedRows = paginatedList.map((item) => ({
-        ...item,
-        email: auth.isSuperAdmin ? item.email : RankingsService.maskEmail(item.email),
-        phone: auth.isSuperAdmin ? item.phone : RankingsService.maskPhone(item.phone),
-      }));
 
       return {
         success: true,
         rows: formattedRows,
-        isSuperAdmin: auth.isSuperAdmin,
+        isSuperAdmin,
         pagination: {
           total: totalCount,
           page,
@@ -536,7 +695,8 @@ export class RankingsService {
         },
       };
     } catch (error: any) {
-      return { success: false, error: error.message };
+      logger.error("[RankingsService.getRankingsList] Database query error:", error.message || error);
+      return { success: false, error: error.message || "Failed to load rankings list" };
     }
   }
 
@@ -616,6 +776,78 @@ export class RankingsService {
         });
       }
 
+      let officialRankStr = "N/A";
+      try {
+        if (role === "student" || role === "aspirant") {
+          const rankRes = await prisma.$queryRaw<Array<{ official_rank: number }>>`
+            WITH user_candidates AS (
+              SELECT u.id,
+                     COALESCE(p.display_name, NULLIF(TRIM(CONCAT(p.first_name, ' ', p.last_name)), ''), SPLIT_PART(u.email, '@', 1)) AS full_name
+              FROM users u
+              JOIN user_roles ur ON ur.user_id = u.id
+              JOIN roles r ON r.id = ur.role_id AND r.code = ${role}
+              LEFT JOIN user_profiles p ON p.user_id = u.id
+              WHERE u.account_status != 'deleted'
+            ),
+            session_aggregates AS (
+              SELECT ts.user_id,
+                     COUNT(ts.id)::int AS attempts,
+                     COALESCE(SUM(ts.score), 0)::float AS total_score,
+                     COALESCE(AVG(ts.accuracy), 0)::float AS avg_accuracy
+              FROM test_sessions ts
+              WHERE ts.status IN ('submitted', 'force_submitted', 'expired')
+              GROUP BY ts.user_id
+            ),
+            ranked AS (
+              SELECT c.id,
+                     DENSE_RANK() OVER (
+                       ORDER BY COALESCE(s.total_score, 0) DESC, COALESCE(s.avg_accuracy, 0) DESC, COALESCE(s.attempts, 0) DESC, c.full_name ASC
+                     )::int AS official_rank
+              FROM user_candidates c
+              LEFT JOIN session_aggregates s ON s.user_id = c.id
+            )
+            SELECT official_rank FROM ranked WHERE id = ${userId}::uuid
+          `;
+          if (rankRes && rankRes[0]?.official_rank) {
+            officialRankStr = `#${rankRes[0].official_rank}`;
+          }
+        } else if (role === "expert") {
+          const rankRes = await prisma.$queryRaw<Array<{ official_rank: number }>>`
+            WITH user_candidates AS (
+              SELECT u.id,
+                     COALESCE(p.display_name, NULLIF(TRIM(CONCAT(p.first_name, ' ', p.last_name)), ''), SPLIT_PART(u.email, '@', 1)) AS full_name
+              FROM users u
+              JOIN user_roles ur ON ur.user_id = u.id
+              JOIN roles r ON r.id = ur.role_id AND r.code = 'expert'
+              LEFT JOIN user_profiles p ON p.user_id = u.id
+              WHERE u.account_status != 'deleted'
+            ),
+            expert_question_aggregates AS (
+              SELECT q.created_by AS user_id,
+                     COUNT(q.id)::int AS total_questions,
+                     COUNT(q.id) FILTER (WHERE q.status = 'approved')::int AS approved_questions
+              FROM questions q
+              WHERE q.created_by IS NOT NULL
+              GROUP BY q.created_by
+            ),
+            ranked AS (
+              SELECT c.id,
+                     DENSE_RANK() OVER (
+                       ORDER BY COALESCE(qa.approved_questions, 0) DESC, COALESCE(qa.total_questions, 0) DESC, c.full_name ASC
+                     )::int AS official_rank
+              FROM user_candidates c
+              LEFT JOIN expert_question_aggregates qa ON qa.user_id = c.id
+            )
+            SELECT official_rank FROM ranked WHERE id = ${userId}::uuid
+          `;
+          if (rankRes && rankRes[0]?.official_rank) {
+            officialRankStr = `#${rankRes[0].official_rank}`;
+          }
+        }
+      } catch (rErr: any) {
+        logger.warn("[getUserRankingsAnalytics] Failed to compute official rank: " + (rErr.message || rErr));
+      }
+
       const data: UserRankingsAnalytics = {
         id: user.id,
         name: fullName,
@@ -627,7 +859,7 @@ export class RankingsService {
         online_status: "offline",
         class: "Class 10",
         subject: "General",
-        global_rank: totalSessions > 0 ? `#1` : "N/A",
+        global_rank: officialRankStr,
         weekly_rank: "N/A",
         monthly_rank: "N/A",
         admin_notes: saved.admin_notes,

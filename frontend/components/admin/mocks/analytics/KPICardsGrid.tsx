@@ -24,6 +24,7 @@ interface KPICardsGridProps {
   onRetry?: () => void;
   rangeLabel?: string;
   onResetToAllTime?: () => void;
+  onNavigateToExpertBucket?: () => void;
 }
 
 interface KpiCardDescriptor {
@@ -45,6 +46,7 @@ export default function KPICardsGrid({
   onRetry,
   rangeLabel,
   onResetToAllTime,
+  onNavigateToExpertBucket,
 }: KPICardsGridProps) {
   const mockCount = summary?.breakdown?.mockCount ?? 0;
   const quizCount = summary?.breakdown?.quizCount ?? 0;
@@ -196,7 +198,20 @@ export default function KPICardsGrid({
       iconContainerClass:
         "bg-amber-100/90 text-amber-600 border-amber-200/90 dark:bg-amber-500/15 dark:text-amber-400 dark:border-amber-500/25",
       labelClass: "text-slate-600 dark:text-slate-200",
-      footer: (
+      footer: onNavigateToExpertBucket ? (
+        <button
+          type="button"
+          onClick={onNavigateToExpertBucket}
+          className="inline-flex items-center gap-1 text-[10px] 2xl:text-[11px] text-amber-600 dark:text-amber-400 font-medium underline underline-offset-2 hover:text-amber-700 dark:hover:text-amber-300 transition-colors leading-tight whitespace-nowrap cursor-pointer"
+        >
+          <span>
+            {typeof globalPendingApprovals === "number" &&
+            globalPendingApprovals > pendingInRange
+              ? `Review queue (${globalPendingApprovals}) →`
+              : "Review expert mocks →"}
+          </span>
+        </button>
+      ) : (
         <Link
           href="/admin/mocks/approval"
           className="inline-flex items-center gap-1 text-[10px] 2xl:text-[11px] text-amber-600 dark:text-amber-400 font-medium underline underline-offset-2 hover:text-amber-700 dark:hover:text-amber-300 transition-colors leading-tight whitespace-nowrap"

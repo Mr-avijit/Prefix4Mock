@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
-import { Plus, Sparkles, RefreshCw, BookOpen, BarChart3, Layers } from "lucide-react";
+import { Plus, Sparkles, RefreshCw, BookOpen, BarChart3, Layers, ShieldCheck } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { DateRangePreset, LiveMock, SessionSummary } from "@/types/mock";
 
@@ -17,10 +17,12 @@ import SessionTrendChart, {
 import SessionDistributionDonut from "@/components/admin/mocks/analytics/SessionDistributionDonut";
 import SessionFilterToolbar from "@/components/admin/mocks/analytics/SessionFilterToolbar";
 import SessionTable from "@/components/admin/mocks/analytics/SessionTable";
+import ExpertMockBucketView from "@/components/admin/mocks/expert-bucket/ExpertMockBucketView";
 
 export default function AdminLiveSessionAnalyticsPage() {
   // ── VIEW TOGGLE STATE: Analytics Overview vs Manage Sessions ──
   const [activeView, setActiveView] = useState<"analytics" | "sessions">("analytics");
+  const [manageSubView, setManageSubView] = useState<"admin-sessions" | "expert-bucket">("admin-sessions");
 
   // ── GLOBAL DATE RANGE FILTER & TREND TOGGLE STATE ──
   const [dateRange, setDateRange] = useState<DateRangePreset>("7d");
@@ -510,6 +512,10 @@ export default function AdminLiveSessionAnalyticsPage() {
                 onRetry={fetchSummary}
                 rangeLabel={activeRangeLabel}
                 onResetToAllTime={resetToAllTimeHandler}
+                onNavigateToExpertBucket={() => {
+                  setActiveView("sessions");
+                  setManageSubView("expert-bucket");
+                }}
               />
 
               {/* Dual Visualizations (Trend Line Chart + Distribution Donut) */}
@@ -548,114 +554,175 @@ export default function AdminLiveSessionAnalyticsPage() {
               transition={{ duration: 0.15, ease: "easeOut" }}
               className="flex flex-col gap-3"
             >
-              {/* Session Control Bar (Universal Sessions Indicator & Global Refresh) */}
-              <div className="flex items-center justify-between gap-3 flex-wrap shrink-0">
-                {/* Left: Single Unified Universal Sessions Button */}
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <div
-                    data-testid="universal-sessions-btn"
-                    className="h-9 px-4 rounded-full text-xs font-semibold flex items-center gap-2 border bg-gradient-to-r from-[#2374FF] via-[#4F46E5] to-[#7C3AED] text-white border-blue-500/40 shadow-xs select-none"
+              {/* Segmented Sub-Navigation: [ Manage Sessions ] [ Expert Mock Bucket (N) ] */}
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-[#0B1221] border border-slate-200 dark:border-slate-800/90 max-w-full overflow-x-auto">
+                  <button
+                    type="button"
+                    onClick={() => setManageSubView("admin-sessions")}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+                      manageSubView === "admin-sessions"
+                        ? "bg-gradient-to-r from-[#1D6BFF] to-[#0E56E8] text-white shadow-xs"
+                        : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                    }`}
                   >
-                    <Layers className="w-3.5 h-3.5 shrink-0 text-white" />
-                    <span>Universal Sessions</span>
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>Manage Sessions</span>
                     <span
-                      data-testid="universal-sessions-count"
-                      className="px-2 py-0.5 rounded-full text-[10px] font-bold tabular-nums bg-white/20 text-white"
+                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
+                        manageSubView === "admin-sessions"
+                          ? "bg-white/20 text-white"
+                          : "bg-slate-200 dark:bg-[#18243E] text-slate-700 dark:text-slate-300"
+                      }`}
                     >
                       {manageSessionsBadge}
                     </span>
-                  </div>
-                </div>
+                  </button>
 
-                {/* Right: Global Refresh Button */}
-                <button
-                  type="button"
-                  onClick={handleRefresh}
-                  disabled={isRefreshing}
-                  className="h-9 px-3.5 bg-white dark:bg-[#0E1629] hover:bg-slate-50 dark:hover:bg-[#142038] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-                  title="Refresh Sessions Data"
-                >
-                  <RefreshCw
-                    className={`w-3.5 h-3.5 ${
-                      isRefreshing ? "animate-spin text-blue-500" : "text-slate-400"
+                  <button
+                    type="button"
+                    onClick={() => setManageSubView("expert-bucket")}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+                      manageSubView === "expert-bucket"
+                        ? "bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 font-bold shadow-xs"
+                        : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
                     }`}
-                  />
-                  <span>{isRefreshing ? "Refreshing..." : "Refresh"}</span>
-                </button>
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>Expert Mock Bucket</span>
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
+                        manageSubView === "expert-bucket"
+                          ? "bg-black/20 text-slate-950"
+                          : "bg-amber-500/20 text-amber-600 dark:text-amber-400"
+                      }`}
+                    >
+                      {summary?.globalPendingApprovals ?? 0}
+                    </span>
+                  </button>
+                </div>
               </div>
 
-              {/* Single-Row Desktop Filter Toolbar */}
-              <SessionFilterToolbar
-                sessionTypeTab={sessionTypeTab}
-                selectedSessionType={sessionTypeTab}
-                onSessionTypeChange={handleTabChange}
-                searchQuery={searchQuery}
-                onSearchChange={(val) => {
-                  setSearchQuery(val);
-                  setCurrentPage(1);
-                }}
-                selectedCreator={selectedCreator}
-                onCreatorChange={(val) => {
-                  setSelectedCreator(val);
-                  setCurrentPage(1);
-                }}
-                creatorsDB={creatorsDB}
-                selectedStatus={selectedStatus}
-                onStatusChange={(val) => {
-                  setSelectedStatus(val);
-                  setCurrentPage(1);
-                }}
-                selectedClass={selectedClass}
-                onClassChange={(val) => {
-                  setSelectedClass(val);
-                  setCurrentPage(1);
-                }}
-                selectedSubject={selectedSubject}
-                onSubjectChange={(val) => {
-                  setSelectedSubject(val);
-                  setCurrentPage(1);
-                }}
-                selectedCategory={selectedCategory}
-                onCategoryChange={(val) => {
-                  setSelectedCategory(val);
-                  setCurrentPage(1);
-                }}
-                selectedAudience={selectedAudience}
-                onAudienceChange={(val) => {
-                  setSelectedAudience(val);
-                  setCurrentPage(1);
-                }}
-                selectedDate={selectedDate}
-                onDateChange={(val) => {
-                  setSelectedDate(val);
-                  setCurrentPage(1);
-                }}
-                onReset={handleResetFilters}
-                classesDB={classesDB}
-                subjectsDB={subjectsDB}
-                categoriesDB={categoriesDB}
-              />
+              {manageSubView === "expert-bucket" ? (
+                <ExpertMockBucketView
+                  classesDB={classesDB}
+                  subjectsDB={subjectsDB}
+                  categoriesDB={categoriesDB}
+                  onRefreshKPIs={fetchSummary}
+                  onSwitchToAllSessions={() => setManageSubView("admin-sessions")}
+                />
+              ) : (
+                <>
+                  {/* Session Control Bar (Universal Sessions Indicator & Global Refresh) */}
+                  <div className="flex items-center justify-between gap-3 flex-wrap shrink-0">
+                    {/* Left: Single Unified Universal Sessions Button */}
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <div
+                        data-testid="universal-sessions-btn"
+                        className="h-9 px-4 rounded-full text-xs font-semibold flex items-center gap-2 border bg-gradient-to-r from-[#2374FF] via-[#4F46E5] to-[#7C3AED] text-white border-blue-500/40 shadow-xs select-none"
+                      >
+                        <Layers className="w-3.5 h-3.5 shrink-0 text-white" />
+                        <span>Universal Sessions</span>
+                        <span
+                          data-testid="universal-sessions-count"
+                          className="px-2 py-0.5 rounded-full text-[10px] font-bold tabular-nums bg-white/20 text-white"
+                        >
+                          {manageSessionsBadge}
+                        </span>
+                      </div>
+                    </div>
 
-              {/* Normal-Flow Session Table with Server Pagination */}
-              <SessionTable
-                sessions={sessions}
-                sessionTypeTab={sessionTypeTab}
-                loading={loadingSessions}
-                error={error}
-                hasActiveFilters={hasToolbarFilters || dateRange !== "all"}
-                onRetry={fetchSessions}
-                onSessionActionComplete={handleRefresh}
-                currentPage={currentPage}
-                totalPages={totalPages}
-                totalCount={totalCount}
-                pageSize={pageSize}
-                onPageChange={(page) => setCurrentPage(page)}
-                onPageSizeChange={(size) => {
-                  setPageSize(size);
-                  setCurrentPage(1);
-                }}
-                onResetFilters={handleResetFilters}
-              />
+                    {/* Right: Global Refresh Button */}
+                    <button
+                      type="button"
+                      onClick={handleRefresh}
+                      disabled={isRefreshing}
+                      className="h-9 px-3.5 bg-white dark:bg-[#0E1629] hover:bg-slate-50 dark:hover:bg-[#142038] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                      title="Refresh Sessions Data"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${
+                          isRefreshing ? "animate-spin text-blue-500" : "text-slate-400"
+                        }`}
+                      />
+                      <span>{isRefreshing ? "Refreshing..." : "Refresh"}</span>
+                    </button>
+                  </div>
+
+                  {/* Single-Row Desktop Filter Toolbar */}
+                  <SessionFilterToolbar
+                    sessionTypeTab={sessionTypeTab}
+                    selectedSessionType={sessionTypeTab}
+                    onSessionTypeChange={handleTabChange}
+                    searchQuery={searchQuery}
+                    onSearchChange={(val) => {
+                      setSearchQuery(val);
+                      setCurrentPage(1);
+                    }}
+                    selectedCreator={selectedCreator}
+                    onCreatorChange={(val) => {
+                      setSelectedCreator(val);
+                      setCurrentPage(1);
+                    }}
+                    creatorsDB={creatorsDB}
+                    selectedStatus={selectedStatus}
+                    onStatusChange={(val) => {
+                      setSelectedStatus(val);
+                      setCurrentPage(1);
+                    }}
+                    selectedClass={selectedClass}
+                    onClassChange={(val) => {
+                      setSelectedClass(val);
+                      setCurrentPage(1);
+                    }}
+                    selectedSubject={selectedSubject}
+                    onSubjectChange={(val) => {
+                      setSelectedSubject(val);
+                      setCurrentPage(1);
+                    }}
+                    selectedCategory={selectedCategory}
+                    onCategoryChange={(val) => {
+                      setSelectedCategory(val);
+                      setCurrentPage(1);
+                    }}
+                    selectedAudience={selectedAudience}
+                    onAudienceChange={(val) => {
+                      setSelectedAudience(val);
+                      setCurrentPage(1);
+                    }}
+                    selectedDate={selectedDate}
+                    onDateChange={(val) => {
+                      setSelectedDate(val);
+                      setCurrentPage(1);
+                    }}
+                    onReset={handleResetFilters}
+                    classesDB={classesDB}
+                    subjectsDB={subjectsDB}
+                    categoriesDB={categoriesDB}
+                  />
+
+                  {/* Normal-Flow Session Table with Server Pagination */}
+                  <SessionTable
+                    sessions={sessions}
+                    sessionTypeTab={sessionTypeTab}
+                    loading={loadingSessions}
+                    error={error}
+                    hasActiveFilters={hasToolbarFilters || dateRange !== "all"}
+                    onRetry={fetchSessions}
+                    onSessionActionComplete={handleRefresh}
+                    currentPage={currentPage}
+                    totalPages={totalPages}
+                    totalCount={totalCount}
+                    pageSize={pageSize}
+                    onPageChange={(page) => setCurrentPage(page)}
+                    onPageSizeChange={(size) => {
+                      setPageSize(size);
+                      setCurrentPage(1);
+                    }}
+                    onResetFilters={handleResetFilters}
+                  />
+                </>
+              )}
             </motion.div>
           )}
         </AnimatePresence>

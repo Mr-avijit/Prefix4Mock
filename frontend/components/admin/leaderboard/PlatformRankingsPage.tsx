@@ -65,7 +65,7 @@ export default function PlatformRankingsPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [sortBy, setSortBy] = useState("rank");
-  const [sortOrder, setSortOrder] = useState<"ASC" | "DESC">("DESC");
+  const [sortOrder, setSortOrder] = useState<"ASC" | "DESC">("ASC");
 
   // Advanced Filters State
   const [selectedFilters, setSelectedFilters] = useState({
@@ -179,7 +179,7 @@ export default function PlatformRankingsPage() {
     setRole(newRole);
     setCurrentPage(1);
     setSortBy("rank");
-    setSortOrder("DESC");
+    setSortOrder("ASC");
     setSelectedIds([]);
   };
 
@@ -231,7 +231,8 @@ export default function PlatformRankingsPage() {
       setSortOrder(prev => (prev === "ASC" ? "DESC" : "ASC"));
     } else {
       setSortBy(column);
-      setSortOrder("DESC");
+      const isAscFirst = column === "rank" || column === "air" || column === "name" || column === "class";
+      setSortOrder(isAscFirst ? "ASC" : "DESC");
     }
     setCurrentPage(1);
   };

@@ -29,7 +29,12 @@ import {
   ShieldCheck,
   ArrowRight,
   Clock,
-  MessageSquare
+  MessageSquare,
+  Home,
+  ChevronRight,
+  LayoutGrid,
+  List,
+  SlidersHorizontal
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import toast from "react-hot-toast";
@@ -54,6 +59,7 @@ import QuestionViewModal from "./modals/QuestionViewModal";
 import TaxonomyModal from "./modals/TaxonomyModal";
 import BulkQuestionUploadModal from "./modals/BulkQuestionUploadModal";
 import ExpertQueueReviewModal from "./modals/ExpertQueueReviewModal";
+import QuestionBankFloatingMenu from "./QuestionBankFloatingMenu";
 
 interface QuestionBankClientProps {
   role: "admin" | "expert";
@@ -66,6 +72,8 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
   const [totalCount, setTotalCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [isError, setIsError] = useState(false);
+
+  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
 
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -384,112 +392,191 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
     const normalized = (qType || "single_choice").toLowerCase();
     if (normalized === "true_false") {
       return (
-        <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 text-[8.5px] font-bold border border-emerald-500/25 shrink-0">
-          True/False
+        <span className="px-2 py-0.5 rounded-md bg-emerald-950/60 text-emerald-300 border border-emerald-800/40 text-[9px] font-bold shrink-0">
+          T/F
         </span>
       );
     }
     if (normalized === "multiple_choice") {
       return (
-        <span className="px-1.5 py-0.5 rounded-md bg-purple-500/15 text-purple-300 text-[8.5px] font-bold border border-purple-500/25 shrink-0">
-          Multi-Select
+        <span className="px-2 py-0.5 rounded-md bg-purple-950/60 text-purple-300 border border-purple-800/40 text-[9px] font-bold shrink-0">
+          MSQ
         </span>
       );
     }
     return (
-      <span className="px-1.5 py-0.5 rounded-md bg-sky-500/15 text-sky-300 text-[8.5px] font-bold border border-sky-500/25 shrink-0">
+      <span className="px-2 py-0.5 rounded-md bg-cyan-950/60 text-cyan-300 border border-cyan-800/40 text-[9px] font-bold shrink-0">
         MCQ
       </span>
     );
   };
 
   const getStatusBadge = (status: QuestionStatus) => {
-    const style: Record<string, string> = {
-      approved: "bg-emerald-500/10 text-emerald-500 border-emerald-500/20",
-      pending_review: "bg-amber-500/10 text-amber-500 border-amber-500/20",
-      rejected: "bg-rose-500/10 text-rose-500 border-rose-500/20",
-      revision_requested: "bg-purple-500/10 text-purple-400 border-purple-500/20",
-      draft: "bg-indigo-500/10 text-indigo-500 border-indigo-500/20",
-      archived: "bg-slate-500/15 text-slate-400 border-slate-700/30",
-      suspended: "bg-rose-500/10 text-rose-400 border-rose-500/20"
-    };
-
-    return (
-      <span className={`px-1.5 py-0.2 rounded text-[8.5px] font-black border uppercase tracking-wider shrink-0 ${style[status] || style.pending_review}`}>
-        {status.replace("_", " ")}
-      </span>
-    );
+    switch (status) {
+      case "approved":
+        return (
+          <span className="px-2.5 py-0.5 rounded-full text-[9.5px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 shrink-0">
+            Approved
+          </span>
+        );
+      case "pending_review":
+        return (
+          <span className="px-2.5 py-0.5 rounded-full text-[9.5px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30 shrink-0">
+            Pending Review
+          </span>
+        );
+      case "draft":
+        return (
+          <span className="px-2.5 py-0.5 rounded-full text-[9.5px] font-bold bg-slate-800 text-slate-300 border border-slate-700/60 shrink-0">
+            Draft
+          </span>
+        );
+      case "revision_requested":
+        return (
+          <span className="px-2.5 py-0.5 rounded-full text-[9.5px] font-bold bg-purple-500/20 text-purple-300 border border-purple-500/30 shrink-0">
+            Revision Requested
+          </span>
+        );
+      case "rejected":
+        return (
+          <span className="px-2.5 py-0.5 rounded-full text-[9.5px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30 shrink-0">
+            Rejected
+          </span>
+        );
+      case "suspended":
+      case "archived":
+      default:
+        return (
+          <span className="px-2.5 py-0.5 rounded-full text-[9.5px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30 shrink-0 capitalize">
+            {status.replace("_", " ")}
+          </span>
+        );
+    }
   };
 
   const getDifficultyBadge = (diff: string) => {
-    const style: Record<string, string> = {
-      easy: "bg-emerald-500/10 text-emerald-500 border-emerald-500/20",
-      medium: "bg-amber-500/10 text-amber-500 border-amber-500/20",
-      hard: "bg-rose-500/10 text-rose-500 border-rose-500/20"
-    };
     const key = (diff || "medium").toLowerCase();
+    if (key === "easy") {
+      return (
+        <span className="px-2 py-0.5 rounded-md bg-emerald-950/60 text-emerald-300 border border-emerald-800/40 text-[9.5px] font-bold shrink-0 flex items-center gap-1.5">
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+          Easy
+        </span>
+      );
+    }
+    if (key === "hard") {
+      return (
+        <span className="px-2 py-0.5 rounded-md bg-rose-950/60 text-rose-300 border border-rose-800/40 text-[9.5px] font-bold shrink-0 flex items-center gap-1.5">
+          <span className="w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0" />
+          Hard
+        </span>
+      );
+    }
     return (
-      <span className={`px-1.5 py-0.2 rounded border text-[9px] font-bold shrink-0 capitalize ${style[key] || style.medium}`}>
-        {diff || "Medium"}
+      <span className="px-2 py-0.5 rounded-md bg-amber-950/60 text-amber-300 border border-amber-800/40 text-[9.5px] font-bold shrink-0 flex items-center gap-1.5">
+        <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
+        Medium
       </span>
     );
   };
 
   return (
-    <div ref={containerRef} className="flex flex-col h-full w-full bg-surface dark:bg-card p-4 sm:p-5 lg:p-6 overflow-hidden select-none">
+    <div ref={containerRef} className="flex flex-col min-h-screen sm:min-h-0 h-full w-full max-w-full bg-[#080d1a] text-slate-100 p-3 sm:p-5 lg:p-6 overflow-x-hidden select-none pb-24 sm:pb-6 box-border">
 
-      {/* 1. Header Section */}
-      <div className="flex flex-col gap-1 pb-4 shrink-0">
-        <h1 className="text-xl font-bold text-text-primary dark:text-white tracking-tight flex items-center gap-2">
-          <BookOpen className="w-5 h-5 text-indigo-500" />
-          {role === "expert" ? "My Question Bank" : "Question Bank"}
-        </h1>
-        <p className="text-xs text-text-secondary dark:text-slate-400">
-          {role === "expert"
-            ? "Author, review, and manage your academic and competitive mock questions."
-            : "Search, filter, and author academic and competitive mock questions. 140px high cards are linked directly to Supabase."}
-        </p>
+      {/* ── Breadcrumb Navigation ── */}
+      <div className="flex items-center gap-2 text-xs text-slate-400 mb-2.5 select-none">
+        <div className="w-6 h-6 rounded-lg bg-slate-800/80 border border-slate-700/60 flex items-center justify-center text-slate-300">
+          <Home className="w-3.5 h-3.5" />
+        </div>
+        <span className="hover:text-slate-300 cursor-pointer">Admin</span>
+        <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
+        <span className="text-slate-200 font-semibold">Question Bank</span>
       </div>
 
-      {/* ── KPI Grid (Row 1) ────────────────────────────────────────── */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4 shrink-0 select-none">
+      {/* ── Header Title & Actions ── */}
+      <div className="flex items-center justify-between gap-4 mb-4 shrink-0">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-[#131c31] border border-slate-700/80 text-indigo-400 flex items-center justify-center shadow-inner shrink-0">
+            <Layers className="w-5 h-5 text-indigo-400" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+                {role === "expert" ? "My Question Bank" : "Question Bank"}
+              </h1>
+              <button
+                type="button"
+                title="Guidelines & Information"
+                className="w-5 h-5 rounded-full border border-slate-600/80 text-slate-400 hover:text-white flex items-center justify-center text-xs transition-colors cursor-pointer"
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Search, filter, and manage all academic and competitive mock questions.
+            </p>
+          </div>
+        </div>
+
+        {/* Desktop "+ New Question" Button */}
+        <button
+          onClick={() => setActiveModal({ type: "add", question: null })}
+          className="hidden sm:flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-semibold text-xs shadow-lg shadow-purple-600/30 transition-all cursor-pointer active:scale-95 shrink-0"
+        >
+          <Plus className="w-4 h-4 stroke-[2.5]" />
+          <span>+ New Question</span>
+        </button>
+      </div>
+
+      {/* ── KPI Grid (Responsive 2-Col Mobile / 3-Col Tablet / 6-Col Desktop) ── */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3.5 mb-4 shrink-0 select-none w-full max-w-full">
         {/* KPI Card 1: Total Questions */}
         <div 
           onClick={() => handleApplyFilter("availability", "all")}
-          className="p-3 border border-slate-200/85 dark:border-slate-800/85 bg-white dark:bg-[#162032] rounded-xl flex items-center justify-between shadow-sm relative group overflow-hidden cursor-pointer hover:border-indigo-500/40 transition-all"
+          className="p-3 bg-[#0e172a] hover:bg-[#121e36] border border-slate-800 rounded-2xl flex items-center justify-between shadow-sm relative group overflow-hidden cursor-pointer transition-all"
         >
-          <div className="space-y-1">
-            <span className="text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider block">
-              {role === "expert" ? "My Total" : "Total"}
+          <div className="space-y-1 min-w-0">
+            <span className="text-[10px] sm:text-[11px] font-medium text-slate-400 block truncate">
+              Total
             </span>
-            <span className="text-lg sm:text-xl font-black tracking-tight text-slate-850 dark:text-white leading-none block">
-              {stats.total}
-            </span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-lg sm:text-2xl font-bold tracking-tight text-white leading-none block">
+                {stats.total}
+              </span>
+              <span className="hidden sm:inline-flex items-center text-[10px] font-bold text-emerald-400 bg-emerald-500/15 px-1.5 py-0.2 rounded">
+                ↑ +12%
+              </span>
+            </div>
           </div>
-          <div className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-550 dark:bg-indigo-500/15 dark:text-indigo-400">
-            <BookOpen size={14} />
+          <div className="w-8 h-8 rounded-xl bg-blue-500/15 border border-blue-500/30 text-blue-400 flex items-center justify-center shrink-0">
+            <Layers className="w-4 h-4" />
           </div>
         </div>
 
         {/* KPI Card 2: Approved */}
         <div 
           onClick={() => handleApplyFilter("availability", "available")}
-          className="p-3 border border-slate-200/85 dark:border-slate-800/85 bg-white dark:bg-[#162032] rounded-xl flex items-center justify-between shadow-sm relative group overflow-hidden cursor-pointer hover:border-emerald-500/40 transition-all"
+          className="p-3 bg-[#0e172a] hover:bg-[#121e36] border border-slate-800 rounded-2xl flex items-center justify-between shadow-sm relative group overflow-hidden cursor-pointer transition-all"
         >
-          <div className="space-y-1">
-            <span className="text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider block">
+          <div className="space-y-1 min-w-0">
+            <span className="text-[10px] sm:text-[11px] font-medium text-slate-400 block truncate">
               Approved
             </span>
-            <span className="text-lg sm:text-xl font-black tracking-tight text-emerald-600 dark:text-emerald-400 leading-none block">
-              {stats.approved}
-            </span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-lg sm:text-2xl font-bold tracking-tight text-white leading-none block">
+                {stats.approved}
+              </span>
+              <span className="hidden sm:inline-flex items-center text-[10px] font-bold text-emerald-400 bg-emerald-500/15 px-1.5 py-0.2 rounded">
+                ↑ +8%
+              </span>
+            </div>
           </div>
-          <div className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-550 dark:bg-emerald-500/15 dark:text-emerald-400">
-            <CheckCircle2 size={14} />
+          <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0">
+            <CheckCircle2 className="w-4 h-4" />
           </div>
         </div>
 
-        {/* KPI Card 3: Expert Queue / In Review */}
+        {/* KPI Card 3: Expert Queue (Amber Glow!) */}
         <div 
           onClick={() => {
             if (role === "admin") {
@@ -498,45 +585,43 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
               handleApplyFilter("availability", "in_review");
             }
           }}
-          className="p-3 border border-amber-500/30 dark:border-amber-500/30 bg-amber-500/[0.04] dark:bg-amber-500/[0.06] rounded-xl flex items-center justify-between shadow-sm relative group overflow-hidden cursor-pointer hover:border-amber-500/60 hover:bg-amber-500/[0.08] transition-all"
+          className="p-3 bg-amber-950/20 hover:bg-amber-950/30 border border-amber-500/50 rounded-2xl flex items-center justify-between shadow-[0_0_15px_rgba(245,158,11,0.15)] ring-1 ring-amber-500/30 relative group overflow-hidden cursor-pointer transition-all"
         >
-          <div className="space-y-1">
-            <span className="text-[10px] font-bold text-amber-500 dark:text-amber-400 uppercase tracking-wider block">
+          <div className="space-y-1 min-w-0">
+            <span className="text-[10px] sm:text-[11px] font-medium text-amber-300 block truncate">
               {role === "expert" ? "In Review" : "Expert Queue"}
             </span>
             <div className="flex items-center gap-1.5">
-              <span className="text-lg sm:text-xl font-black tracking-tight text-amber-500 dark:text-amber-300 leading-none block">
+              <span className="text-lg sm:text-2xl font-bold tracking-tight text-amber-300 leading-none block">
                 {role === "admin" ? (stats.expert_pending ?? stats.pending) : stats.pending}
               </span>
-              {role === "admin" && (stats.expert_pending ?? stats.pending) > 0 && (
-                <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
-              )}
+              <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
             </div>
           </div>
-          <div className="p-1.5 rounded-lg bg-amber-500/15 text-amber-500 dark:bg-amber-500/20 dark:text-amber-300">
-            <Clock size={14} />
+          <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-400 flex items-center justify-center shrink-0">
+            <Clock className="w-4 h-4" />
           </div>
         </div>
 
         {/* KPI Card 4: Drafts */}
         <div 
           onClick={() => handleApplyFilter("availability", "draft")}
-          className="p-3 border border-slate-200/85 dark:border-slate-800/85 bg-white dark:bg-[#162032] rounded-xl flex items-center justify-between shadow-sm relative group overflow-hidden cursor-pointer hover:border-blue-500/40 transition-all"
+          className="p-3 bg-[#0e172a] hover:bg-[#121e36] border border-slate-800 rounded-2xl flex items-center justify-between shadow-sm relative group overflow-hidden cursor-pointer transition-all"
         >
-          <div className="space-y-1">
-            <span className="text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider block">
+          <div className="space-y-1 min-w-0">
+            <span className="text-[10px] sm:text-[11px] font-medium text-slate-400 block truncate">
               Drafts
             </span>
-            <span className="text-lg sm:text-xl font-black tracking-tight text-slate-700 dark:text-slate-200 leading-none block">
+            <span className="text-lg sm:text-2xl font-bold tracking-tight text-white leading-none block">
               {stats.draft || 0}
             </span>
           </div>
-          <div className="p-1.5 rounded-lg bg-blue-500/10 text-blue-500 dark:bg-blue-500/15 dark:text-blue-400">
-            <FileText size={14} />
+          <div className="w-8 h-8 rounded-xl bg-blue-500/15 border border-blue-500/30 text-blue-400 flex items-center justify-center shrink-0">
+            <FileText className="w-4 h-4" />
           </div>
         </div>
 
-        {/* KPI Card 5: Needs Revision */}
+        {/* KPI Card 5: Revision */}
         <div 
           onClick={() => {
             if (role === "admin") {
@@ -545,206 +630,304 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
               handleApplyFilter("availability", "revision_requested");
             }
           }}
-          className="p-3 border border-purple-500/25 dark:border-purple-500/25 bg-white dark:bg-[#162032] rounded-xl flex items-center justify-between shadow-sm relative group overflow-hidden cursor-pointer hover:border-purple-500/50 transition-all"
+          className="p-3 bg-[#0e172a] hover:bg-[#121e36] border border-slate-800 rounded-2xl flex items-center justify-between shadow-sm relative group overflow-hidden cursor-pointer transition-all"
         >
-          <div className="space-y-1">
-            <span className="text-[10px] font-bold text-purple-400 uppercase tracking-wider block">
+          <div className="space-y-1 min-w-0">
+            <span className="text-[10px] sm:text-[11px] font-medium text-purple-300 block truncate">
               Revision
             </span>
-            <span className="text-lg sm:text-xl font-black tracking-tight text-purple-400 leading-none block">
+            <span className="text-lg sm:text-2xl font-bold tracking-tight text-white leading-none block">
               {stats.revision_requested || 0}
             </span>
           </div>
-          <div className="p-1.5 rounded-lg bg-purple-500/10 text-purple-400 dark:bg-purple-500/15 dark:text-purple-300">
-            <MessageSquare size={14} />
+          <div className="w-8 h-8 rounded-xl bg-purple-500/15 border border-purple-500/30 text-purple-400 flex items-center justify-center shrink-0">
+            <Edit2 className="w-4 h-4" />
           </div>
         </div>
 
         {/* KPI Card 6: Suspended / Rejected */}
         <div 
           onClick={() => handleApplyFilter("availability", role === "admin" ? "archived" : "rejected")}
-          className="p-3 border border-slate-200/85 dark:border-slate-800/85 bg-white dark:bg-[#162032] rounded-xl flex items-center justify-between shadow-sm relative group overflow-hidden cursor-pointer hover:border-rose-500/40 transition-all"
+          className="p-3 bg-[#0e172a] hover:bg-[#121e36] border border-slate-800 rounded-2xl flex items-center justify-between shadow-sm relative group overflow-hidden cursor-pointer transition-all"
         >
-          <div className="space-y-1">
-            <span className="text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider block">
+          <div className="space-y-1 min-w-0">
+            <span className="text-[10px] sm:text-[11px] font-medium text-rose-300 block truncate">
               {role === "expert" ? "Rejected" : "Suspended"}
             </span>
-            <span className="text-lg sm:text-xl font-black tracking-tight text-rose-500 dark:text-rose-400 leading-none block">
+            <span className="text-lg sm:text-2xl font-bold tracking-tight text-white leading-none block">
               {(stats.rejected || 0) + (stats.suspended || 0)}
             </span>
           </div>
-          <div className="p-1.5 rounded-lg bg-rose-500/10 text-rose-550 dark:bg-rose-500/15 dark:text-rose-455">
-            <AlertTriangle size={14} />
+          <div className="w-8 h-8 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center shrink-0">
+            <AlertTriangle className="w-4 h-4" />
           </div>
         </div>
       </div>
 
       {/* ── Centralized Expert Review Queue Banner (Admin Only) ─────── */}
       {role === "admin" && (
-        <div className="mb-4 p-3 rounded-2xl bg-gradient-to-r from-amber-500/10 via-indigo-500/10 to-transparent border border-amber-500/25 flex flex-wrap items-center justify-between gap-3 shadow-sm select-none">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/30 flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-black text-white">Centralized Expert Question Review Queue</span>
-                {(stats.expert_pending ?? stats.pending) > 0 ? (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-black">
-                    {stats.expert_pending ?? stats.pending} Awaiting Review
-                  </span>
-                ) : (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                    All Moderated
-                  </span>
-                )}
+        <>
+          {/* Desktop Banner */}
+          <div className="hidden sm:flex mb-4 p-4 rounded-2xl bg-gradient-to-r from-amber-950/60 via-[#3a200a]/80 to-amber-950/40 border border-amber-500/40 items-center justify-between shadow-md shadow-amber-950/30 relative overflow-hidden select-none">
+            <div className="flex items-center gap-3.5">
+              <div className="w-10 h-10 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-400 flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-5 h-5 text-amber-400" />
               </div>
-              <p className="text-[11px] text-slate-400">
-                Single centralized queue for all expert questions submitted via Single Entry, Bulk Entry, and Bulk Upload.
-              </p>
+              <div>
+                <div className="flex items-center gap-2.5">
+                  <span className="text-sm font-bold text-white">Centralized Expert Question Review Queue</span>
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-400 text-slate-950 shadow-xs">
+                    {(stats.expert_pending ?? stats.pending)} Awaiting Review
+                  </span>
+                </div>
+                <p className="text-xs text-amber-200/80 mt-0.5">
+                  Single centralized queue for all expert questions (Single Entry, Bulk Entry, and Bulk Upload).
+                </p>
+              </div>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setExpertQueueModalOpen(true)}
+              className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold flex items-center gap-1.5 shadow-md shadow-amber-500/20 transition-all cursor-pointer active:scale-95 shrink-0"
+            >
+              <span>Open Review Queue</span>
+              <ArrowRight className="w-3.5 h-3.5 stroke-[2.5]" />
+            </button>
           </div>
 
-          <button
-            type="button"
+          {/* Mobile Compact Banner */}
+          <div 
             onClick={() => setExpertQueueModalOpen(true)}
-            className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-md shadow-amber-500/20 transition-all cursor-pointer active:scale-95"
+            className="sm:hidden mb-3 p-3 rounded-2xl bg-gradient-to-r from-amber-950/70 via-[#3a200a]/80 to-amber-950/50 border border-amber-500/40 flex items-center justify-between shadow-md shadow-amber-950/20 cursor-pointer active:scale-[0.99] transition-all select-none"
           >
-            <span>Open Review Queue</span>
-            <ArrowRight size={13} />
-          </button>
-        </div>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-400 flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-4 h-4 text-amber-400" />
+              </div>
+              <div className="min-w-0">
+                <span className="text-xs font-bold text-white block truncate">Centralized Expert Review Queue</span>
+                <span className="inline-block mt-0.5 px-2 py-0.2 rounded-full text-[10px] font-bold bg-amber-400 text-slate-950">
+                  {(stats.expert_pending ?? stats.pending)} Awaiting Review
+                </span>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-amber-400 shrink-0 ml-2" />
+          </div>
+        </>
       )}
 
-      {/* 2. Top Toolbar */}
-      <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between pb-4 border-b border-border dark:border-slate-800/80 shrink-0">
+      {/* ── Tabs & Action Controls Row ── */}
+      <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between pb-3 shrink-0 w-full max-w-full min-w-0">
 
-        {/* Availability Filter Chips (Left) */}
-        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-1">
-          {[
-            { key: "all", label: "All" },
-            { key: "available", label: role === "expert" ? "Approved" : "Available" },
-            { key: "in_review", label: "In Review" },
-            { key: "revision_requested", label: "Needs Revision" },
-            ...(role === "expert" ? [{ key: "rejected", label: "Rejected" }] : []),
-            { key: "draft", label: "Drafts" },
-            ...(role === "admin" ? [{ key: "archived", label: "Archived" }] : [])
-          ].map(f => {
-            const isActive = (selectedFilters.availability || "all") === f.key;
-            return (
-              <button
-                key={f.key}
-                onClick={() => handleApplyFilter("availability", f.key)}
-                className={`px-3 py-1.5 rounded-xl text-xs border font-bold transition-all shrink-0 cursor-pointer ${isActive
-                    ? "bg-indigo-650 text-white shadow-md shadow-indigo-500/20 font-black border-indigo-650"
-                    : "bg-slate-100 dark:bg-slate-900 border-transparent text-slate-650 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800/80"
+        {/* Availability Filter Tabs (Left) */}
+        <div className="w-full sm:w-auto min-w-0 relative">
+          <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-1 touch-pan-x w-full">
+            {[
+              { key: "all", label: `All (${totalCount || stats.total})` },
+              { key: "available", label: `Available (${stats.approved})` },
+              { key: "in_review", label: `In Review (${role === "admin" ? (stats.expert_pending ?? stats.pending) : stats.pending})` },
+              { key: "revision_requested", label: `Needs Revision (${stats.revision_requested || 0})` },
+              ...(role === "expert" ? [{ key: "rejected", label: `Rejected (${stats.rejected || 0})` }] : []),
+              { key: "draft", label: `Drafts (${stats.draft || 0})` },
+              ...(role === "admin" ? [{ key: "archived", label: `Archived (${stats.suspended || 0})` }] : [])
+            ].map(f => {
+              const isActive = (selectedFilters.availability || "all") === f.key;
+              return (
+                <button
+                  key={f.key}
+                  type="button"
+                  onClick={() => handleApplyFilter("availability", f.key)}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all shrink-0 cursor-pointer ${
+                    isActive
+                      ? "bg-purple-600 text-white shadow-md shadow-purple-600/30 border border-purple-500/50"
+                      : "bg-[#131b2e] text-slate-400 hover:text-white border border-slate-800/80 hover:bg-slate-800"
                   }`}
-              >
-                {f.label}
-              </button>
-            );
-          })}
+                >
+                  {f.label}
+                </button>
+              );
+            })}
+          </div>
+          {/* Subtle mobile right edge fade cue to indicate horizontal scrollability */}
+          <div className="sm:hidden pointer-events-none absolute right-0 top-0 bottom-0 w-6 bg-gradient-to-l from-[#080d1a] to-transparent" />
         </div>
 
-        {/* Action Controls (Right) */}
-        <div className="flex flex-wrap items-center gap-1.5 w-full md:w-auto">
+        {/* Action Controls (Right, Desktop) */}
+        <div className="hidden sm:flex items-center gap-2 shrink-0">
           {/* Add Sub & Cat (Admin only) */}
           {role === "admin" && (
             <button
+              type="button"
               onClick={() => setActiveModal({ type: "add_sub_cat" })}
-              className="flex-1 md:flex-none bg-rose-550/10 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-500/35 px-3.5 py-2 rounded-xl font-bold text-[10px] sm:text-xs flex items-center justify-center gap-1.5 hover:bg-rose-100 dark:hover:bg-rose-500/20 transition-all shadow-sm h-9 active:scale-95 cursor-pointer"
+              className="bg-[#131b2e] hover:bg-slate-800 text-slate-200 border border-slate-700/60 px-3.5 py-2 rounded-xl font-semibold text-xs flex items-center justify-center gap-1.5 transition-all shadow-sm h-9 active:scale-95 cursor-pointer"
             >
-              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2v8M12 10a4 4 0 0 1-4 4H4M12 10a4 4 0 0 0 4 4h4M4 14v4M20 14v4" /></svg>
-              <span className="whitespace-nowrap">Add Sub & Cat</span>
+              <Plus className="w-3.5 h-3.5 text-slate-400" />
+              <span className="whitespace-nowrap">+ Add Sub &amp; Cat</span>
             </button>
           )}
-
-          {/* New Question */}
-          <button
-            onClick={() => setActiveModal({ type: "add", question: null })}
-            className="flex-1 md:flex-none bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-500/30 px-3.5 py-2 rounded-xl font-bold text-[10px] sm:text-xs flex items-center justify-center gap-1.5 hover:bg-blue-100 dark:hover:bg-blue-500/20 transition-all shadow-sm h-9 active:scale-95 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5 text-blue-500" />
-            <span className="whitespace-nowrap">New Question</span>
-          </button>
 
           {/* Expert Review Queue (Admin only) */}
           {role === "admin" && (
             <button
+              type="button"
               onClick={() => setExpertQueueModalOpen(true)}
-              className="flex-1 md:flex-none bg-amber-500/15 text-amber-400 border border-amber-500/35 px-3.5 py-2 rounded-xl font-bold text-[10px] sm:text-xs flex items-center justify-center gap-1.5 hover:bg-amber-500/25 transition-all shadow-sm h-9 active:scale-95 cursor-pointer"
+              className="bg-[#131b2e] hover:bg-slate-800 text-slate-200 border border-amber-500/40 px-3.5 py-2 rounded-xl font-semibold text-xs flex items-center justify-center gap-1.5 transition-all shadow-sm h-9 active:scale-95 cursor-pointer"
             >
-              <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
+              <Clock className="w-3.5 h-3.5 text-amber-400" />
               <span className="whitespace-nowrap">Expert Queue</span>
-              {(stats.expert_pending ?? stats.pending) > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-amber-500 text-black text-[9px] font-black">
-                  {stats.expert_pending ?? stats.pending}
-                </span>
-              )}
+              <span className="w-4 h-4 rounded-full bg-amber-400 text-slate-950 text-[10px] font-bold flex items-center justify-center">
+                {(stats.expert_pending ?? stats.pending)}
+              </span>
             </button>
           )}
 
           {/* Bulk Question Upload */}
           <button
+            type="button"
             onClick={() => setBulkUploadModalOpen(true)}
-            className="flex-1 md:flex-none bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-500/30 px-3.5 py-2 rounded-xl font-bold text-[10px] sm:text-xs flex items-center justify-center gap-1.5 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 transition-all shadow-sm h-9 active:scale-95 cursor-pointer"
+            className="bg-[#131b2e] hover:bg-slate-800 text-slate-200 border border-slate-700/60 px-3.5 py-2 rounded-xl font-semibold text-xs flex items-center justify-center gap-1.5 transition-all shadow-sm h-9 active:scale-95 cursor-pointer"
             title="Bulk Question Upload"
           >
-            <Upload className="w-3.5 h-3.5 text-indigo-500" />
-            <span className="whitespace-nowrap">Bulk Upload</span>
+            <Upload className="w-3.5 h-3.5 text-slate-400" />
+            <span className="whitespace-nowrap">↑ Bulk Upload</span>
           </button>
         </div>
       </div>
 
-      {/* 3. Search and Collapsible Filters Toggle */}
-      <div className="flex flex-wrap items-center gap-3 py-4">
+      {/* ── Search and Filter Toolbar (Full-width dark container) ── */}
+      <div className="bg-[#0e172a] border border-slate-800 rounded-2xl p-2 px-3 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 sm:gap-3 mb-4 select-none w-full max-w-full min-w-0">
 
-        {/* Search Input */}
-        <div className="relative flex-1 min-w-[240px]">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-          <input
-            type="text"
-            placeholder="Search questions by text or ID code..."
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setCurrentPage(1);
-            }}
-            className="w-full pl-10 pr-10 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-border dark:border-slate-800 rounded-xl placeholder:text-slate-400 focus:outline-none focus:border-indigo-500/80 focus:ring-2 focus:ring-indigo-500/10 text-foreground dark:text-slate-100 transition-all duration-150"
-          />
-          {searchQuery && (
+        {/* Search Row: Search Input + Mobile Filter Icon Button */}
+        <div className="flex items-center gap-2 w-full sm:flex-1 min-w-0">
+          <div className="relative flex-1 min-w-0">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+            <input
+              type="text"
+              placeholder={role === "admin" ? "Search by text, ID code..." : "Search questions by text..."}
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="w-full pl-10 pr-9 py-2 text-xs bg-transparent border-0 placeholder:text-slate-500 focus:outline-none text-slate-100 min-w-0"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 hover:bg-slate-800 rounded-full text-slate-400 hover:text-white cursor-pointer"
+                aria-label="Clear search"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Mobile Filter Toggle Button (Funnel icon matching Screenshot) */}
+          <button
+            type="button"
+            onClick={() => setFiltersExpanded(prev => !prev)}
+            aria-label="Toggle filters"
+            className={`sm:hidden w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border transition-all cursor-pointer ${
+              filtersExpanded || Object.keys(selectedFilters).length > 1
+                ? "bg-purple-600/20 border-purple-500/60 text-purple-300 shadow-sm"
+                : "bg-[#131b2e] border-slate-700/60 text-slate-300 hover:text-white"
+            }`}
+          >
+            <SlidersHorizontal className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Filter Controls (Right, Desktop) */}
+        <div className="hidden sm:flex items-center gap-2 shrink-0">
+          {/* Taxonomy dropdown toggle */}
+          <button
+            type="button"
+            onClick={() => setFiltersExpanded(!filtersExpanded)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+              filtersExpanded
+                ? "bg-purple-600/20 border-purple-500/50 text-purple-300"
+                : "bg-[#131b2e] border-slate-700/60 text-slate-300 hover:text-white"
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>Taxonomy</span>
+            <ChevronDown className={`w-3 h-3 text-slate-400 transition-transform ${filtersExpanded ? "rotate-180" : ""}`} />
+          </button>
+
+          {/* Type filter dropdown */}
+          <select
+            value={selectedFilters.question_type || ""}
+            onChange={(e) => handleApplyFilter("question_type", e.target.value)}
+            className="h-8 px-2.5 text-xs bg-[#131b2e] border border-slate-700/60 rounded-xl text-slate-300 hover:text-white focus:outline-none cursor-pointer"
+          >
+            <option value="">Type ▾</option>
+            <option value="single_choice">MCQ</option>
+            <option value="multiple_choice">Multi-Select</option>
+            <option value="true_false">True / False</option>
+          </select>
+
+          {/* Difficulty filter dropdown */}
+          <select
+            value={selectedFilters.difficulty_id || ""}
+            onChange={(e) => handleApplyFilter("difficulty_id", e.target.value)}
+            className="h-8 px-2.5 text-xs bg-[#131b2e] border border-slate-700/60 rounded-xl text-slate-300 hover:text-white focus:outline-none cursor-pointer"
+          >
+            <option value="">Difficulty ▾</option>
+            {metadata.difficulties.map(d => (
+              <option key={d.id} value={d.id}>{d.name}</option>
+            ))}
+          </select>
+
+          {/* Language filter dropdown */}
+          <select
+            value={selectedFilters.language_id || ""}
+            onChange={(e) => handleApplyFilter("language_id", e.target.value)}
+            className="h-8 px-2.5 text-xs bg-[#131b2e] border border-slate-700/60 rounded-xl text-slate-300 hover:text-white focus:outline-none cursor-pointer"
+          >
+            <option value="">Language ▾</option>
+            {metadata.languages.map(l => (
+              <option key={l.id} value={l.id}>{l.name}</option>
+            ))}
+          </select>
+
+          {/* View toggle (Grid / List) */}
+          <div className="flex items-center p-0.5 bg-[#131b2e] border border-slate-700/60 rounded-xl">
             <button
-              onClick={() => setSearchQuery("")}
-              className="absolute right-3.5 top-1/2 -translate-y-1/2 p-0.5 hover:bg-slate-200 dark:hover:bg-slate-800 rounded-full text-slate-400 hover:text-slate-650 transition-colors"
+              type="button"
+              onClick={() => setViewMode("grid")}
+              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                viewMode === "grid" ? "bg-purple-600 text-white" : "text-slate-400 hover:text-white"
+              }`}
+              title="Grid View"
             >
-              <X className="w-3.5 h-3.5" />
+              <LayoutGrid className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("list")}
+              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                viewMode === "list" ? "bg-purple-600 text-white" : "text-slate-400 hover:text-white"
+              }`}
+              title="List View"
+            >
+              <List className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Reset Filters Button */}
+          {(Object.keys(selectedFilters).length > 1 || searchQuery !== "" || categoryType !== "all") && (
+            <button
+              type="button"
+              onClick={handleClearFilters}
+              className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 border border-rose-500/20 rounded-xl transition-all cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset</span>
             </button>
           )}
         </div>
-
-        {/* Collapsible Filter Toggle */}
-        <button
-          onClick={() => setFiltersExpanded(!filtersExpanded)}
-          className={`flex items-center gap-2 px-4 py-2 border rounded-xl text-xs font-semibold cursor-pointer transition-all duration-200 ${filtersExpanded
-              ? "bg-slate-50 dark:bg-slate-900 border-indigo-500/50 text-indigo-550"
-              : "border-border dark:border-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-900/40 text-text-primary dark:text-slate-350"
-            }`}
-        >
-          <Filter className={`w-3.5 h-3.5 transition-transform ${filtersExpanded ? "rotate-18 hover:scale-110" : ""}`} />
-          Taxonomy
-          {filtersExpanded ? <ChevronUp className="w-3 h-3 ml-0.5" /> : <ChevronDown className="w-3 h-3 ml-0.5" />}
-        </button>
-
-        {/* Clear Filters Button */}
-        {(Object.keys(selectedFilters).length > 1 || searchQuery !== "" || categoryType !== "all") && (
-          <button
-            onClick={handleClearFilters}
-            className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-rose-500 hover:text-rose-600 hover:bg-rose-500/5 border border-rose-500/10 rounded-xl transition-all cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Reset Filters
-          </button>
-        )}
       </div>
 
       {/* 4. Collapsible Taxonomy Filter Section */}
@@ -885,6 +1068,20 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
                 </select>
               </div>
 
+              {/* Reset Filters in Expanded Panel */}
+              {(Object.keys(selectedFilters).length > 1 || searchQuery !== "" || categoryType !== "all") && (
+                <div className="sm:hidden flex items-end">
+                  <button
+                    type="button"
+                    onClick={handleClearFilters}
+                    className="w-full h-9 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-rose-400 hover:text-rose-300 bg-rose-500/10 border border-rose-500/30 transition-all cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset All Filters</span>
+                  </button>
+                </div>
+              )}
+
             </div>
           </motion.div>
         )}
@@ -945,8 +1142,8 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
             </p>
           </div>
         ) : (
-          /* High-Fidelity 140px Cards Grid (Replicating old stack layout) */
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          /* Cards Grid / List (Responsive 2-col desktop / 1-col mobile) */
+          <div className={viewMode === "grid" ? "grid grid-cols-1 lg:grid-cols-2 gap-3.5" : "flex flex-col gap-3"}>
             {questions.map((q, idx) => {
               const serialNo = "#" + String((currentPage - 1) * pageSize + idx + 1).padStart(3, "0");
               const isOwner = q.created_by === "system" || q.author_role === "You"; // for permissions
@@ -965,18 +1162,18 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
               return (
                 <div
                   key={q.id}
-                  className="group relative flex flex-col justify-between min-h-[155px] p-3.5 border border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0c1424] rounded-xl hover:border-indigo-500/50 hover:shadow-lg hover:shadow-indigo-500/5 transition-all duration-200 box-border select-text cursor-default"
+                  className="group relative flex flex-col justify-between min-h-[160px] p-4 border border-slate-800/90 hover:border-purple-500/40 bg-[#0e172a]/95 hover:bg-[#121e36] rounded-2xl shadow-sm transition-all duration-200 box-border select-text"
                 >
-                  {/* Card Header: Serial, Code, Type, Session Type, Audience, Subject, Language, Action Buttons */}
+                  {/* Card Header: Serial, Code, Type, Session Type, Subject, Language, Action Buttons */}
                   <div className="flex items-center justify-between gap-2 shrink-0">
                     <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                      <span className="text-[9px] font-black tracking-wider text-indigo-500 dark:text-indigo-300 bg-indigo-500/10 px-2 py-0.5 rounded border border-indigo-500/20 shrink-0">
+                      <span className="text-[10px] font-mono font-bold text-indigo-300 bg-indigo-950/80 px-2 py-0.5 rounded-md border border-indigo-700/40 shrink-0">
                         {serialNo}
                       </span>
 
                       {/* Question Code Badge */}
                       {q.question_code && (
-                        <span className="text-[8.5px] font-mono font-bold text-slate-400 dark:text-slate-400 px-1.5 py-0.5 rounded bg-black/20 border border-white/[0.05] shrink-0 hidden sm:inline">
+                        <span className="text-[9.5px] font-mono font-medium text-slate-300 px-2 py-0.5 rounded-md bg-slate-800/90 shrink-0">
                           {q.question_code}
                         </span>
                       )}
@@ -985,53 +1182,33 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
                       {getQuestionTypeBadge(q.question_type)}
 
                       {/* Session Type Badge */}
-                      <span className="px-1.5 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 text-[8.5px] font-bold border border-indigo-500/25 shrink-0 capitalize">
+                      <span className="px-2 py-0.5 rounded-md bg-purple-950/60 text-purple-300 text-[9px] font-bold border border-purple-800/40 shrink-0 capitalize">
                         {q.session_type === "mock" ? "Mock" : "Quiz"}
                       </span>
 
-                      {/* Content Format Badge */}
-                      {parsedStmt.image && parsedStmt.text ? (
-                        <span className="px-1.5 py-0.5 rounded-md bg-purple-500/15 text-purple-300 text-[8.5px] font-bold border border-purple-500/25 shrink-0 flex items-center gap-0.5">
-                          <Sparkles size={9} /> Mixed
-                        </span>
-                      ) : parsedStmt.image ? (
-                        <span className="px-1.5 py-0.5 rounded-md bg-sky-500/15 text-sky-300 text-[8.5px] font-bold border border-sky-500/25 shrink-0 flex items-center gap-0.5">
-                          <ImageIcon size={9} /> Image
-                        </span>
-                      ) : (
-                        <span className="px-1.5 py-0.5 rounded-md bg-white/[0.05] text-slate-400 text-[8.5px] font-bold border border-white/[0.08] shrink-0 flex items-center gap-0.5">
-                          <FileText size={9} /> Text
-                        </span>
-                      )}
-
-                      {/* Audience / Class / Exam badge */}
-                      {(q.class_name || q.exam_name || q.exam_category_name) && (
-                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 text-[8.5px] font-bold truncate max-w-[85px] border border-transparent dark:border-white/[0.06]">
-                          {q.class_name ? `Class ${q.class_name}` : (q.exam_name || q.exam_category_name)}
-                        </span>
-                      )}
-
+                      {/* Subject Name */}
                       {q.subject_name && (
-                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 text-[8.5px] font-bold truncate max-w-[85px] border border-transparent dark:border-white/[0.06]">
+                        <span className="px-2 py-0.5 rounded-md bg-slate-800/70 text-slate-300 text-[9px] font-medium truncate max-w-[95px] shrink-0">
                           {q.subject_name}
                         </span>
                       )}
 
+                      {/* Language */}
                       {q.language_name && (
-                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/[0.04] text-slate-500 dark:text-slate-400 text-[8.5px] shrink-0 font-semibold border border-transparent dark:border-white/[0.06]">
+                        <span className="px-2 py-0.5 rounded-md bg-slate-800/70 text-slate-400 text-[9px] font-medium shrink-0">
                           {q.language_name}
                         </span>
                       )}
                     </div>
 
-                    {/* Top-Right action options with hover emphasis and accessible labels */}
-                    <div className="flex items-center gap-1 shrink-0 opacity-90 sm:opacity-75 sm:group-hover:opacity-100 transition-opacity">
+                    {/* Top-Right action options */}
+                    <div className="flex items-center gap-1 shrink-0">
                       {/* View Details */}
                       <button
                         onClick={() => setActiveModal({ type: "view", question: q })}
                         title="View Details"
                         aria-label="View Details"
-                        className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.08] text-slate-400 hover:text-white transition-colors cursor-pointer"
+                        className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer"
                       >
                         <Eye className="w-3.5 h-3.5" />
                       </button>
@@ -1042,7 +1219,7 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
                           onClick={() => setActiveModal({ type: "edit", question: q })}
                           title="Edit Question"
                           aria-label="Edit Question"
-                          className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.08] text-slate-400 hover:text-indigo-400 transition-colors cursor-pointer"
+                          className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-purple-400 transition-colors cursor-pointer"
                         >
                           <Edit2 className="w-3.5 h-3.5" />
                         </button>
@@ -1054,7 +1231,7 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
                           onClick={() => setDeleteConfirmQId(q.id)}
                           title="Delete Question"
                           aria-label="Delete Question"
-                          className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.08] text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
+                          className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1062,41 +1239,41 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
                     </div>
                   </div>
 
-                  {/* Card Body: Question Statement (truncated) */}
-                  <div className="flex-1 my-1.5 overflow-hidden flex items-center gap-2.5 min-w-0">
+                  {/* Card Body: Thumbnail (if present) + Statement text */}
+                  <div className="flex-1 my-2.5 overflow-hidden flex items-center gap-3 min-w-0">
                     {parsedStmt.image && (
-                      <div className="shrink-0 w-11 h-11 rounded-lg border border-white/[0.08] bg-black/40 overflow-hidden flex items-center justify-center">
+                      <div className="shrink-0 w-14 h-11 rounded-lg border border-slate-700/80 bg-slate-900 overflow-hidden flex items-center justify-center">
                         <img
                           src={parsedStmt.image}
                           alt="Thumbnail"
-                          className="w-full h-full object-contain"
+                          className="w-full h-full object-cover"
                         />
                       </div>
                     )}
                     <p
                       onClick={() => setActiveModal({ type: "view", question: q })}
                       title="Click to view full statement details"
-                      className="text-[12px] font-semibold leading-normal text-slate-700 dark:text-slate-200 hover:text-indigo-500 dark:hover:text-indigo-400 cursor-pointer transition-colors line-clamp-2 flex-1 break-words select-text"
+                      className="text-xs sm:text-sm font-semibold leading-relaxed text-slate-100 hover:text-purple-300 cursor-pointer transition-colors line-clamp-2 flex-1 break-words select-text"
                     >
                       {parsedStmt.text || (parsedStmt.image ? "(Image Diagram Question)" : "(Question content)")}
                     </p>
                   </div>
 
-                  {/* Card Footer: Difficulty, status, author name & relative time */}
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-white/[0.06] mt-auto shrink-0 select-none">
-                    <div className="flex items-center gap-1.5">
-                      {getDifficultyBadge(q.difficulty_name || "Medium")}
+                  {/* Card Footer: Difficulty, Status, Author name & Date */}
+                  <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-slate-800/80 mt-auto shrink-0 select-none">
+                    <div className="flex items-center gap-2">
+                      {getDifficultyBadge(q.difficulty_name || "Easy")}
                       {getStatusBadge(q.status)}
                     </div>
 
                     {/* Author Metadata */}
-                    <div className="flex items-center gap-1 text-[9px] text-slate-400 dark:text-slate-500 min-w-0">
-                      <span className="font-bold text-slate-600 dark:text-slate-350 truncate max-w-[70px]">
-                        {q.author_name}
+                    <div className="flex items-center gap-1.5 text-xs text-slate-400 min-w-0">
+                      <span className="font-medium text-slate-300 truncate max-w-[90px]">
+                        {q.author_name || "System"}
                       </span>
                       <span>•</span>
                       <span>
-                        {new Date(q.created_at).toLocaleDateString()}
+                        {new Date(q.created_at).toLocaleDateString("en-GB")}
                       </span>
                     </div>
                   </div>
@@ -1108,9 +1285,9 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
         )}
       </div>
 
-      {/* 6. Pagination Footer */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-border dark:border-slate-800/80 shrink-0 select-none">
-        <span className="text-xs text-text-secondary dark:text-slate-400 font-medium">
+      {/* ── Pagination Footer ── */}
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-slate-800/80 shrink-0 select-none">
+        <span className="text-xs text-slate-400 font-medium">
           Showing {totalCount > 0 ? (currentPage - 1) * pageSize + 1 : 0}–{Math.min(currentPage * pageSize, totalCount)} of {totalCount} questions
         </span>
 
@@ -1118,35 +1295,60 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
           <button
             disabled={currentPage === 1 || isLoading}
             onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-            className="px-3 py-1.5 rounded-lg text-xs font-bold border border-border dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-900/40 text-text-primary dark:text-slate-350 disabled:opacity-40 cursor-pointer"
+            className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-[#131b2e] hover:bg-slate-800 text-slate-300 border border-slate-800 disabled:opacity-40 cursor-pointer transition-colors"
           >
-            Previous
+            &lt; Previous
           </button>
 
-          {Array.from({ length: Math.ceil(totalCount / pageSize) }, (_, i) => {
-            const pageNum = i + 1;
-            const isPageActive = currentPage === pageNum;
-            return (
-              <button
-                key={pageNum}
-                onClick={() => setCurrentPage(pageNum)}
-                disabled={isLoading}
-                className={`w-6 h-6 rounded-lg text-xs font-black flex items-center justify-center transition-all cursor-pointer ${isPageActive
-                    ? "bg-indigo-650 border border-indigo-600 text-white shadow-sm"
-                    : "border border-border/80 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-900/30 text-text-primary dark:text-slate-350"
+          {/* Page numbers */}
+          {(() => {
+            const totalPages = Math.ceil(totalCount / pageSize) || 1;
+            const pages: (number | string)[] = [];
+            if (totalPages <= 7) {
+              for (let i = 1; i <= totalPages; i++) pages.push(i);
+            } else {
+              if (currentPage <= 4) {
+                pages.push(1, 2, 3, 4, 5, "...", totalPages);
+              } else if (currentPage >= totalPages - 3) {
+                pages.push(1, "...", totalPages - 4, totalPages - 3, totalPages - 2, totalPages - 1, totalPages);
+              } else {
+                pages.push(1, "...", currentPage - 1, currentPage, currentPage + 1, "...", totalPages);
+              }
+            }
+
+            return pages.map((p, idx) => {
+              if (p === "...") {
+                return (
+                  <span key={`ellipsis-${idx}`} className="px-1 text-slate-500 text-xs">
+                    ...
+                  </span>
+                );
+              }
+              const pageNum = Number(p);
+              const isActive = currentPage === pageNum;
+              return (
+                <button
+                  key={pageNum}
+                  onClick={() => setCurrentPage(pageNum)}
+                  disabled={isLoading}
+                  className={`w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center transition-all cursor-pointer ${
+                    isActive
+                      ? "bg-purple-600 text-white shadow-md shadow-purple-600/40"
+                      : "text-slate-400 hover:text-white hover:bg-slate-800"
                   }`}
-              >
-                {pageNum}
-              </button>
-            );
-          })}
+                >
+                  {pageNum}
+                </button>
+              );
+            });
+          })()}
 
           <button
             disabled={currentPage >= Math.ceil(totalCount / pageSize) || isLoading}
             onClick={() => setCurrentPage(prev => prev + 1)}
-            className="px-3 py-1.5 rounded-lg text-xs font-bold border border-border dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-900/40 text-text-primary dark:text-slate-350 disabled:opacity-40 cursor-pointer"
+            className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-[#131b2e] hover:bg-slate-800 text-slate-300 border border-slate-800 disabled:opacity-40 cursor-pointer transition-colors"
           >
-            Next
+            Next &gt;
           </button>
         </div>
       </div>
@@ -1401,6 +1603,16 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
           role={role}
         />
       )}
+
+      {/* ── MOBILE COMPACT FLOATING ACTION MENU (SPEED-DIAL PATTERN) ── */}
+      <QuestionBankFloatingMenu
+        role={role}
+        onSelectSingle={() => setActiveModal({ type: "add", question: null })}
+        onSelectBulkUpload={() => setBulkUploadModalOpen(true)}
+        onSelectExpertQueue={() => setExpertQueueModalOpen(true)}
+        onSelectSubCategory={() => setActiveModal({ type: "add_sub_cat" })}
+        expertPendingCount={role === "admin" ? (stats.expert_pending ?? stats.pending) : 0}
+      />
 
     </div>
   );

@@ -97,11 +97,21 @@ export interface MockQuestionItem {
     id: string;
     question_code: string;
     statement: string;
+    statement_html?: string | null;
     question_type: string;
     marks: number;
     negative_marks: number;
+    status?: string;
+    explanation?: string | null;
     difficulty?: { name: string };
     language?: { name: string };
+    options?: Array<{
+      id: string;
+      option_text: string;
+      is_correct: boolean;
+      option_order: number;
+      option_image_url?: string | null;
+    }>;
   };
 }
 

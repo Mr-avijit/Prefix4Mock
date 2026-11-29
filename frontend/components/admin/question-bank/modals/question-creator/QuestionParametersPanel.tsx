@@ -211,15 +211,13 @@ export default function QuestionParametersPanel({
           </div>
         </div>
 
-        {canCollapse && (
-          <button
-            type="button"
-            onClick={toggleCollapse}
-            className="flex items-center gap-1 text-[9.5px] font-bold text-slate-400 hover:text-white px-2.5 py-1 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] transition-all cursor-pointer"
-          >
-            Collapse <ChevronUp size={12} />
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={toggleCollapse}
+          className="flex items-center gap-1 text-[9.5px] font-bold text-slate-400 hover:text-white px-2.5 py-1 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] transition-all cursor-pointer"
+        >
+          Collapse <ChevronUp size={12} className={collapsed ? "rotate-180" : ""} />
+        </button>
       </div>
 
       {/* ── GROUP A: ASSESSMENT CONFIGURATION ────────────────────────── */}
@@ -242,12 +240,15 @@ export default function QuestionParametersPanel({
               onClick={() => setSessionType("quiz")}
               className={`py-2 px-2 rounded-lg text-xs font-bold transition-all cursor-pointer flex flex-col items-center justify-center gap-0.5 ${
                 sessionType === "quiz"
-                  ? "bg-indigo-600 text-white shadow-md shadow-indigo-500/25 border border-indigo-400/40"
+                  ? "bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md shadow-purple-600/30 border border-purple-400/50"
                   : "text-slate-400 hover:text-white hover:bg-white/[0.04]"
               }`}
             >
-              <span className="tracking-wide">Quiz Session</span>
-              <span className="text-[7.5px] opacity-75 uppercase tracking-widest font-semibold">Self-paced practice</span>
+              <div className="flex items-center gap-1.5">
+                <FileQuestion className="w-3.5 h-3.5" />
+                <span className="tracking-wide">Quiz Session</span>
+              </div>
+              <span className="text-[7.5px] opacity-80 uppercase tracking-widest font-semibold">Self-paced practice</span>
             </button>
 
             <button
@@ -255,12 +256,15 @@ export default function QuestionParametersPanel({
               onClick={() => setSessionType("mock")}
               className={`py-2 px-2 rounded-lg text-xs font-bold transition-all cursor-pointer flex flex-col items-center justify-center gap-0.5 ${
                 sessionType === "mock"
-                  ? "bg-indigo-600 text-white shadow-md shadow-indigo-500/25 border border-indigo-400/40"
+                  ? "bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md shadow-purple-600/30 border border-purple-400/50"
                   : "text-slate-400 hover:text-white hover:bg-white/[0.04]"
               }`}
             >
-              <span className="tracking-wide">Mock Test</span>
-              <span className="text-[7.5px] opacity-75 uppercase tracking-widest font-semibold">Timed exam format</span>
+              <div className="flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5" />
+                <span className="tracking-wide">Mock Test</span>
+              </div>
+              <span className="text-[7.5px] opacity-80 uppercase tracking-widest font-semibold">Timed exam format</span>
             </button>
           </div>
         </div>
@@ -611,17 +615,15 @@ export default function QuestionParametersPanel({
       </div>
 
       {/* Done & Collapse action button */}
-      {canCollapse && (
-        <div className="pt-1">
-          <button
-            type="button"
-            onClick={toggleCollapse}
-            className="w-full h-9 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] text-slate-300 hover:text-white text-[11px] font-bold border border-white/[0.08] flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-          >
-            <Check size={13} className="text-emerald-400" /> Save & Collapse Parameters
-          </button>
-        </div>
-      )}
+      <div className="pt-1">
+        <button
+          type="button"
+          onClick={toggleCollapse}
+          className="w-full h-9 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] text-slate-300 hover:text-white text-[11px] font-bold border border-white/[0.08] flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-[0.99]"
+        >
+          <Check size={13} className="text-emerald-400" /> Save & Collapse Parameters
+        </button>
+      </div>
 
     </div>
   );
