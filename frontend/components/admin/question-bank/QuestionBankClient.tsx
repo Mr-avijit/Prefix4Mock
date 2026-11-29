@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import {
   BookOpen,
@@ -142,12 +142,16 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
 
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const fetchStats = async () => {
-    const res = await getQuestionStats();
-    if (res.success && res.stats) {
-      setStats(res.stats);
+  const fetchStats = useCallback(async () => {
+    try {
+      const res = await getQuestionStats();
+      if (res.success && res.stats) {
+        setStats(res.stats);
+      }
+    } catch (err) {
+      console.error("Failed to load question stats", err);
     }
-  };
+  }, []);
 
   // Reusable metadata refresh action
   const fetchMetadata = async () => {
@@ -173,11 +177,17 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
   useEffect(() => {
     fetchMetadata();
     fetchStats();
-  }, []);
+  }, [fetchStats]);
 
-  // Fetch questions
-  const fetchQuestions = async () => {
-    setIsLoading(true);
+  // Request sequence counter to drop stale/out-of-order network responses
+  const requestSeqRef = useRef(0);
+
+  // Fetch questions with optional silent mode (prevents loading skeleton flicker during targeted background updates)
+  const fetchQuestions = useCallback(async (options?: { silent?: boolean }) => {
+    const seq = ++requestSeqRef.current;
+    if (!options?.silent) {
+      setIsLoading(true);
+    }
     setIsError(false);
     try {
       const filters: QuestionFilter = {
@@ -196,6 +206,11 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
         filters
       });
 
+      // Discard response if a newer request has already been dispatched
+      if (seq !== requestSeqRef.current) {
+        return;
+      }
+
       if (res.success && res.questions) {
         setQuestions(res.questions);
         setTotalCount(res.totalCount);
@@ -204,16 +219,20 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
         toast.error(res.error || "Failed to fetch question bank.");
       }
     } catch (err) {
-      console.error(err);
-      setIsError(true);
+      if (seq === requestSeqRef.current) {
+        console.error(err);
+        setIsError(true);
+      }
     } finally {
-      setIsLoading(false);
+      if (seq === requestSeqRef.current && !options?.silent) {
+        setIsLoading(false);
+      }
     }
-  };
+  }, [debouncedSearch, selectedFilters, categoryType, currentPage, pageSize]);
 
   useEffect(() => {
     fetchQuestions();
-  }, [currentPage, pageSize, debouncedSearch, selectedFilters, categoryType]);
+  }, [fetchQuestions]);
 
   const handleClearFilters = () => {
     setSelectedFilters({ availability: "all" });
@@ -223,12 +242,56 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
   };
 
   const handleApplyFilter = (key: keyof QuestionFilter, value: any) => {
-    setSelectedFilters(prev => ({
-      ...prev,
-      [key]: value
-    }));
+    setSelectedFilters(prev => {
+      if (prev[key] === value) return prev;
+      return {
+        ...prev,
+        [key]: value
+      };
+    });
     setCurrentPage(1);
   };
+
+  // Targeted update handler when an Expert Question is moderated inside the Review Queue
+  const handleExpertQuestionUpdated = useCallback((details?: { questionIds: string[]; newStatus: QuestionStatus }) => {
+    // 1. Refresh queue counters and KPI statistics immediately
+    fetchStats();
+
+    // 2. Determine if any updated questions are in the currently visible main list
+    if (!details?.questionIds || details.questionIds.length === 0) {
+      return;
+    }
+
+    const hasAffectedVisible = questions.some(q => details.questionIds.includes(q.id));
+    if (!hasAffectedVisible) {
+      // The moderated questions are not currently on screen in the main list.
+      // Do not refetch or trigger loading flicker on the main list.
+      return;
+    }
+
+    // 3. Targeted in-place update for visible items to prevent any skeleton or loading flicker
+    setQuestions(prev => prev.map(q => {
+      if (details.questionIds.includes(q.id)) {
+        return {
+          ...q,
+          status: details.newStatus
+        };
+      }
+      return q;
+    }));
+
+    // 4. If current filter strictly excludes the new status, silently refetch in background
+    const avail = selectedFilters.availability;
+    const isExcluded =
+      (avail === "in_review" && details.newStatus !== "pending_review" && details.newStatus !== "draft") ||
+      (avail === "available" && details.newStatus !== "approved") ||
+      (avail === "revision_requested" && details.newStatus !== "revision_requested") ||
+      (avail === "rejected" && details.newStatus !== "rejected");
+
+    if (isExcluded) {
+      fetchQuestions({ silent: true });
+    }
+  }, [questions, selectedFilters.availability, fetchStats, fetchQuestions]);
 
   // --- CRUD ACTIONS ---
   const handleSaveQuestion = async (formData: any) => {
@@ -345,8 +408,10 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
       approved: "bg-emerald-500/10 text-emerald-500 border-emerald-500/20",
       pending_review: "bg-amber-500/10 text-amber-500 border-amber-500/20",
       rejected: "bg-rose-500/10 text-rose-500 border-rose-500/20",
+      revision_requested: "bg-purple-500/10 text-purple-400 border-purple-500/20",
       draft: "bg-indigo-500/10 text-indigo-500 border-indigo-500/20",
-      archived: "bg-slate-500/15 text-slate-400 border-slate-700/30"
+      archived: "bg-slate-500/15 text-slate-400 border-slate-700/30",
+      suspended: "bg-rose-500/10 text-rose-400 border-rose-500/20"
     };
 
     return (
@@ -477,7 +542,7 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
             if (role === "admin") {
               setExpertQueueModalOpen(true);
             } else {
-              handleApplyFilter("availability", "rejected");
+              handleApplyFilter("availability", "revision_requested");
             }
           }}
           className="p-3 border border-purple-500/25 dark:border-purple-500/25 bg-white dark:bg-[#162032] rounded-xl flex items-center justify-between shadow-sm relative group overflow-hidden cursor-pointer hover:border-purple-500/50 transition-all"
@@ -560,7 +625,8 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
             { key: "all", label: "All" },
             { key: "available", label: role === "expert" ? "Approved" : "Available" },
             { key: "in_review", label: "In Review" },
-            ...(role === "expert" ? [{ key: "rejected", label: "Needs Revision" }] : []),
+            { key: "revision_requested", label: "Needs Revision" },
+            ...(role === "expert" ? [{ key: "rejected", label: "Rejected" }] : []),
             { key: "draft", label: "Drafts" },
             ...(role === "admin" ? [{ key: "archived", label: "Archived" }] : [])
           ].map(f => {
@@ -861,7 +927,7 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
               Could not retrieve items from Supabase database. Try checking your credentials.
             </p>
             <Button
-              onClick={fetchQuestions}
+              onClick={() => fetchQuestions()}
               className="mt-4 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-xl cursor-pointer"
             >
               Retry
@@ -1316,15 +1382,8 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
       {expertQueueModalOpen && (
         <ExpertQueueReviewModal
           isOpen={expertQueueModalOpen}
-          onClose={() => {
-            setExpertQueueModalOpen(false);
-            fetchQuestions();
-            fetchStats();
-          }}
-          onQuestionUpdated={() => {
-            fetchQuestions();
-            fetchStats();
-          }}
+          onClose={() => setExpertQueueModalOpen(false)}
+          onQuestionUpdated={handleExpertQuestionUpdated}
           metadata={metadata}
         />
       )}

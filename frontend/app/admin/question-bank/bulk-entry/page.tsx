@@ -7,5 +7,5 @@ export const metadata: Metadata = {
 };
 
 export default function AdminBulkEntryPage() {
-  return <BulkEntryClient />;
+  return <BulkEntryClient role="admin" />;
 }

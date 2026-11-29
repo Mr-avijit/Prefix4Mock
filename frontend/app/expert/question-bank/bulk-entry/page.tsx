@@ -7,5 +7,5 @@ export const metadata: Metadata = {
 };
 
 export default function BulkEntryPage() {
-  return <BulkEntryClient />;
+  return <BulkEntryClient role="expert" />;
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import toast from "react-hot-toast";
 import {
@@ -38,7 +38,7 @@ import { getQuestionsList, updateQuestionStatus, updateMultipleQuestionsStatus }
 interface ExpertQueueReviewModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onQuestionUpdated?: () => void;
+  onQuestionUpdated?: (details?: { questionIds: string[]; newStatus: QuestionStatus }) => void;
   metadata?: {
     languages?: Array<{ id: string; name: string }>;
     difficulties?: Array<{ id: string; name: string }>;
@@ -61,11 +61,21 @@ export default function ExpertQueueReviewModal({
   // Filters & Search
   const [statusTab, setStatusTab] = useState<string>("pending_review");
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [sessionFilter, setSessionFilter] = useState<string>("all");
   const [difficultyFilter, setDifficultyFilter] = useState<string>("all");
   const [formatFilter, setFormatFilter] = useState<string>("all");
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 15;
+
+  // Debounce search input by 300ms to eliminate keystroke-by-keystroke API spam
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+      setCurrentPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   // Batch Selection
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -91,7 +101,11 @@ export default function ExpertQueueReviewModal({
     approved: 0
   });
 
-  const fetchQueueQuestions = async () => {
+  // Sequence counter to prevent out-of-order responses during rapid tab switching
+  const queueSeqRef = useRef(0);
+
+  const fetchQueueQuestions = useCallback(async () => {
+    const seq = ++queueSeqRef.current;
     setIsLoading(true);
     try {
       const filters: any = {
@@ -100,8 +114,8 @@ export default function ExpertQueueReviewModal({
       if (statusTab !== "all") {
         filters.availability = statusTab;
       }
-      if (searchQuery.trim()) {
-        filters.search = searchQuery.trim();
+      if (debouncedSearch.trim()) {
+        filters.search = debouncedSearch.trim();
       }
       if (sessionFilter !== "all") {
         filters.session_type = sessionFilter;
@@ -115,6 +129,11 @@ export default function ExpertQueueReviewModal({
         limit: pageSize,
         filters
       });
+
+      // Discard stale responses if a newer tab or filter request was issued
+      if (seq !== queueSeqRef.current) {
+        return;
+      }
 
       if (res.success && Array.isArray(res.questions)) {
         let list: Question[] = res.questions;
@@ -131,22 +150,26 @@ export default function ExpertQueueReviewModal({
         }
 
         setQuestions(list);
-        setTotalCount(res.totalCount || list.length);
+        setTotalCount(formatFilter !== "all" ? list.length : (res.totalCount || list.length));
       } else {
         toast.error(res.error || "Failed to load review queue questions.");
       }
     } catch {
-      toast.error("Error retrieving question review queue.");
+      if (seq === queueSeqRef.current) {
+        toast.error("Error retrieving question review queue.");
+      }
     } finally {
-      setIsLoading(false);
+      if (seq === queueSeqRef.current) {
+        setIsLoading(false);
+      }
     }
-  };
+  }, [statusTab, debouncedSearch, sessionFilter, difficultyFilter, formatFilter, currentPage]);
 
   useEffect(() => {
     if (isOpen) {
       fetchQueueQuestions();
     }
-  }, [isOpen, statusTab, searchQuery, sessionFilter, difficultyFilter, formatFilter, currentPage]);
+  }, [isOpen, fetchQueueQuestions]);
 
   if (!isOpen) return null;
 
@@ -189,7 +212,7 @@ export default function ExpertQueueReviewModal({
             : "Question rejected."
         );
         fetchQueueQuestions();
-        if (onQuestionUpdated) onQuestionUpdated();
+        if (onQuestionUpdated) onQuestionUpdated({ questionIds: [questionId], newStatus: status });
       } else {
         toast.error(res.error || "Action failed.");
       }
@@ -212,7 +235,7 @@ export default function ExpertQueueReviewModal({
         toast.success(`Successfully updated ${ids.length} questions to ${status.replace("_", " ")}.`);
         setSelectedIds(new Set());
         fetchQueueQuestions();
-        if (onQuestionUpdated) onQuestionUpdated();
+        if (onQuestionUpdated) onQuestionUpdated({ questionIds: ids, newStatus: status });
       } else {
         toast.error(res.error || "Batch action failed.");
       }

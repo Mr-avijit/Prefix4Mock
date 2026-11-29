@@ -19,15 +19,15 @@ import {
   HelpCircle,
   FileText
 } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import toast from "react-hot-toast";
 
 // ─── Reuse the exact same sub-components as Create Question modal ────────────
 import QuestionParametersPanel from "@/components/admin/question-bank/modals/question-creator/QuestionParametersPanel";
 import QuestionContentWorkspace from "@/components/admin/question-bank/modals/question-creator/QuestionContentWorkspace";
 
-// ─── Reuse the same metadata fetch as QuestionBankClient ────────────────────
-import { getQuestionMetadata } from "@/lib/actions/question";
+// ─── Reuse the same actions as QuestionBankClient ────────────────────
+import { getQuestionMetadata, bulkCreateQuestions } from "@/lib/actions/question";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type ContentMode = "text" | "image" | "mixed";
@@ -142,10 +142,16 @@ function DraftCard({ draft, index, onRemove, onEdit, onView, isEditing }: DraftC
 }
 
 // ─── Main Component ───────────────────────────────────────────────────────────
-export default function BulkEntryClient() {
+interface BulkEntryClientProps {
+  role?: "admin" | "expert";
+}
+
+export default function BulkEntryClient({ role: initialRole }: BulkEntryClientProps = {}) {
   const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
-  const backUrl = searchParams?.get("from") ?? "/admin/questions";
+  const role = initialRole || (pathname?.includes("/admin") ? "admin" : "expert");
+  const backUrl = searchParams?.get("from") ?? (role === "expert" ? "/expert/questions" : "/admin/questions");
 
   // ── Form state (mirrors QuestionModal exactly) ────────────────────────────
   const [languageId, setLanguageId] = useState("");
@@ -381,15 +387,89 @@ export default function BulkEntryClient() {
 
   // ── Submit all to DB ─────────────────────────────────────────────────────
   const handleSubmitAll = async () => {
-    if (queue.length === 0) { toast.error("Queue is empty."); return; }
+    if (queue.length === 0) {
+      toast.error("Queue is empty.");
+      return;
+    }
+
+    // Validate that all questions in queue have mandatory parameters and content
+    const unreadyIdx = queue.findIndex(q => {
+      const hasStatement = (q.contentMode === "image" ? !!q.questionImage : !!q.questionText.trim()) || !!q.questionImage;
+      const allOptionsValid = q.options.length === 4 && q.options.every(o => o.option_text.trim() || o.option_image_url);
+      const hasCorrect = q.options.some(o => o.is_correct);
+      const hasLanguage = !!q.languageId;
+      const hasTarget = q.audience === "student" ? (!!q.classId && !!q.subjectId) : (!!q.examCategoryId && !!q.examSubjectId);
+      return !hasStatement || !allOptionsValid || !hasCorrect || !hasLanguage || !hasTarget;
+    });
+
+    if (unreadyIdx !== -1) {
+      toast.error(`Question #${unreadyIdx + 1} is incomplete. Please check required parameters and options.`);
+      return;
+    }
+
     setIsSubmitting(true);
     try {
-      // TODO: wire to real bulk-submit API action
-      await new Promise(r => setTimeout(r, 1800));
-      toast.success(`${queue.length} question${queue.length > 1 ? "s" : ""} submitted for review!`);
-      setQueue([]);
-    } catch {
-      toast.error("Submission failed. Please try again.");
+      const payloadQuestions = queue.map(q => {
+        let serializedStatement: string;
+        if (q.contentMode === "image") {
+          serializedStatement = JSON.stringify({ text: "", image: q.questionImage || "" });
+        } else if (q.contentMode === "mixed") {
+          serializedStatement = JSON.stringify({ text: q.questionText.trim(), image: q.questionImage || "" });
+        } else {
+          serializedStatement = q.questionText.trim();
+        }
+
+        let serializedExplanation: string | undefined = undefined;
+        if (q.contentMode === "image" && q.explanationImage) {
+          serializedExplanation = JSON.stringify({ text: "", image: q.explanationImage });
+        } else if (q.contentMode === "mixed" && (q.explanationText || q.explanationImage)) {
+          serializedExplanation = JSON.stringify({ text: q.explanationText.trim(), image: q.explanationImage || "" });
+        } else if (q.explanationText.trim()) {
+          serializedExplanation = q.explanationText.trim();
+        }
+
+        return {
+          question_type: "single_choice",
+          statement: serializedStatement,
+          image_url: q.questionImage || undefined,
+          explanation: serializedExplanation,
+          language_id: q.languageId,
+          difficulty_id: q.difficultyId || undefined,
+          marks: q.marks,
+          negative_marks: q.negativeMarks,
+          audience: q.audience,
+          class_id: q.audience === "student" ? q.classId : null,
+          subject_id: q.audience === "student" ? q.subjectId : q.examSubjectId,
+          exam_category_id: q.audience === "aspirant" ? q.examCategoryId : null,
+          options: q.options.map(o => ({
+            option_key: o.option_key,
+            option_text: (q.contentMode === "text" || q.contentMode === "mixed") ? o.option_text.trim() : "",
+            option_image_url: (q.contentMode === "image" || q.contentMode === "mixed") ? o.option_image_url : null,
+            is_correct: o.is_correct,
+            sort_order: o.sort_order
+          }))
+        };
+      });
+
+      const res = await bulkCreateQuestions({
+        questions: payloadQuestions,
+        autoApprove: role === "admin",
+        source: "bulk_entry"
+      });
+
+      if (res.success) {
+        toast.success(
+          role === "admin"
+            ? `Successfully created ${res.imported ?? queue.length} question(s)!`
+            : `${res.imported ?? queue.length} question(s) submitted for Admin review!`
+        );
+        setQueue([]);
+        router.push(backUrl);
+      } else {
+        toast.error(res.error || "Failed to submit questions.");
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Submission failed. Please try again.");
     } finally {
       setIsSubmitting(false);
     }

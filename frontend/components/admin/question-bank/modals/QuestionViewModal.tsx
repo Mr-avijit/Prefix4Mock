@@ -183,6 +183,21 @@ export default function QuestionViewModal({
             </div>
           )}
 
+          {/* Revision Requested Alert Banner */}
+          {question.status === "revision_requested" && (
+            <div className="p-4 border border-purple-500/25 bg-purple-500/10 rounded-xl flex items-start gap-3">
+              <AlertCircle className="w-5 h-5 text-purple-400 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <span className="text-xs font-black text-purple-400 block uppercase tracking-wider">
+                  Revision Requested by Moderator
+                </span>
+                <p className="text-xs text-purple-200 leading-relaxed font-semibold">
+                  {question.rejection_reason || (question.reviews && question.reviews.find(r => r.action === "revision_requested")?.comment) || "Author requested to revise and update question content."}
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Target Audience & Subject Banner */}
           <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] text-xs">
             <span className="text-slate-400 flex items-center gap-1.5">
