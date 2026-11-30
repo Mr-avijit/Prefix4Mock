@@ -51,6 +51,7 @@ export async function verifyAdminAuthorization(
       });
 
       if (adminProfile) {
+        req.user.adminProfile = adminProfile;
         return next();
       }
 

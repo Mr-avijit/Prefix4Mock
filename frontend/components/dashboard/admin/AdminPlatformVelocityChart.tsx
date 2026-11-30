@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { TrendingUp, Users, GraduationCap, Calendar, BarChart2 } from "lucide-react";
+import { BarChart2, TrendingUp } from "lucide-react";
 
 interface GrowthPoint {
   name: string;
@@ -23,20 +23,20 @@ export default function AdminPlatformVelocityChart({
   const [metricFilter, setMetricFilter] = useState<"all" | "experts" | "aspirants">("all");
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
-  // SVG dimensions
-  const svgW = 680;
-  const svgH = 220;
-  const padL = 40;
-  const padR = 20;
+  // SVG coordinate dimensions
+  const svgW = 720;
+  const svgH = 240;
+  const padL = 36;
+  const padR = 24;
   const padT = 20;
-  const padB = 35;
+  const padB = 36;
 
   const chartW = svgW - padL - padR;
   const chartH = svgH - padT - padB;
 
-  // Compute maximum metric value
+  // Maximum metric value for scaling
   const maxVal = Math.max(
-    10,
+    5,
     ...growthData.map((d) => {
       if (metricFilter === "experts") return d.Experts;
       if (metricFilter === "aspirants") return d.Aspirants;
@@ -44,7 +44,7 @@ export default function AdminPlatformVelocityChart({
     })
   );
 
-  // Calculate points
+  // Compute coordinate points
   const pointsExperts = growthData.map((d, i) => {
     const x = padL + (i / Math.max(1, growthData.length - 1)) * chartW;
     const y = padT + chartH - (d.Experts / maxVal) * chartH;
@@ -57,62 +57,66 @@ export default function AdminPlatformVelocityChart({
     return { x, y, value: d.Aspirants, name: d.name };
   });
 
-  const pathExpr =
+  const pathExperts =
     pointsExperts.length > 0
       ? `M ${pointsExperts[0].x} ${pointsExperts[0].y} ` +
         pointsExperts.slice(1).map((p) => `L ${p.x} ${p.y}`).join(" ")
       : "";
 
-  const pathAsp =
+  const pathAspirants =
     pointsAspirants.length > 0
       ? `M ${pointsAspirants[0].x} ${pointsAspirants[0].y} ` +
         pointsAspirants.slice(1).map((p) => `L ${p.x} ${p.y}`).join(" ")
       : "";
 
-  const areaExpr =
+  const areaExperts =
     pointsExperts.length > 0
-      ? `${pathExpr} L ${pointsExperts[pointsExperts.length - 1].x} ${padT + chartH} L ${pointsExperts[0].x} ${padT + chartH} Z`
+      ? `${pathExperts} L ${pointsExperts[pointsExperts.length - 1].x} ${padT + chartH} L ${pointsExperts[0].x} ${padT + chartH} Z`
       : "";
 
-  const areaAsp =
+  const areaAspirants =
     pointsAspirants.length > 0
-      ? `${pathAsp} L ${pointsAspirants[pointsAspirants.length - 1].x} ${padT + chartH} L ${pointsAspirants[0].x} ${padT + chartH} Z`
+      ? `${pathAspirants} L ${pointsAspirants[pointsAspirants.length - 1].x} ${padT + chartH} L ${pointsAspirants[0].x} ${padT + chartH} Z`
       : "";
 
   // Summary rollups for period
   const totalExpertsInPeriod = growthData.reduce((acc, curr) => acc + curr.Experts, 0);
   const totalAspirantsInPeriod = growthData.reduce((acc, curr) => acc + curr.Aspirants, 0);
   const totalRegistrations = totalExpertsInPeriod + totalAspirantsInPeriod;
-  const dailyAverage = growthData.length > 0 ? (totalRegistrations / growthData.length).toFixed(1) : "0";
+  const dailyAverage =
+    growthData.length > 0 ? (totalRegistrations / growthData.length).toFixed(1) : "0";
+
+  // Dynamic step for X-axis labels to avoid crowding on 30d and 90d
+  const labelInterval = growthData.length > 35 ? 7 : growthData.length > 14 ? 3 : 1;
 
   return (
-    <div className="p-5 rounded-xl border border-border bg-card/90 dark:bg-card/60 shadow-xs flex flex-col justify-between h-[360px]">
-      {/* Header and Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border/60">
+    <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#0d1527] shadow-xs flex flex-col justify-between min-h-[380px]">
+      {/* Header and Filter Controls */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800/80">
         <div>
           <div className="flex items-center gap-2">
-            <h2 className="text-sm font-bold text-slate-900 dark:text-white tracking-wide">
-              Platform Registration Velocity
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Registration Velocity
             </h2>
-            <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
-              {growthData.length} Days Sampled
+            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-[#10192e] text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-800">
+              {growthData.length} Days
             </span>
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Cohort onboarding rate across academic stakeholders
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Cohort onboarding rate across educators and aspirants
           </p>
         </div>
 
-        {/* Metric Filter Tabs */}
+        {/* Series Filter Tabs */}
         <div className="flex items-center gap-2">
-          <div className="inline-flex p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-border text-[11px] font-semibold">
+          <div className="inline-flex p-0.5 rounded-lg bg-slate-100 dark:bg-[#10192e] border border-slate-200 dark:border-slate-800 text-[11px] font-medium">
             <button
               type="button"
               onClick={() => setMetricFilter("all")}
               className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
                 metricFilter === "all"
-                  ? "bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs"
-                  : "text-slate-500 hover:text-slate-800 dark:hover:text-white"
+                  ? "bg-white dark:bg-[#0d1527] text-blue-600 dark:text-blue-400 font-semibold shadow-xs"
+                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
               }`}
             >
               Combined
@@ -122,11 +126,11 @@ export default function AdminPlatformVelocityChart({
               onClick={() => setMetricFilter("experts")}
               className={`px-2.5 py-1 rounded-md transition-all cursor-pointer flex items-center gap-1.5 ${
                 metricFilter === "experts"
-                  ? "bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs"
-                  : "text-slate-500 hover:text-slate-800 dark:hover:text-white"
+                  ? "bg-white dark:bg-[#0d1527] text-blue-600 dark:text-blue-400 font-semibold shadow-xs"
+                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
               }`}
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
+              <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400" />
               Experts
             </button>
             <button
@@ -134,40 +138,40 @@ export default function AdminPlatformVelocityChart({
               onClick={() => setMetricFilter("aspirants")}
               className={`px-2.5 py-1 rounded-md transition-all cursor-pointer flex items-center gap-1.5 ${
                 metricFilter === "aspirants"
-                  ? "bg-white dark:bg-slate-900 text-sky-600 dark:text-sky-400 shadow-xs"
-                  : "text-slate-500 hover:text-slate-800 dark:hover:text-white"
+                  ? "bg-white dark:bg-[#0d1527] text-slate-900 dark:text-slate-100 font-semibold shadow-xs"
+                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
               }`}
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-sky-500" />
+              <span className="w-1.5 h-1.5 rounded-full bg-slate-400 dark:bg-slate-500" />
               Aspirants
             </button>
           </div>
         </div>
       </div>
 
-      {/* Metric summary pills */}
-      <div className="grid grid-cols-3 gap-2 py-2">
-        <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900/40 border border-slate-100 dark:border-slate-800/40 text-left">
-          <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400 block truncate">
+      {/* Summary KPI Strip */}
+      <div className="grid grid-cols-3 gap-3 py-3">
+        <div className="p-3 rounded-lg bg-slate-50 dark:bg-[#10192e] border border-slate-200/80 dark:border-slate-800/80">
+          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">
             Period Total
           </span>
-          <span className="text-sm font-extrabold text-slate-900 dark:text-white">
+          <span className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 tabular-nums">
             {totalRegistrations} users
           </span>
         </div>
-        <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900/40 border border-slate-100 dark:border-slate-800/40 text-left">
-          <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400 block truncate">
+        <div className="p-3 rounded-lg bg-slate-50 dark:bg-[#10192e] border border-slate-200/80 dark:border-slate-800/80">
+          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">
             Daily Average
           </span>
-          <span className="text-sm font-extrabold text-indigo-600 dark:text-indigo-400">
+          <span className="text-base sm:text-lg font-bold text-blue-600 dark:text-blue-400 tabular-nums">
             {dailyAverage} / day
           </span>
         </div>
-        <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900/40 border border-slate-100 dark:border-slate-800/40 text-left">
-          <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400 block truncate">
-            Ratio (Asp / Exp)
+        <div className="p-3 rounded-lg bg-slate-50 dark:bg-[#10192e] border border-slate-200/80 dark:border-slate-800/80">
+          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">
+            Ratio (Asp : Exp)
           </span>
-          <span className="text-sm font-extrabold text-sky-600 dark:text-sky-400">
+          <span className="text-base sm:text-lg font-bold text-slate-800 dark:text-slate-200 tabular-nums">
             {totalExpertsInPeriod > 0
               ? `${(totalAspirantsInPeriod / totalExpertsInPeriod).toFixed(1)} : 1`
               : `${totalAspirantsInPeriod} : 0`}
@@ -175,12 +179,12 @@ export default function AdminPlatformVelocityChart({
         </div>
       </div>
 
-      {/* SVG Chart Container */}
-      <div className="flex-1 relative w-full min-h-0 pt-2">
+      {/* SVG Precision Chart Area */}
+      <div className="flex-1 relative w-full min-h-[200px] pt-2">
         {growthData.length === 0 ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center text-xs text-slate-500">
             <BarChart2 className="w-8 h-8 text-slate-400 mb-1" />
-            <span>No velocity telemetry available for this window.</span>
+            <span>No velocity telemetry available for this window</span>
           </div>
         ) : (
           <>
@@ -191,34 +195,35 @@ export default function AdminPlatformVelocityChart({
             >
               <defs>
                 <linearGradient id="expVelocityGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#6366F1" stopOpacity="0.28" />
-                  <stop offset="100%" stopColor="#6366F1" stopOpacity="0.00" />
+                  <stop offset="0%" stopColor="#2563eb" stopOpacity="0.22" />
+                  <stop offset="100%" stopColor="#2563eb" stopOpacity="0.00" />
                 </linearGradient>
                 <linearGradient id="aspVelocityGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#0284c7" stopOpacity="0.25" />
-                  <stop offset="100%" stopColor="#0284c7" stopOpacity="0.00" />
+                  <stop offset="0%" stopColor="#64748b" stopOpacity="0.18" />
+                  <stop offset="100%" stopColor="#64748b" stopOpacity="0.00" />
                 </linearGradient>
               </defs>
 
-              {/* Horizontal Grid lines */}
+              {/* Muted Horizontal Grid Lines with mono labels */}
               {Array.from({ length: 5 }).map((_, idx) => {
                 const y = padT + (idx / 4) * chartH;
                 const val = Math.round(maxVal - (idx / 4) * maxVal);
                 return (
-                  <g key={idx} className="opacity-40">
+                  <g key={idx}>
                     <line
                       x1={padL}
                       y1={y}
                       x2={svgW - padR}
                       y2={y}
                       stroke="currentColor"
-                      className="text-slate-200/80 dark:text-slate-800/40"
-                      strokeDasharray="4 4"
+                      className="text-slate-200 dark:text-slate-800"
+                      strokeDasharray="3 3"
+                      strokeWidth="1"
                     />
                     <text
                       x={padL - 8}
                       y={y + 3.5}
-                      className="text-[9px] font-bold text-slate-400 dark:text-slate-500 text-right fill-slate-400 dark:fill-slate-500"
+                      className="font-mono text-[10px] text-slate-400 dark:text-slate-500 text-right fill-slate-400 dark:fill-slate-500"
                       textAnchor="end"
                     >
                       {val}
@@ -227,37 +232,37 @@ export default function AdminPlatformVelocityChart({
                 );
               })}
 
-              {/* Shading below lines */}
+              {/* Area Fills */}
               {(metricFilter === "all" || metricFilter === "experts") && (
-                <path d={areaExpr} fill="url(#expVelocityGrad)" />
+                <path d={areaExperts} fill="url(#expVelocityGrad)" />
               )}
               {(metricFilter === "all" || metricFilter === "aspirants") && (
-                <path d={areaAsp} fill="url(#aspVelocityGrad)" />
+                <path d={areaAspirants} fill="url(#aspVelocityGrad)" />
               )}
 
               {/* Stroke Lines */}
-              {(metricFilter === "all" || metricFilter === "experts") && (
+              {(metricFilter === "all" || metricFilter === "aspirants") && (
                 <path
-                  d={pathExpr}
+                  d={pathAspirants}
                   fill="none"
-                  stroke="#6366F1"
-                  strokeWidth="2.5"
+                  stroke="#64748b"
+                  strokeWidth="2"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
               )}
-              {(metricFilter === "all" || metricFilter === "aspirants") && (
+              {(metricFilter === "all" || metricFilter === "experts") && (
                 <path
-                  d={pathAsp}
+                  d={pathExperts}
                   fill="none"
-                  stroke="#0284c7"
+                  stroke="#2563eb"
                   strokeWidth="2.5"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
               )}
 
-              {/* Crosshair on hover */}
+              {/* Vertical Crosshair Line */}
               {hoveredIdx !== null && pointsExperts[hoveredIdx] && (
                 <line
                   x1={pointsExperts[hoveredIdx].x}
@@ -266,96 +271,101 @@ export default function AdminPlatformVelocityChart({
                   y2={padT + chartH}
                   stroke="currentColor"
                   className="text-slate-300 dark:text-slate-700"
-                  strokeWidth="1.5"
+                  strokeWidth="1"
                   strokeDasharray="2 2"
                 />
               )}
 
-              {/* Data points & hover triggers */}
-              {pointsExperts.map((p, idx) => (
-                <g key={idx}>
-                  {/* Invisible wide hover bar */}
-                  <rect
-                    x={p.x - 20}
-                    y={padT}
-                    width={40}
-                    height={chartH + padB}
-                    fill="transparent"
-                    className="cursor-pointer"
-                    onMouseEnter={() => setHoveredIdx(idx)}
-                    onMouseLeave={() => setHoveredIdx(null)}
-                  />
-
-                  {/* Experts dot */}
-                  {(metricFilter === "all" || metricFilter === "experts") && (
-                    <circle
-                      cx={p.x}
-                      cy={p.y}
-                      r={hoveredIdx === idx ? 5 : 3}
-                      fill="#6366F1"
-                      stroke="#ffffff"
-                      strokeWidth="1.5"
-                      className="transition-all"
+              {/* Data points and hover zones */}
+              {pointsExperts.map((p, idx) => {
+                const showLabel = idx % labelInterval === 0 || idx === pointsExperts.length - 1;
+                return (
+                  <g key={idx}>
+                    {/* Hover hitbox */}
+                    <rect
+                      x={p.x - 15}
+                      y={padT}
+                      width={30}
+                      height={chartH + padB}
+                      fill="transparent"
+                      className="cursor-pointer"
+                      onMouseEnter={() => setHoveredIdx(idx)}
+                      onMouseLeave={() => setHoveredIdx(null)}
                     />
-                  )}
 
-                  {/* Aspirants dot */}
-                  {(metricFilter === "all" || metricFilter === "aspirants") && (
-                    <circle
-                      cx={pointsAspirants[idx].x}
-                      cy={pointsAspirants[idx].y}
-                      r={hoveredIdx === idx ? 5 : 3}
-                      fill="#0284c7"
-                      stroke="#ffffff"
-                      strokeWidth="1.5"
-                      className="transition-all"
-                    />
-                  )}
+                    {/* Experts dot */}
+                    {(metricFilter === "all" || metricFilter === "experts") && (
+                      <circle
+                        cx={p.x}
+                        cy={p.y}
+                        r={hoveredIdx === idx ? 4.5 : 2.5}
+                        fill="#2563eb"
+                        stroke="#ffffff"
+                        strokeWidth="1.5"
+                        className="transition-all"
+                      />
+                    )}
 
-                  {/* X Axis Label */}
-                  <text
-                    x={p.x}
-                    y={padT + chartH + 16}
-                    className="text-[10px] font-bold text-slate-500 dark:text-slate-400 fill-slate-500 dark:fill-slate-400"
-                    textAnchor="middle"
-                  >
-                    {p.name}
-                  </text>
-                </g>
-              ))}
+                    {/* Aspirants dot */}
+                    {(metricFilter === "all" || metricFilter === "aspirants") && (
+                      <circle
+                        cx={pointsAspirants[idx].x}
+                        cy={pointsAspirants[idx].y}
+                        r={hoveredIdx === idx ? 4.5 : 2.5}
+                        fill="#64748b"
+                        stroke="#ffffff"
+                        strokeWidth="1.5"
+                        className="transition-all"
+                      />
+                    )}
+
+                    {/* X-Axis Day Label */}
+                    {showLabel && (
+                      <text
+                        x={p.x}
+                        y={padT + chartH + 18}
+                        className="font-mono text-[10px] text-slate-500 dark:text-slate-400 fill-slate-500 dark:fill-slate-400"
+                        textAnchor="middle"
+                      >
+                        {p.name}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
             </svg>
 
-            {/* Dynamic floating glass tooltip */}
+            {/* Interactive Tooltip Card */}
             {hoveredIdx !== null && pointsExperts[hoveredIdx] && (
               <div
-                className="absolute bg-slate-900/95 dark:bg-slate-950/95 border border-slate-700/80 p-2.5 rounded-lg text-[11px] text-white shadow-xl pointer-events-none backdrop-blur-md z-30 space-y-1"
+                className="absolute bg-slate-900 dark:bg-slate-950 border border-slate-700/80 p-3 rounded-lg text-xs text-white shadow-lg pointer-events-none z-30 space-y-1.5"
                 style={{
                   left: `${Math.min(
-                    75,
-                    Math.max(5, ((pointsExperts[hoveredIdx].x - padL) / chartW) * 85)
+                    70,
+                    Math.max(6, ((pointsExperts[hoveredIdx].x - padL) / chartW) * 85)
                   )}%`,
-                  top: "15px",
+                  top: "10px",
                 }}
               >
-                <div className="font-bold border-b border-slate-800 pb-1 text-slate-400 flex items-center justify-between gap-4">
+                <div className="font-semibold border-b border-slate-800 pb-1 text-slate-300 flex items-center justify-between gap-4">
                   <span>Day: {pointsExperts[hoveredIdx].name}</span>
-                  <span className="text-[10px] text-slate-300">
+                  <span className="font-mono text-[11px] text-slate-400">
                     Total: {pointsExperts[hoveredIdx].value + pointsAspirants[hoveredIdx].value}
                   </span>
                 </div>
-                <div className="flex items-center justify-between gap-3 text-indigo-300">
+                <div className="flex items-center justify-between gap-3 text-blue-300">
                   <span className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-indigo-500" />
+                    <span className="w-2 h-2 rounded-full bg-blue-500" />
                     Experts:
                   </span>
-                  <span className="font-extrabold">{pointsExperts[hoveredIdx].value}</span>
+                  <span className="font-mono font-bold">{pointsExperts[hoveredIdx].value}</span>
                 </div>
-                <div className="flex items-center justify-between gap-3 text-sky-300">
+                <div className="flex items-center justify-between gap-3 text-slate-300">
                   <span className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-sky-500" />
+                    <span className="w-2 h-2 rounded-full bg-slate-400" />
                     Aspirants:
                   </span>
-                  <span className="font-extrabold">{pointsAspirants[hoveredIdx].value}</span>
+                  <span className="font-mono font-bold">{pointsAspirants[hoveredIdx].value}</span>
                 </div>
               </div>
             )}

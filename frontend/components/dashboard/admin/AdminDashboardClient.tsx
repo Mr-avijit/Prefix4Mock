@@ -25,8 +25,10 @@ import AdminQuickActions from "./AdminQuickActions";
 interface AdminDashboardClientProps {
   initialStats: {
     totalUsers: number;
+    studentsCount?: number;
     expertsCount: number;
     aspirantsCount: number;
+    adminsCount?: number;
     totalQuestions: number;
     pendingApprovals: number;
     pendingExperts: number;
@@ -72,6 +74,22 @@ export default function AdminDashboardClient({
   const [isDownloadingReport, setIsDownloadingReport] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
 
+  // Dynamic window change
+  const handleDateRangeChange = async (newRange: "7d" | "30d" | "90d") => {
+    setDateRange(newRange);
+    try {
+      const summaryRes = await getAdminDashboardSummary(newRange);
+      if (summaryRes.success && summaryRes.stats) {
+        setStats(summaryRes.stats);
+        if (summaryRes.growthData) {
+          setGrowthData(summaryRes.growthData);
+        }
+      }
+    } catch (e) {
+      console.error("[AdminDashboardClient] Error changing window:", e);
+    }
+  };
+
   // Comprehensive data refresh
   const handleRefresh = useCallback(async (silent = false) => {
     setIsRefreshing(true);
@@ -79,7 +97,7 @@ export default function AdminDashboardClient({
 
     try {
       const [summaryRes, userStatsRes, healthRes, activityRes] = await Promise.all([
-        getAdminDashboardSummary(),
+        getAdminDashboardSummary(dateRange),
         getUserStats().catch(() => ({ success: false, stats: undefined })),
         getAdminSystemHealth().catch(() => null),
         getRecentAdminActivity().catch(() => ({ success: false, activities: [] })),
@@ -92,7 +110,7 @@ export default function AdminDashboardClient({
         }
       }
 
-      if (userStatsRes.success && userStatsRes.stats) {
+      if (userStatsRes?.success && userStatsRes.stats) {
         setUserDistribution(userStatsRes.stats);
       }
 
@@ -100,7 +118,7 @@ export default function AdminDashboardClient({
         setHealth(healthRes);
       }
 
-      if (activityRes.success && Array.isArray(activityRes.activities)) {
+      if (activityRes?.success && Array.isArray(activityRes.activities)) {
         setActivities(activityRes.activities);
       }
 
@@ -119,7 +137,7 @@ export default function AdminDashboardClient({
     } finally {
       setIsRefreshing(false);
     }
-  }, []);
+  }, [dateRange]);
 
   // CSV Report Generator
   const handleDownloadReport = async () => {
@@ -153,7 +171,6 @@ export default function AdminDashboardClient({
 
   // Periodic Auto-Sync & Visibility Refresh
   useEffect(() => {
-    // Periodic poll every 30 seconds
     const interval = setInterval(() => {
       handleRefresh(true);
     }, 30000);
@@ -170,11 +187,11 @@ export default function AdminDashboardClient({
   }, [handleRefresh]);
 
   return (
-    <div className="space-y-4 md:space-y-5 pb-8 animate-fade-in">
-      {/* ── SECTION A: Command Bar & Welcome Header ────────────────────── */}
+    <div className="space-y-4 md:space-y-5 pb-8">
+      {/* ── SECTION A: Command Bar & Header ────────────────────────────── */}
       <AdminCommandHeader
         dateRange={dateRange}
-        onDateRangeChange={setDateRange}
+        onDateRangeChange={handleDateRangeChange}
         isSyncActive={isSyncActive}
         isRefreshing={isRefreshing}
         onRefresh={() => handleRefresh(false)}
@@ -193,7 +210,7 @@ export default function AdminDashboardClient({
           <AdminPlatformVelocityChart
             growthData={growthData}
             dateRange={dateRange}
-            onDateRangeChange={setDateRange}
+            onDateRangeChange={handleDateRangeChange}
           />
         </div>
 

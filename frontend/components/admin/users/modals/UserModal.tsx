@@ -85,10 +85,10 @@ export default function UserModal({
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: 8 }}
         transition={{ duration: 0.2, ease: "easeOut" }}
-        className={`relative w-full ${widthClass} max-h-[calc(100vh-32px)] bg-white dark:bg-slate-950 border border-border dark:border-slate-800 rounded-2xl flex flex-col shadow-2xl z-10 overflow-hidden`}
+        className={`relative w-full ${widthClass} max-h-[calc(100vh-32px)] bg-white dark:bg-[#0d1527] border border-border dark:border-slate-800 rounded-2xl flex flex-col shadow-2xl z-10 overflow-hidden`}
       >
         {/* Header */}
-        <div className="flex items-start justify-between p-5 border-b border-border/80 dark:border-slate-800/80 shrink-0">
+        <div className="flex items-start justify-between p-5 border-b border-border/80 dark:border-slate-800 shrink-0">
           <div className="space-y-1">
             <h2 className="text-sm sm:text-base font-bold text-text-primary dark:text-white capitalize leading-tight">
               {title}
@@ -101,7 +101,7 @@ export default function UserModal({
           </div>
           <button
             onClick={handleCloseRequest}
-            className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer shrink-0"
+            className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-colors cursor-pointer shrink-0"
             aria-label="Close modal"
           >
             <X className="w-4 h-4" />

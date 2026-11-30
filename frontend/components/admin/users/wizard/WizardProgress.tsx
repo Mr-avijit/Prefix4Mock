@@ -28,9 +28,9 @@ export default function WizardProgress({ currentStep, totalSteps, steps }: Wizar
                 <div
                   className={`w-6 h-6 rounded-full flex items-center justify-center font-bold text-xs border transition-all duration-300 ${
                     isCompleted
-                      ? "bg-indigo-600 border-indigo-600 text-white shadow-sm"
+                      ? "bg-blue-600 border-blue-600 text-white shadow-sm"
                       : isActive
-                      ? "bg-indigo-600/10 border-indigo-500 text-indigo-600 dark:text-indigo-400 font-extrabold"
+                      ? "bg-blue-600/15 border-blue-500 text-blue-400 font-extrabold"
                       : "bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500"
                   }`}
                 >
@@ -40,7 +40,7 @@ export default function WizardProgress({ currentStep, totalSteps, steps }: Wizar
                 <span
                   className={`text-[10px] font-bold uppercase tracking-wider transition-colors duration-300 ${
                     isActive
-                      ? "text-indigo-600 dark:text-indigo-400"
+                      ? "text-blue-500 dark:text-blue-400"
                       : isCompleted
                       ? "text-text-primary dark:text-slate-300"
                       : "text-slate-400 dark:text-slate-500"
@@ -53,7 +53,7 @@ export default function WizardProgress({ currentStep, totalSteps, steps }: Wizar
               {!isLast && (
                 <div
                   className={`flex-1 h-0.5 mx-4 rounded-full transition-all duration-300 ${
-                    idx < activeIndex ? "bg-indigo-600" : "bg-slate-100 dark:bg-slate-900"
+                    idx < activeIndex ? "bg-blue-600" : "bg-slate-100 dark:bg-slate-900"
                   }`}
                 />
               )}
@@ -68,14 +68,14 @@ export default function WizardProgress({ currentStep, totalSteps, steps }: Wizar
           <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest leading-none">
             Step {currentStep} of {totalSteps}
           </span>
-          <span className="text-xs font-black text-indigo-600 dark:text-indigo-400 mt-1 capitalize">
+          <span className="text-xs font-black text-blue-500 dark:text-blue-400 mt-1 capitalize">
             {steps[activeIndex]}
           </span>
         </div>
         {/* Progress Bar indicator */}
         <div className="w-24 h-1.5 bg-slate-100 dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/30 rounded-full overflow-hidden shrink-0">
           <div
-            className="h-full bg-indigo-600 transition-all duration-300"
+            className="h-full bg-blue-600 transition-all duration-300"
             style={{ width: `${(currentStep / totalSteps) * 100}%` }}
           />
         </div>

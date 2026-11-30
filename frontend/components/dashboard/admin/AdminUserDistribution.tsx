@@ -2,12 +2,13 @@
 
 import React from "react";
 import Link from "next/link";
-import { Users, GraduationCap, User, Shield, ChevronRight } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import AnimatedNumber from "@/components/admin/mocks/analytics/AnimatedNumber";
 
 interface AdminUserDistributionProps {
   stats: {
     totalUsers: number;
+    studentsCount?: number;
     expertsCount: number;
     aspirantsCount: number;
   };
@@ -24,7 +25,10 @@ export default function AdminUserDistribution({
   stats,
   userDistribution,
 }: AdminUserDistributionProps) {
-  const studentsCount = userDistribution?.student ?? Math.max(0, stats.totalUsers - stats.expertsCount - stats.aspirantsCount);
+  const studentsCount =
+    stats.studentsCount ??
+    userDistribution?.student ??
+    Math.max(0, stats.totalUsers - stats.expertsCount - stats.aspirantsCount);
   const aspirantsCount = stats.aspirantsCount;
   const expertsCount = stats.expertsCount;
   const adminsCount = userDistribution?.admin ?? 1;
@@ -36,100 +40,102 @@ export default function AdminUserDistribution({
       label: "Students",
       count: studentsCount,
       percentage: Math.round((studentsCount / total) * 100),
-      color: "bg-emerald-500",
-      textColor: "text-emerald-500",
-      badgeClass: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20",
+      color: "bg-blue-600 dark:bg-blue-500",
       roleFilter: "student",
     },
     {
       label: "Aspirants",
       count: aspirantsCount,
       percentage: Math.round((aspirantsCount / total) * 100),
-      color: "bg-indigo-500",
-      textColor: "text-indigo-500",
-      badgeClass: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/20",
+      color: "bg-slate-500 dark:bg-slate-400",
       roleFilter: "aspirant",
     },
     {
       label: "Experts",
       count: expertsCount,
       percentage: Math.round((expertsCount / total) * 100),
-      color: "bg-sky-500",
-      textColor: "text-sky-500",
-      badgeClass: "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20",
+      color: "bg-emerald-600 dark:bg-emerald-500",
       roleFilter: "expert",
     },
     {
       label: "Admins",
       count: adminsCount,
       percentage: Math.max(1, Math.round((adminsCount / total) * 100)),
-      color: "bg-amber-500",
-      textColor: "text-amber-500",
-      badgeClass: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20",
+      color: "bg-amber-600 dark:bg-amber-500",
       roleFilter: "admin",
     },
   ];
 
   return (
-    <div className="p-4 rounded-xl border border-border bg-card/90 dark:bg-card/60 shadow-xs flex flex-col justify-between h-[280px]">
+    <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#0d1527] shadow-xs flex flex-col justify-between min-h-[320px]">
       {/* Header */}
-      <div className="flex items-center justify-between pb-2.5 border-b border-border/60">
+      <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800/80">
         <div>
           <div className="flex items-center gap-2">
-            <h2 className="text-sm font-bold text-slate-900 dark:text-white tracking-wide">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               User Distribution
             </h2>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-[#10192e] text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-800">
               Role Segments
             </span>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Cross-sectional breakdown of total registered accounts
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Cross-sectional breakdown of total registered cohort
           </p>
         </div>
 
         <Link
           href="/admin/users"
-          className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-0.5"
+          className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-0.5"
         >
-          Directory <ChevronRight className="w-3 h-3" />
+          Directory <ChevronRight className="w-3.5 h-3.5" />
         </Link>
       </div>
 
-      {/* Horizontal Bar Visualizer */}
-      <div className="space-y-3 py-1">
-        {categories.map((cat) => (
-          <div key={cat.label} className="space-y-1">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                <span className={`w-2 h-2 rounded-full ${cat.color}`} />
-                {cat.label}
-              </span>
+      {/* Segmented Stacked Ratio Bar */}
+      <div className="py-2 space-y-3">
+        <div className="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex">
+          {categories.map((cat) => (
+            <div
+              key={cat.label}
+              className={`h-full ${cat.color} transition-all duration-500`}
+              style={{ width: `${Math.max(1, cat.percentage)}%` }}
+              title={`${cat.label}: ${cat.count} (${cat.percentage}%)`}
+            />
+          ))}
+        </div>
+
+        {/* Detailed Breakdown Rows */}
+        <div className="space-y-2">
+          {categories.map((cat) => (
+            <Link
+              key={cat.label}
+              href={`/admin/users?role=${cat.roleFilter}`}
+              className="flex items-center justify-between p-2 rounded-lg hover:bg-slate-50 dark:hover:bg-[#10192e] transition-colors text-xs"
+            >
               <div className="flex items-center gap-2">
-                <span className="font-extrabold text-slate-900 dark:text-white">
+                <span className={`w-2 h-2 rounded-full ${cat.color}`} />
+                <span className="font-medium text-slate-700 dark:text-slate-300">
+                  {cat.label}
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="font-bold text-slate-900 dark:text-slate-100 tabular-nums font-mono">
                   <AnimatedNumber value={cat.count} />
                 </span>
-                <span className="text-[10px] font-bold text-slate-400 w-8 text-right">
+                <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 w-8 text-right">
                   {cat.percentage}%
                 </span>
               </div>
-            </div>
-
-            {/* Track and fill bar */}
-            <div className="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800/80 overflow-hidden relative">
-              <div
-                className={`h-full rounded-full ${cat.color} transition-all duration-700 ease-out`}
-                style={{ width: `${Math.min(100, Math.max(2, cat.percentage))}%` }}
-              />
-            </div>
-          </div>
-        ))}
+            </Link>
+          ))}
+        </div>
       </div>
 
       {/* Footer Summary */}
-      <div className="pt-2 border-t border-border/60 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-        <span>Active Platform Population</span>
-        <span className="font-bold text-slate-800 dark:text-slate-200">
+      <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+        <span>Active Cohort Population</span>
+        <span className="font-mono font-medium text-slate-900 dark:text-slate-100">
           <AnimatedNumber value={stats.totalUsers} /> Total Accounts
         </span>
       </div>

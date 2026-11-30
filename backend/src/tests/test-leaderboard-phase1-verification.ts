@@ -22,6 +22,8 @@ async function runPhase1Verification() {
   console.log("PREFIX4MOCK — LEADERBOARD REMEDIATION PHASE 1 VERIFICATION");
   console.log("===============================================================\n");
 
+  const adminCaller = { id: "f7167705-38e7-4c4e-ab0e-cba9441f55d6", role: "admin" };
+
   // --------------------------------------------------------------------------
   // TEST GROUP 1: RANKING CORRECTNESS (STUDENT)
   // --------------------------------------------------------------------------
@@ -34,7 +36,7 @@ async function runPhase1Verification() {
     sortBy: "rank",
     sortOrder: "ASC",
     filters: {},
-  });
+  }, adminCaller as any);
 
   assert(
     studentPage1.success === true && Array.isArray(studentPage1.rows) && studentPage1.rows.length > 0,
@@ -77,7 +79,7 @@ async function runPhase1Verification() {
     sortBy: "name",
     sortOrder: "ASC",
     filters: {},
-  });
+  }, adminCaller as any);
 
   const firstByName = studentSortedByName.rows?.[0];
   const day2InNameSort = studentSortedByName.rows?.find((s: any) => s.email === "day2_student@prefix4mock.com");
@@ -102,7 +104,7 @@ async function runPhase1Verification() {
     sortBy: "score",
     sortOrder: "DESC",
     filters: {},
-  });
+  }, adminCaller as any);
 
   const topScoreCandidate = studentSortedByScore.rows?.[0];
   assert(
@@ -124,7 +126,7 @@ async function runPhase1Verification() {
     sortBy: "rank",
     sortOrder: "ASC",
     filters: {},
-  });
+  }, adminCaller as any);
 
   const p2 = await RankingsService.getRankingsList({
     role: "student",
@@ -134,7 +136,7 @@ async function runPhase1Verification() {
     sortBy: "rank",
     sortOrder: "ASC",
     filters: {},
-  });
+  }, adminCaller as any);
 
   const p3 = await RankingsService.getRankingsList({
     role: "student",
@@ -144,7 +146,7 @@ async function runPhase1Verification() {
     sortBy: "rank",
     sortOrder: "ASC",
     filters: {},
-  });
+  }, adminCaller as any);
 
   assert(
     p1.pagination?.total === p2.pagination?.total && p2.pagination?.total === p3.pagination?.total,
@@ -189,7 +191,7 @@ async function runPhase1Verification() {
     sortBy: "rank",
     sortOrder: "ASC",
     filters: {},
-  });
+  }, adminCaller as any);
 
   assert(
     invalidPageRes.pagination?.page === 1,
@@ -205,7 +207,7 @@ async function runPhase1Verification() {
     sortBy: "rank",
     sortOrder: "ASC",
     filters: {},
-  });
+  }, adminCaller as any);
 
   assert(
     excessiveLimitRes.pagination?.limit === 100,
@@ -225,7 +227,7 @@ async function runPhase1Verification() {
     sortBy: "rank",
     sortOrder: "ASC",
     filters: {},
-  });
+  }, adminCaller as any);
 
   assert(
     searchRes.success === true && searchRes.rows?.length === 1 && searchRes.rows[0].name.includes("Rahul"),
@@ -241,7 +243,7 @@ async function runPhase1Verification() {
     sortBy: "rank",
     sortOrder: "ASC",
     filters: { class: "Class 11" },
-  });
+  }, adminCaller as any);
 
   assert(
     filterClass11Res.success === true && filterClass11Res.rows?.every((r: any) => r.class === "Class 11"),
@@ -261,7 +263,7 @@ async function runPhase1Verification() {
     sortBy: "rank",
     sortOrder: "ASC",
     filters: {},
-  });
+  }, adminCaller as any);
 
   assert(
     aspirantRes.success === true && aspirantRes.rows?.length! > 0,
@@ -277,7 +279,7 @@ async function runPhase1Verification() {
     sortBy: "rank",
     sortOrder: "ASC",
     filters: {},
-  });
+  }, adminCaller as any);
 
   assert(
     expertRes.success === true && expertRes.rows?.length! > 0,

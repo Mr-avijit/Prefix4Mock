@@ -371,7 +371,7 @@ export default function UserFormWizard({
       </div>
 
       {isLoadingFullUser && (
-        <div className="py-2 px-3 bg-indigo-50/50 dark:bg-indigo-950/20 text-indigo-600 dark:text-indigo-400 text-xs flex items-center gap-2 rounded-lg mb-2">
+        <div className="py-2 px-3 bg-blue-50/50 dark:bg-blue-950/20 text-blue-600 dark:text-blue-400 text-xs flex items-center gap-2 rounded-lg mb-2">
           <Loader2 className="w-3.5 h-3.5 animate-spin" />
           <span>Loading complete saved user profile...</span>
         </div>

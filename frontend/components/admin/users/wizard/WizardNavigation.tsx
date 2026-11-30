@@ -64,7 +64,7 @@ export default function WizardNavigation({
         <Button
           type="submit"
           disabled={isSubmitting}
-          className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold flex items-center gap-1.5 cursor-pointer px-5"
+          className="bg-blue-600 hover:bg-blue-700 text-white font-semibold flex items-center gap-1.5 cursor-pointer px-5"
         >
           {isSubmitting ? (
             <>
@@ -79,7 +79,7 @@ export default function WizardNavigation({
         <Button
           type="button"
           onClick={onNext}
-          className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold cursor-pointer px-5"
+          className="bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer px-5"
         >
           Next
         </Button>

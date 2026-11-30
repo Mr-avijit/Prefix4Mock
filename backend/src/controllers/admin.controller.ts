@@ -1609,6 +1609,10 @@ export class AdminController {
 
       // Query real PostgreSQL statistics via pg.Pool
       const usersRes = await query("SELECT count(*)::int as count FROM public.users");
+      const studentsRes = await query(
+        "SELECT count(DISTINCT ur.user_id)::int as count FROM public.user_roles ur JOIN public.roles r ON ur.role_id = r.id WHERE r.code = $1",
+        ["student"]
+      );
       const expertsRes = await query(
         "SELECT count(DISTINCT ur.user_id)::int as count FROM public.user_roles ur JOIN public.roles r ON ur.role_id = r.id WHERE r.code = $1",
         ["expert"]
@@ -1616,6 +1620,10 @@ export class AdminController {
       const aspirantsRes = await query(
         "SELECT count(DISTINCT ur.user_id)::int as count FROM public.user_roles ur JOIN public.roles r ON ur.role_id = r.id WHERE r.code = $1",
         ["aspirant"]
+      );
+      const adminsRes = await query(
+        "SELECT count(DISTINCT ur.user_id)::int as count FROM public.user_roles ur JOIN public.roles r ON ur.role_id = r.id WHERE r.code = $1",
+        ["admin"]
       );
       const pendingApprovalsRes = await query(
         "SELECT count(*)::int as count FROM public.users WHERE account_status = $1",
@@ -1643,17 +1651,29 @@ export class AdminController {
         ["submitted", "force_submitted"]
       );
 
-      // 7-day registration growth distribution
-      const growthRes = await query(`
+      // Dynamic registration growth distribution based on window
+      const windowParam = (req.query.window as string) || "7d";
+      let intervalDays = 6;
+      let dateFormat = "Dy";
+      if (windowParam === "30d") {
+        intervalDays = 29;
+        dateFormat = "DD Mon";
+      } else if (windowParam === "90d") {
+        intervalDays = 89;
+        dateFormat = "DD Mon";
+      }
+
+      const growthRes = await query(
+        `
         WITH days AS (
           SELECT generate_series(
-            date_trunc('day', NOW() - INTERVAL '6 days'),
+            date_trunc('day', NOW() - ($1 || ' days')::interval),
             date_trunc('day', NOW()),
             '1 day'::interval
           ) AS day
         )
         SELECT 
-          to_char(d.day, 'Dy') as name,
+          to_char(d.day, $2) as name,
           count(DISTINCT u_exp.id)::int as "Experts",
           count(DISTINCT u_asp.id)::int as "Aspirants"
         FROM days d
@@ -1671,12 +1691,16 @@ export class AdminController {
           )
         GROUP BY d.day
         ORDER BY d.day ASC;
-      `);
+      `,
+        [intervalDays.toString(), dateFormat]
+      );
 
       const stats = {
         totalUsers: usersRes.rows[0]?.count || 0,
+        studentsCount: studentsRes.rows[0]?.count || 0,
         expertsCount: expertsRes.rows[0]?.count || 0,
         aspirantsCount: aspirantsRes.rows[0]?.count || 0,
+        adminsCount: adminsRes.rows[0]?.count || 0,
         totalQuestions: questionsRes.rows[0]?.total || 0,
         pendingApprovals: pendingApprovalsRes.rows[0]?.count || 0,
         pendingExperts: pendingExpertsRes.rows[0]?.count || 0,

@@ -10,8 +10,10 @@ export interface AdminDashboardData {
   error?: string;
   stats?: {
     totalUsers: number;
+    studentsCount?: number;
     expertsCount: number;
     aspirantsCount: number;
+    adminsCount?: number;
     totalQuestions: number;
     pendingApprovals: number;
     pendingExperts: number;
@@ -38,7 +40,9 @@ export interface AdminDashboardData {
  * Authenticates user, verifies admin role, and delegates to Express backend pg.Pool endpoint.
  * (Zero dependency on Supabase GoTrue Auth or PostgREST client)
  */
-export async function getAdminDashboardSummary(): Promise<AdminDashboardData> {
+export async function getAdminDashboardSummary(
+  window: "7d" | "30d" | "90d" = "7d"
+): Promise<AdminDashboardData> {
   try {
     // 1. Authenticate user from native session
     const user = await getAuthenticatedUser();
@@ -60,7 +64,7 @@ export async function getAdminDashboardSummary(): Promise<AdminDashboardData> {
 
     // 3. Delegate to Express backend
     const backendOrigin = getCanonicalBackendOrigin();
-    const res = await fetch(`${backendOrigin}/api/admin/dashboard/summary`, {
+    const res = await fetch(`${backendOrigin}/api/admin/dashboard/summary?window=${encodeURIComponent(window)}`, {
       method: "GET",
       headers: {
         Authorization: `Bearer ${token}`,
@@ -113,7 +117,7 @@ export async function generateAdminReport(): Promise<AdminReportData> {
       ["Generated At", timestamp],
       [],
       ["Metric", "Value", "Breakdown / Status"],
-      ["Total Users", s.totalUsers, `Experts: ${s.expertsCount} | Aspirants: ${s.aspirantsCount}`],
+      ["Total Users", s.totalUsers, `Students: ${s.studentsCount ?? (s.totalUsers - s.expertsCount - s.aspirantsCount)} | Experts: ${s.expertsCount} | Aspirants: ${s.aspirantsCount} | Admins: ${s.adminsCount ?? 0}`],
       ["Total Questions", s.totalQuestions, "Question Bank Size"],
       ["Pending Approvals", s.pendingApprovals, `Experts Pending: ${s.pendingExperts} | Aspirants Pending: ${s.pendingAspirants}`],
       ["Active Exams", s.activeExams, "Currently running mock exams"],

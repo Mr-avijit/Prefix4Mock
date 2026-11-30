@@ -28,7 +28,7 @@ export default function UserReviewStep({ role, formData, lookupNames }: UserRevi
     <div className="space-y-4 max-h-[380px] overflow-y-auto pr-1 no-scrollbar select-text">
       {/* 1. Account & Identity Information */}
       <div className="space-y-1">
-        <h4 className="text-[10px] font-black text-indigo-500 uppercase tracking-widest text-left">
+        <h4 className="text-[10px] font-black text-blue-400 uppercase tracking-widest text-left">
           Identity & Contact
         </h4>
         <div className="border border-border/80 dark:border-slate-800 rounded-xl p-3 bg-slate-50/50 dark:bg-slate-900/10 space-y-0.5">
@@ -46,7 +46,7 @@ export default function UserReviewStep({ role, formData, lookupNames }: UserRevi
       {/* 2. Address & Location (if provided) */}
       {(formData.state || formData.city || formData.address_line || formData.postal_code) && (
         <div className="space-y-1">
-          <h4 className="text-[10px] font-black text-indigo-500 uppercase tracking-widest text-left">
+          <h4 className="text-[10px] font-black text-blue-400 uppercase tracking-widest text-left">
             Address & Location
           </h4>
           <div className="border border-border/80 dark:border-slate-800 rounded-xl p-3 bg-slate-50/50 dark:bg-slate-900/10 space-y-0.5">
@@ -63,7 +63,7 @@ export default function UserReviewStep({ role, formData, lookupNames }: UserRevi
 
       {/* 3. Role details */}
       <div className="space-y-1">
-        <h4 className="text-[10px] font-black text-indigo-500 uppercase tracking-widest text-left capitalize">
+        <h4 className="text-[10px] font-black text-blue-400 uppercase tracking-widest text-left capitalize">
           {role} Details
         </h4>
         <div className="border border-border/80 dark:border-slate-800 rounded-xl p-3 bg-slate-50/50 dark:bg-slate-900/10 space-y-0.5">

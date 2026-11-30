@@ -37,7 +37,8 @@ import {
   Zap,
   BookOpen,
   Users,
-  Layers
+  Layers,
+  Loader2
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import toast from "react-hot-toast";
@@ -46,10 +47,20 @@ import toast from "react-hot-toast";
 import {
   getRankingsSummary,
   getRankingsList,
+  getRankingsTaxonomy,
   getUserRankingsAnalytics,
   saveUserRankingsNotes,
+  getUserNotes,
+  createUserNote,
+  updateUserNote,
+  deleteUserNote,
+  CandidateNoteItem,
+  executeRankingsBulkAction,
+  updateCandidateStatus,
+  exportRankingsCSV,
   RankingsSummary as SummaryType,
   RankingListItem,
+  RankingsTaxonomy,
   UserRankingsAnalytics
 } from "@/lib/actions/rankings";
 
@@ -60,6 +71,7 @@ import { Button } from "@/components/ui/button";
 export default function PlatformRankingsPage() {
   // --- STATE ---
   const [role, setRole] = useState<"student" | "aspirant" | "expert">("student");
+  const [selectedPeriod, setSelectedPeriod] = useState<"7d" | "30d" | "90d" | "all">("30d");
   const [search, setSearch] = useState("");
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
@@ -68,14 +80,33 @@ export default function PlatformRankingsPage() {
   const [sortOrder, setSortOrder] = useState<"ASC" | "DESC">("ASC");
 
   // Advanced Filters State
-  const [selectedFilters, setSelectedFilters] = useState({
+  const [selectedFilters, setSelectedFilters] = useState<{
+    board: string;
+    class: string;
+    stream: string;
+    subject: string;
+    exam: string;
+    examCategory: string;
+    language: string;
+    status: string;
+    state: string;
+    country: string;
+  }>({
+    board: "",
     class: "",
+    stream: "",
     subject: "",
+    exam: "",
+    examCategory: "",
     language: "",
     status: "",
     state: "",
     country: ""
   });
+
+  // Dynamic Taxonomy State
+  const [taxonomy, setTaxonomy] = useState<RankingsTaxonomy | null>(null);
+  const [isTaxonomyLoading, setIsTaxonomyLoading] = useState(false);
 
   // Data State
   const [summaryData, setSummaryData] = useState<SummaryType | null>(null);
@@ -94,15 +125,33 @@ export default function PlatformRankingsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isStatsLoading, setIsStatsLoading] = useState(true);
 
+  // Phase 6: Bulk Actions & Operational State
+  const [bulkConfirmAction, setBulkConfirmAction] = useState<"verify" | "suspend" | null>(null);
+  const [isExecutingBulkAction, setIsExecutingBulkAction] = useState(false);
+  const [bulkActionReason, setBulkActionReason] = useState("");
+  const [isExporting, setIsExporting] = useState(false);
+  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
+
   // Drawer Profile State
   const [activeProfileId, setActiveProfileId] = useState<string | null>(null);
   const [profileData, setProfileData] = useState<UserRankingsAnalytics | null>(null);
   const [isProfileLoading, setIsProfileLoading] = useState(false);
 
-  // Edit notes state inside drawer
+  // Persistent Admin Notes State inside drawer
   const [adminNotes, setAdminNotes] = useState("");
   const [expertFeedback, setExpertFeedback] = useState("");
   const [isSavingNotes, setIsSavingNotes] = useState(false);
+  const [lastSavedTime, setLastSavedTime] = useState<string | null>(null);
+  const [notesHistory, setNotesHistory] = useState<CandidateNoteItem[]>([]);
+  const [notesViewMode, setNotesViewMode] = useState<"quick" | "log">("quick");
+  const [newLogContent, setNewLogContent] = useState("");
+  const [newLogType, setNewLogType] = useState<"admin_note" | "expert_feedback">("admin_note");
+  const [isCreatingLog, setIsCreatingLog] = useState(false);
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [editingContent, setEditingContent] = useState("");
+  const [isUpdatingNote, setIsUpdatingNote] = useState(false);
+  const [deletingNoteId, setDeletingNoteId] = useState<string | null>(null);
+  const [isDeletingNote, setIsDeletingNote] = useState(false);
 
   // Jump page input
   const [jumpPageInput, setJumpPageInput] = useState("");
@@ -110,11 +159,38 @@ export default function PlatformRankingsPage() {
   // Refs for count animation timestamps
   const [lastUpdatedTime, setLastUpdatedTime] = useState("");
 
+  // Clear selection on page change, role change, filter change, or sort change
+  useEffect(() => {
+    setSelectedIds([]);
+  }, [role, currentPage, selectedFilters, search, sortBy, sortOrder]);
+
+  // --- FETCHING DYNAMIC TAXONOMY ---
+  useEffect(() => {
+    let isMounted = true;
+    const fetchTaxonomyData = async () => {
+      setIsTaxonomyLoading(true);
+      try {
+        const res = await getRankingsTaxonomy();
+        if (isMounted && res.success && res.data) {
+          setTaxonomy(res.data);
+        }
+      } catch (err) {
+        console.error("Failed to load taxonomy:", err);
+      } finally {
+        if (isMounted) setIsTaxonomyLoading(false);
+      }
+    };
+    fetchTaxonomyData();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
   // --- FETCHING SUMMARY STATS ---
-  const fetchSummary = async () => {
+  const fetchSummary = async (targetPeriod: "7d" | "30d" | "90d" | "all" = selectedPeriod) => {
     setIsStatsLoading(true);
     try {
-      const res = await getRankingsSummary(role);
+      const res = await getRankingsSummary(role, targetPeriod);
       if (res.success && res.data) {
         setSummaryData(res.data);
         setLastUpdatedTime(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
@@ -129,7 +205,7 @@ export default function PlatformRankingsPage() {
   };
 
   // --- FETCHING RANKINGS LIST ---
-  const fetchRankings = async () => {
+  const fetchRankings = async (targetPeriod: "7d" | "30d" | "90d" | "all" = selectedPeriod) => {
     setIsLoading(true);
     try {
       const res = await getRankingsList({
@@ -139,6 +215,7 @@ export default function PlatformRankingsPage() {
         limit: pageSize,
         sortBy,
         sortOrder,
+        period: targetPeriod,
         filters: selectedFilters
       });
 
@@ -167,12 +244,12 @@ export default function PlatformRankingsPage() {
 
   // Fetch when dependency changes
   useEffect(() => {
-    fetchSummary();
-  }, [role]);
+    fetchSummary(selectedPeriod);
+  }, [role, selectedPeriod]);
 
   useEffect(() => {
-    fetchRankings();
-  }, [role, search, currentPage, pageSize, sortBy, sortOrder, selectedFilters]);
+    fetchRankings(selectedPeriod);
+  }, [role, search, currentPage, pageSize, sortBy, sortOrder, selectedFilters, selectedPeriod]);
 
   // Reset pagination on tab/role switch
   const handleRoleChange = (newRole: "student" | "aspirant" | "expert") => {
@@ -195,10 +272,62 @@ export default function PlatformRankingsPage() {
     setCurrentPage(1);
   };
 
+  // Cascading Handler: Class -> Stream
+  const handleClassChange = (newClass: string) => {
+    setSelectedFilters(prev => {
+      const next = { ...prev, class: newClass };
+      if (newClass && taxonomy?.classes) {
+        const classObj = taxonomy.classes.find(c => c.name.toLowerCase() === newClass.toLowerCase());
+        if (classObj && prev.stream && taxonomy.academic_streams) {
+          const streamObj = taxonomy.academic_streams.find(
+            s => s.name.toLowerCase() === prev.stream.toLowerCase() || s.code.toLowerCase() === prev.stream.toLowerCase()
+          );
+          if (
+            streamObj &&
+            (streamObj.min_class_sort_order > classObj.sort_order || streamObj.max_class_sort_order < classObj.sort_order)
+          ) {
+            next.stream = ""; // Auto-reset stream if out of class sort order bounds!
+          }
+        }
+      }
+      return next;
+    });
+    setCurrentPage(1);
+  };
+
+  // Cascading Handler: Exam Category -> Target Exam
+  const handleExamCategoryChange = (newCategory: string) => {
+    setSelectedFilters(prev => {
+      const next = { ...prev, examCategory: newCategory };
+      if (newCategory && taxonomy?.exam_categories && prev.exam && taxonomy.exams) {
+        const catObj = taxonomy.exam_categories.find(
+          c => c.name.toLowerCase() === newCategory.toLowerCase() || c.code.toLowerCase() === newCategory.toLowerCase()
+        );
+        if (catObj) {
+          const examObj = taxonomy.exams.find(e => e.name.toLowerCase() === prev.exam.toLowerCase());
+          const isMatch =
+            examObj &&
+            (examObj.id === catObj.exam_id ||
+              examObj.exam_type.toLowerCase() === catObj.name.toLowerCase() ||
+              examObj.name.toLowerCase().includes(catObj.name.toLowerCase()));
+          if (!isMatch) {
+            next.exam = ""; // Auto-reset exam if outside chosen category!
+          }
+        }
+      }
+      return next;
+    });
+    setCurrentPage(1);
+  };
+
   const handleClearAllFilters = () => {
     setSelectedFilters({
+      board: "",
       class: "",
+      stream: "",
       subject: "",
+      exam: "",
+      examCategory: "",
       language: "",
       status: "",
       state: "",
@@ -207,22 +336,30 @@ export default function PlatformRankingsPage() {
     setCurrentPage(1);
   };
 
-  // Selection handlers
+  // Active filter count
+  const activeFilterCount = Object.entries(selectedFilters).filter(([_, val]) => Boolean(val && val.trim().length > 0)).length;
+
+  // Selection handlers with Set deduplication
   const handleSelectAll = (checked: boolean) => {
     if (checked) {
       const pageIds = listRows.map(r => r.id);
-      setSelectedIds(pageIds);
+      setSelectedIds(prev => Array.from(new Set([...prev, ...pageIds])));
     } else {
-      setSelectedIds([]);
+      const pageIdSet = new Set(listRows.map(r => r.id));
+      setSelectedIds(prev => prev.filter(id => !pageIdSet.has(id)));
     }
   };
 
   const handleSelectRow = (id: string, checked: boolean) => {
-    if (checked) {
-      setSelectedIds(prev => [...prev, id]);
-    } else {
-      setSelectedIds(prev => prev.filter(item => item !== id));
-    }
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (checked) {
+        next.add(id);
+      } else {
+        next.delete(id);
+      }
+      return Array.from(next);
+    });
   };
 
   // Sorting handlers
@@ -255,12 +392,19 @@ export default function PlatformRankingsPage() {
     setActiveProfileId(userId);
     setIsProfileLoading(true);
     setProfileData(null);
+    setNotesHistory([]);
+    setLastSavedTime(null);
+    setEditingNoteId(null);
+    setDeletingNoteId(null);
     try {
       const res = await getUserRankingsAnalytics(userId, role);
       if (res.success && res.data) {
         setProfileData(res.data);
         setAdminNotes(res.data.admin_notes || "");
         setExpertFeedback(res.data.expert_feedback || "");
+        if (res.data.notes_history) {
+          setNotesHistory(res.data.notes_history);
+        }
       } else {
         toast.error(res.error || "Failed to load analytic profile.");
         setActiveProfileId(null);
@@ -277,12 +421,21 @@ export default function PlatformRankingsPage() {
   // Save notes inside drawer
   const handleSaveNotes = async () => {
     if (!activeProfileId) return;
+    if (adminNotes.trim() === "" && expertFeedback.trim() === "") {
+      toast.error("Please enter admin notes or academic feedback.");
+      return;
+    }
     setIsSavingNotes(true);
     try {
       const res = await saveUserRankingsNotes(activeProfileId, adminNotes, expertFeedback);
       if (res.success) {
-        toast.success("Candidate notes updated successfully.");
-        // Update local state
+        toast.success("Candidate notes persisted successfully.");
+        setLastSavedTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+        // Refresh notes history from server
+        const notesRes = await getUserNotes(activeProfileId);
+        if (notesRes.success && notesRes.data) {
+          setNotesHistory(notesRes.data);
+        }
         if (profileData) {
           setProfileData({
             ...profileData,
@@ -291,13 +444,99 @@ export default function PlatformRankingsPage() {
           });
         }
       } else {
-        toast.error(res.error || "Failed to update notes.");
+        toast.error(res.error || "Failed to persist notes.");
       }
     } catch (err) {
       console.error(err);
+      toast.error("Network error while saving notes. Draft preserved.");
     } finally {
       setIsSavingNotes(false);
     }
+  };
+
+  // Create single note entry in log
+  const handleCreateLogNote = async () => {
+    if (!activeProfileId) return;
+    if (!newLogContent.trim()) {
+      toast.error("Note content cannot be empty.");
+      return;
+    }
+    setIsCreatingLog(true);
+    try {
+      const res = await createUserNote(activeProfileId, newLogContent.trim(), newLogType);
+      if (res.success && res.data) {
+        toast.success("Note record created.");
+        setNotesHistory([res.data, ...notesHistory]);
+        setNewLogContent("");
+        if (newLogType === "admin_note") setAdminNotes(res.data.content);
+        if (newLogType === "expert_feedback") setExpertFeedback(res.data.content);
+      } else {
+        toast.error(res.error || "Failed to create note.");
+      }
+    } catch (err) {
+      console.error(err);
+      toast.error("Error creating note. Draft preserved.");
+    } finally {
+      setIsCreatingLog(false);
+    }
+  };
+
+  // Update existing note
+  const handleSaveEditNote = async (noteId: string) => {
+    if (!editingContent.trim()) {
+      toast.error("Note content cannot be empty.");
+      return;
+    }
+    setIsUpdatingNote(true);
+    try {
+      const res = await updateUserNote(noteId, editingContent.trim());
+      if (res.success && res.data) {
+        toast.success("Note updated successfully.");
+        setNotesHistory(notesHistory.map(n => n.id === noteId ? { ...n, content: res.data!.content, updated_at: res.data!.updated_at } : n));
+        setEditingNoteId(null);
+        setEditingContent("");
+      } else {
+        toast.error(res.error || "Failed to update note.");
+      }
+    } catch (err) {
+      console.error(err);
+      toast.error("Error updating note.");
+    } finally {
+      setIsUpdatingNote(false);
+    }
+  };
+
+  // Delete note
+  const handleConfirmDeleteNote = async (noteId: string) => {
+    setIsDeletingNote(true);
+    try {
+      const res = await deleteUserNote(noteId);
+      if (res.success) {
+        toast.success("Note removed.");
+        setNotesHistory(notesHistory.filter(n => n.id !== noteId));
+        setDeletingNoteId(null);
+      } else {
+        toast.error(res.error || "Failed to delete note.");
+      }
+    } catch (err) {
+      console.error(err);
+      toast.error("Error deleting note.");
+    } finally {
+      setIsDeletingNote(false);
+    }
+  };
+
+  // Helper: Trigger browser file download from CSV text
+  const triggerCSVDownload = (csvContent: string, filename: string) => {
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.setAttribute("href", url);
+    link.setAttribute("download", filename);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   // Bulk Actions
@@ -306,9 +545,12 @@ export default function PlatformRankingsPage() {
       toast.error("Access Denied: Only Super Admins can execute batch verification.");
       return;
     }
-    toast.success(`Batch verified ${selectedIds.length} active users successfully.`);
-    setSelectedIds([]);
-    fetchRankings();
+    if (selectedIds.length === 0) {
+      toast.error("Please select at least one candidate.");
+      return;
+    }
+    setBulkActionReason("");
+    setBulkConfirmAction("verify");
   };
 
   const handleBulkSuspend = () => {
@@ -316,26 +558,127 @@ export default function PlatformRankingsPage() {
       toast.error("Access Denied: Only Super Admins can suspend users from the platform.");
       return;
     }
-    toast.success(`Access suspended for ${selectedIds.length} selected users.`);
-    setSelectedIds([]);
-    fetchRankings();
-  };
-
-  const handleBulkExport = () => {
-    if (!isSuperAdmin) {
-      toast.error("Access Denied: Only Super Admins can batch-export system records.");
+    if (selectedIds.length === 0) {
+      toast.error("Please select at least one candidate.");
       return;
     }
-    toast.success(`Preparing CSV export for ${selectedIds.length} selected users...`);
-    setSelectedIds([]);
+    setBulkActionReason("");
+    setBulkConfirmAction("suspend");
   };
 
-  const handleExportData = () => {
-    if (!isSuperAdmin) {
-      toast.error("Access Denied: Only Super Admins can export ranking statistics.");
+  const handleConfirmBulkAction = async () => {
+    if (!bulkConfirmAction || selectedIds.length === 0) return;
+    setIsExecutingBulkAction(true);
+    try {
+      const res = await executeRankingsBulkAction(
+        bulkConfirmAction,
+        selectedIds,
+        bulkActionReason.trim() || undefined
+      );
+      if (res.success) {
+        toast.success(
+          `Successfully ${bulkConfirmAction === "verify" ? "verified" : "suspended"} ${res.processedCount || selectedIds.length} candidate(s).`
+        );
+        if (res.failedCount && res.failedCount > 0) {
+          toast.error(`${res.failedCount} candidate(s) could not be updated.`);
+        }
+        setSelectedIds([]);
+        setBulkConfirmAction(null);
+        setBulkActionReason("");
+        fetchRankings(selectedPeriod);
+        fetchSummary(selectedPeriod);
+      } else {
+        toast.error(res.error || `Failed to execute bulk ${bulkConfirmAction}.`);
+      }
+    } catch (err: any) {
+      console.error("Bulk action failed:", err);
+      toast.error("Network error while executing bulk action.");
+    } finally {
+      setIsExecutingBulkAction(false);
+    }
+  };
+
+  const handleBulkExport = async () => {
+    if (selectedIds.length === 0) {
+      toast.error("Please select at least one candidate to export.");
       return;
     }
-    toast.success("Preparing platform ranking statistics export...");
+    setIsExporting(true);
+    const toastId = toast.loading(`Preparing CSV export for ${selectedIds.length} selected candidate(s)...`);
+    try {
+      const res = await exportRankingsCSV({
+        role,
+        period: selectedPeriod,
+        search,
+        filters: selectedFilters,
+        userIds: selectedIds,
+      });
+      if (res.success && res.csv) {
+        triggerCSVDownload(res.csv, res.filename || `platform_rankings_${role}_selected.csv`);
+        toast.success(`Exported ${selectedIds.length} candidate record(s) successfully.`, { id: toastId });
+      } else {
+        toast.error(res.error || "Failed to generate CSV export.", { id: toastId });
+      }
+    } catch (err: any) {
+      console.error("Bulk export error:", err);
+      toast.error("Network error while exporting data.", { id: toastId });
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleExportData = async () => {
+    setIsExporting(true);
+    const toastId = toast.loading(`Preparing platform rankings CSV (${role.toUpperCase()})...`);
+    try {
+      const res = await exportRankingsCSV({
+        role,
+        period: selectedPeriod,
+        search,
+        filters: selectedFilters,
+      });
+      if (res.success && res.csv) {
+        triggerCSVDownload(res.csv, res.filename || `platform_rankings_${role}_${selectedPeriod}.csv`);
+        toast.success("Platform rankings exported successfully.", { id: toastId });
+      } else {
+        toast.error(res.error || "Failed to export ranking data.", { id: toastId });
+      }
+    } catch (err: any) {
+      console.error("Export error:", err);
+      toast.error("Network error while exporting rankings.", { id: toastId });
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  // Individual Candidate Status Update
+  const handleUpdateCandidateStatus = async (
+    targetUserId: string,
+    newStatus: "approved" | "suspended" | "active"
+  ) => {
+    if (!isSuperAdmin) {
+      toast.error("Access Denied: Only Super Admins can modify candidate status.");
+      return;
+    }
+    setIsUpdatingStatus(true);
+    try {
+      const res = await updateCandidateStatus(targetUserId, newStatus);
+      if (res.success && res.data) {
+        toast.success(`Candidate status changed to ${newStatus}.`);
+        if (profileData && profileData.id === targetUserId) {
+          setProfileData({ ...profileData, account_status: newStatus });
+        }
+        fetchRankings(selectedPeriod);
+        fetchSummary(selectedPeriod);
+      } else {
+        toast.error(res.error || "Failed to update candidate status.");
+      }
+    } catch (err: any) {
+      console.error("Status update error:", err);
+      toast.error("Network error while updating candidate status.");
+    } finally {
+      setIsUpdatingStatus(false);
+    }
   };
 
   // Sparkline calculation
@@ -356,23 +699,55 @@ export default function PlatformRankingsPage() {
 
   return (
     <PageContainer>
-      {/* Header section */}
-      <div className="mb-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      {/* Header section with Period Selector */}
+      <div className="mb-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-2">
             <Trophy className="text-primary w-6 h-6" /> Platform Rankings
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Monitor and manage student and expert performance logs.
+            Monitor and manage verified candidate rankings, authentic performance logs, and temporal metrics.
           </p>
         </div>
-        <Button
-          onClick={handleExportData}
-          variant="outline"
-          className="bg-[#0B0F19] hover:bg-[#161F30] border-[#161F30] text-white hover:text-white flex items-center gap-2 h-10 px-4 rounded-xl hover:scale-[1.02] active:scale-[0.98] transition-all"
-        >
-          <Download className="w-4 h-4" /> Export Data
-        </Button>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Period Selector Button Group */}
+          <div className="flex items-center p-1 bg-[#060814] border border-[#161F30] rounded-xl select-none h-10 shadow-sm">
+            {(
+              [
+                { id: "7d", label: "7 Days" },
+                { id: "30d", label: "30 Days" },
+                { id: "90d", label: "90 Days" },
+                { id: "all", label: "All Time" },
+              ] as const
+            ).map(item => (
+              <button
+                key={item.id}
+                onClick={() => {
+                  setSelectedPeriod(item.id);
+                  setCurrentPage(1);
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold focus:outline-none transition-all ${
+                  selectedPeriod === item.id
+                    ? "bg-[#161F30] text-primary border border-primary/30 font-bold shadow-sm"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          <Button
+            onClick={handleExportData}
+            variant="outline"
+            disabled={isExporting}
+            className="bg-[#0B0F19] hover:bg-[#161F30] border-[#161F30] text-white hover:text-white flex items-center gap-2 h-10 px-4 rounded-xl hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-50"
+          >
+            {isExporting ? <Loader2 className="w-4 h-4 animate-spin text-primary" /> : <Download className="w-4 h-4" />}
+            {isExporting ? "Exporting..." : "Export Data"}
+          </Button>
+        </div>
       </div>
 
       {/* KPI Stats cards - Dynamic & Role-Aware */}
@@ -471,7 +846,7 @@ export default function PlatformRankingsPage() {
                   {role === "aspirant" ? summaryData.aspirant.avg_mock_score : ""}
                 </span>
                 {(role === "student" || role === "aspirant") && (
-                  <span className="text-xs text-slate-400 font-semibold">/1000 pts</span>
+                  <span className="text-xs text-slate-400 font-semibold">pts</span>
                 )}
               </div>
               <p className="text-[11px] text-slate-400 mt-1">
@@ -501,7 +876,16 @@ export default function PlatformRankingsPage() {
             </div>
           )}
           <div className="mt-2 pt-2 border-t border-[#161F30]/60 flex items-center justify-between text-[10px] text-slate-500">
-            <span className="text-emerald-400 font-bold">↑ +4.2% this month</span>
+            <span className="text-slate-400 font-medium">
+              {summaryData?.period_label ||
+                (selectedPeriod === "7d"
+                  ? "7-Day Trend"
+                  : selectedPeriod === "90d"
+                  ? "90-Day Trend"
+                  : selectedPeriod === "all"
+                  ? "12-Month Trend"
+                  : "30-Day Trend")}
+            </span>
             <span>{lastUpdatedTime || "--:--"}</span>
           </div>
         </div>
@@ -510,7 +894,7 @@ export default function PlatformRankingsPage() {
         <div className="bg-[#0B0F19]/90 border border-[#161F30] p-4 rounded-2xl shadow-md relative overflow-hidden group hover:border-[#233648] hover:shadow-lg hover:shadow-purple-500/5 transition-all duration-300 flex flex-col justify-between">
           <div className="flex items-center justify-between mb-3">
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-purple-400 flex items-center gap-1.5">
-              {role === "student" ? "Avg. Attendance" : role === "expert" ? "QA Approval Rate" : "Peak Accuracy"}
+              {role === "student" ? "Completion Rate" : role === "expert" ? "QA Approval Rate" : "Peak Accuracy"}
             </span>
             <div className="w-8 h-8 rounded-xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400 group-hover:scale-110 transition-transform">
               {role === "student" ? <GraduationCap className="w-4 h-4" /> : role === "aspirant" ? <Target className="w-4 h-4" /> : <CheckCircle className="w-4 h-4" />}
@@ -524,19 +908,19 @@ export default function PlatformRankingsPage() {
           ) : (
             <div>
               <span className="text-2xl font-black tracking-tight text-white">
-                {role === "student" ? summaryData.student.attendance + "%" : ""}
+                {role === "student" ? (summaryData.student.attendance !== null && summaryData.student.attendance !== undefined ? summaryData.student.attendance + "%" : "N/A") : ""}
                 {role === "expert" ? summaryData.expert.approval_rate + "%" : ""}
                 {role === "aspirant" ? summaryData.aspirant.highest_accuracy + "%" : ""}
               </span>
               <p className="text-[11px] text-slate-400 mt-1">
-                {role === "student" ? "Classroom & live session presence" : ""}
+                {role === "student" ? "Submitted vs started assessment sessions" : ""}
                 {role === "expert" ? "Verified pool acceptances" : ""}
                 {role === "aspirant" ? "Highest mock accuracy recorded" : ""}
               </p>
             </div>
           )}
           <div className="mt-2 pt-2 border-t border-[#161F30]/60 flex items-center justify-between text-[10px] text-slate-500">
-            <span className="text-purple-400 font-bold">Optimal Range</span>
+            <span className="text-purple-400 font-medium">Session Metric</span>
             <span>{lastUpdatedTime || "--:--"}</span>
           </div>
         </div>
@@ -545,7 +929,7 @@ export default function PlatformRankingsPage() {
         <div className="bg-[#0B0F19]/90 border border-[#161F30] p-4 rounded-2xl shadow-md relative overflow-hidden group hover:border-[#233648] hover:shadow-lg hover:shadow-orange-500/5 transition-all duration-300 flex flex-col justify-between">
           <div className="flex items-center justify-between mb-3">
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-orange-400 flex items-center gap-1.5">
-              {role === "student" ? "Assignments Done" : role === "expert" ? "Avg. Rating" : "Active Testers"}
+              {role === "student" ? "Assignments Done" : role === "expert" ? "Approved Questions" : "Active Testers"}
             </span>
             <div className="w-8 h-8 rounded-xl bg-orange-500/10 border border-orange-500/20 flex items-center justify-center text-orange-400 group-hover:scale-110 transition-transform">
               {role === "student" ? <BookOpen className="w-4 h-4" /> : role === "aspirant" ? <Users className="w-4 h-4" /> : <Award className="w-4 h-4" />}
@@ -561,14 +945,13 @@ export default function PlatformRankingsPage() {
               <div className="flex items-baseline gap-1">
                 <span className="text-2xl font-black tracking-tight text-white">
                   {role === "student" ? summaryData.student.assignments.toLocaleString() : ""}
-                  {role === "expert" ? summaryData.expert.avg_rating : ""}
-                  {role === "aspirant" ? (summaryData.aspirant.active_testers || 2480).toLocaleString() : ""}
+                  {role === "expert" ? (summaryData.expert.approved_questions ?? 0).toLocaleString() : ""}
+                  {role === "aspirant" ? (summaryData.aspirant.active_testers ?? 0).toLocaleString() : ""}
                 </span>
-                {role === "expert" && <span className="text-xs text-amber-400 font-bold ml-1">/ 5.0 ★</span>}
               </div>
               <p className="text-[11px] text-slate-400 mt-1">
                 {role === "student" ? "Submissions across all active classes" : ""}
-                {role === "expert" ? "Average rating assigned by admins" : ""}
+                {role === "expert" ? "Verified questions approved into pool" : ""}
                 {role === "aspirant" ? "Aspirants actively attempting mocks" : ""}
               </p>
             </div>
@@ -651,6 +1034,11 @@ export default function PlatformRankingsPage() {
           >
             <Filter className="w-4 h-4 text-primary" />
             <span>Advanced Filters</span>
+            {activeFilterCount > 0 && (
+              <span className="px-1.5 py-0.5 text-[10px] font-bold bg-primary/20 text-primary border border-primary/30 rounded-full">
+                {activeFilterCount}
+              </span>
+            )}
             <ChevronDown
               className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${
                 filtersExpanded ? "rotate-180" : ""
@@ -669,46 +1057,203 @@ export default function PlatformRankingsPage() {
               className="px-4 pb-4 border-b border-[#161F30] bg-[#0B0F19]/40 overflow-hidden"
             >
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 pt-3">
-                {/* Class Filter (only for students/aspirants) */}
-                <div className={role === "expert" ? "opacity-40 pointer-events-none" : ""}>
-                  <label className="block text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                    Class Level
-                  </label>
-                  <select
-                    value={selectedFilters.class}
-                    onChange={e => handleFilterChange("class", e.target.value)}
-                    className="w-full bg-[#0B0F19] border border-[#161F30] rounded-lg p-2 text-xs text-white focus:outline-none focus:border-primary cursor-pointer"
-                  >
-                    <option value="">All Classes</option>
-                    <option value="Class 10">Class 10</option>
-                    <option value="Class 11">Class 11</option>
-                    <option value="Class 12">Class 12</option>
-                  </select>
-                </div>
+                {/* 1. STUDENT ROLE SPECIFIC FILTERS */}
+                {role === "student" && (
+                  <>
+                    {/* Board Filter */}
+                    <div>
+                      <label className="block text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Board
+                      </label>
+                      <select
+                        value={selectedFilters.board}
+                        onChange={e => handleFilterChange("board", e.target.value)}
+                        className="w-full bg-[#0B0F19] border border-[#161F30] rounded-lg p-2 text-xs text-white focus:outline-none focus:border-primary cursor-pointer"
+                      >
+                        <option value="">All Boards</option>
+                        {taxonomy?.boards.map(b => (
+                          <option key={b.id} value={b.name}>
+                            {b.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-                {/* Subject Filter */}
-                <div>
-                  <label className="block text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                    Subject
-                  </label>
-                  <select
-                    value={selectedFilters.subject}
-                    onChange={e => handleFilterChange("subject", e.target.value)}
-                    className="w-full bg-[#0B0F19] border border-[#161F30] rounded-lg p-2 text-xs text-white focus:outline-none focus:border-primary cursor-pointer"
-                  >
-                    <option value="">All Subjects</option>
-                    <option value="IIT JEE">IIT JEE</option>
-                    <option value="NEET Biology">NEET Biology</option>
-                    <option value="Physics">Physics</option>
-                    <option value="Chemistry">Chemistry</option>
-                    <option value="Mathematics">Mathematics</option>
-                    <option value="Biology">Biology</option>
-                    <option value="English">English</option>
-                    <option value="Science">Science</option>
-                  </select>
-                </div>
+                    {/* Class Level Filter (with cascading reset to stream) */}
+                    <div>
+                      <label className="block text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Class Level
+                      </label>
+                      <select
+                        value={selectedFilters.class}
+                        onChange={e => handleClassChange(e.target.value)}
+                        className="w-full bg-[#0B0F19] border border-[#161F30] rounded-lg p-2 text-xs text-white focus:outline-none focus:border-primary cursor-pointer"
+                      >
+                        <option value="">All Classes</option>
+                        {taxonomy?.classes.map(c => (
+                          <option key={c.id} value={c.name}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-                {/* Language Filter */}
+                    {/* Academic Stream Filter (cascading from class) */}
+                    <div>
+                      <label className="block text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Stream
+                      </label>
+                      <select
+                        value={selectedFilters.stream}
+                        onChange={e => handleFilterChange("stream", e.target.value)}
+                        className="w-full bg-[#0B0F19] border border-[#161F30] rounded-lg p-2 text-xs text-white focus:outline-none focus:border-primary cursor-pointer"
+                      >
+                        <option value="">All Streams</option>
+                        {(() => {
+                          const selectedClassObj = taxonomy?.classes.find(
+                            c => c.name.toLowerCase() === selectedFilters.class.toLowerCase()
+                          );
+                          const streams = taxonomy?.academic_streams.filter(s => {
+                            if (!selectedClassObj) return true;
+                            return (
+                              s.min_class_sort_order <= selectedClassObj.sort_order &&
+                              s.max_class_sort_order >= selectedClassObj.sort_order
+                            );
+                          }) || [];
+                          return streams.map(s => (
+                            <option key={s.id} value={s.name}>
+                              {s.name}
+                            </option>
+                          ));
+                        })()}
+                      </select>
+                    </div>
+                  </>
+                )}
+
+                {/* 2. ASPIRANT ROLE SPECIFIC FILTERS */}
+                {role === "aspirant" && (
+                  <>
+                    {/* Exam Category Filter (with cascading reset to exam) */}
+                    <div>
+                      <label className="block text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Exam Category
+                      </label>
+                      <select
+                        value={selectedFilters.examCategory}
+                        onChange={e => handleExamCategoryChange(e.target.value)}
+                        className="w-full bg-[#0B0F19] border border-[#161F30] rounded-lg p-2 text-xs text-white focus:outline-none focus:border-primary cursor-pointer"
+                      >
+                        <option value="">All Categories</option>
+                        {taxonomy?.exam_categories.map(c => (
+                          <option key={c.id} value={c.name}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Target Exam Filter (cascading from Exam Category) */}
+                    <div>
+                      <label className="block text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Target Exam
+                      </label>
+                      <select
+                        value={selectedFilters.exam}
+                        onChange={e => handleFilterChange("exam", e.target.value)}
+                        className="w-full bg-[#0B0F19] border border-[#161F30] rounded-lg p-2 text-xs text-white focus:outline-none focus:border-primary cursor-pointer"
+                      >
+                        <option value="">All Exams</option>
+                        {(() => {
+                          const catObj = taxonomy?.exam_categories.find(
+                            c =>
+                              c.name.toLowerCase() === selectedFilters.examCategory.toLowerCase() ||
+                              c.code.toLowerCase() === selectedFilters.examCategory.toLowerCase()
+                          );
+                          const exams = taxonomy?.exams.filter(e => {
+                            if (!catObj) return true;
+                            return (
+                              e.id === catObj.exam_id ||
+                              e.exam_type.toLowerCase() === catObj.name.toLowerCase() ||
+                              e.name.toLowerCase().includes(catObj.name.toLowerCase())
+                            );
+                          }) || [];
+                          return exams.map(e => (
+                            <option key={e.id} value={e.name}>
+                              {e.name}
+                            </option>
+                          ));
+                        })()}
+                      </select>
+                    </div>
+                  </>
+                )}
+
+                {/* 3. EXPERT ROLE SPECIFIC FILTERS */}
+                {role === "expert" && (
+                  <>
+                    {/* Subject / Specialization Filter */}
+                    <div>
+                      <label className="block text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Specialization
+                      </label>
+                      <select
+                        value={selectedFilters.subject}
+                        onChange={e => handleFilterChange("subject", e.target.value)}
+                        className="w-full bg-[#0B0F19] border border-[#161F30] rounded-lg p-2 text-xs text-white focus:outline-none focus:border-primary cursor-pointer"
+                      >
+                        <option value="">All Specializations</option>
+                        {taxonomy?.subjects.map(s => (
+                          <option key={s.id} value={s.name}>
+                            {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Target Class Filter */}
+                    <div>
+                      <label className="block text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Target Class
+                      </label>
+                      <select
+                        value={selectedFilters.class}
+                        onChange={e => handleFilterChange("class", e.target.value)}
+                        className="w-full bg-[#0B0F19] border border-[#161F30] rounded-lg p-2 text-xs text-white focus:outline-none focus:border-primary cursor-pointer"
+                      >
+                        <option value="">All Classes</option>
+                        {taxonomy?.classes.map(c => (
+                          <option key={c.id} value={c.name}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </>
+                )}
+
+                {/* Common Subject Filter for Students/Aspirants */}
+                {role !== "expert" && (
+                  <div>
+                    <label className="block text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                      Subject
+                    </label>
+                    <select
+                      value={selectedFilters.subject}
+                      onChange={e => handleFilterChange("subject", e.target.value)}
+                      className="w-full bg-[#0B0F19] border border-[#161F30] rounded-lg p-2 text-xs text-white focus:outline-none focus:border-primary cursor-pointer"
+                    >
+                      <option value="">All Subjects</option>
+                      {taxonomy?.subjects.map(s => (
+                        <option key={s.id} value={s.name}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {/* Common Language Filter */}
                 <div>
                   <label className="block text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                     Language
@@ -719,12 +1264,15 @@ export default function PlatformRankingsPage() {
                     className="w-full bg-[#0B0F19] border border-[#161F30] rounded-lg p-2 text-xs text-white focus:outline-none focus:border-primary cursor-pointer"
                   >
                     <option value="">All Languages</option>
-                    <option value="English">English</option>
-                    <option value="Bengali">Bengali</option>
+                    {taxonomy?.languages.map(l => (
+                      <option key={l.id} value={l.name}>
+                        {l.name}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
-                {/* Status Filter */}
+                {/* Common Account Status Filter */}
                 <div>
                   <label className="block text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                     Account Status
@@ -741,7 +1289,7 @@ export default function PlatformRankingsPage() {
                   </select>
                 </div>
 
-                {/* State Filter */}
+                {/* Common State Filter */}
                 <div>
                   <label className="block text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                     State
@@ -752,16 +1300,15 @@ export default function PlatformRankingsPage() {
                     className="w-full bg-[#0B0F19] border border-[#161F30] rounded-lg p-2 text-xs text-white focus:outline-none focus:border-primary cursor-pointer"
                   >
                     <option value="">All States</option>
-                    <option value="West Bengal">West Bengal</option>
-                    <option value="Delhi">Delhi</option>
-                    <option value="Maharashtra">Maharashtra</option>
-                    <option value="Karnataka">Karnataka</option>
-                    <option value="Gujarat">Gujarat</option>
-                    <option value="Rajasthan">Rajasthan</option>
+                    {taxonomy?.states.map(s => (
+                      <option key={s.id} value={s.name}>
+                        {s.name}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
-                {/* Country Filter */}
+                {/* Common Country Filter */}
                 <div>
                   <label className="block text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                     Country
@@ -777,8 +1324,17 @@ export default function PlatformRankingsPage() {
                 </div>
               </div>
 
-              {/* Clear filters row */}
-              <div className="flex justify-end gap-2 mt-3 pt-2 border-t border-[#161F30]">
+              {/* Clear filters row with active count indication */}
+              <div className="flex items-center justify-between mt-3 pt-2 border-t border-[#161F30]">
+                <div className="text-[11px] text-slate-400">
+                  {isTaxonomyLoading ? (
+                    <span className="text-amber-400 animate-pulse">Loading dynamic taxonomy...</span>
+                  ) : activeFilterCount > 0 ? (
+                    <span className="text-primary font-medium">{activeFilterCount} active filter{activeFilterCount > 1 ? "s" : ""} applied</span>
+                  ) : (
+                    <span>No filters active</span>
+                  )}
+                </div>
                 <Button
                   onClick={handleClearAllFilters}
                   variant="ghost"
@@ -818,7 +1374,7 @@ export default function PlatformRankingsPage() {
                   Clear Filters
                 </Button>
                 <Button
-                  onClick={fetchRankings}
+                  onClick={() => fetchRankings()}
                   className="bg-primary text-white hover:bg-primary/95 text-xs rounded-xl h-8 px-4"
                 >
                   Retry
@@ -904,7 +1460,7 @@ export default function PlatformRankingsPage() {
                           onClick={() => handleSort("attendance")}
                         >
                           <span className="flex items-center justify-center gap-1">
-                            Attendance
+                            Completion
                             {sortBy === "attendance" && (
                               <span className="text-primary text-xs">
                                 {sortOrder === "ASC" ? "▲" : "▼"}
@@ -1019,7 +1575,7 @@ export default function PlatformRankingsPage() {
                           onClick={() => handleSort("rating")}
                         >
                           <span className="flex items-center justify-center gap-1">
-                            Rating
+                            QA Rate
                             {sortBy === "rating" && (
                               <span className="text-primary text-xs">
                                 {sortOrder === "ASC" ? "▲" : "▼"}
@@ -1162,10 +1718,7 @@ export default function PlatformRankingsPage() {
                               {row.approvals}
                             </td>
                             <td className="px-6 py-4 text-center font-bold text-amber-500">
-                              <span className="flex items-center justify-center gap-1">
-                                <Star className="w-3.5 h-3.5 fill-amber-500 stroke-amber-500" />{" "}
-                                {row.rating}
-                              </span>
+                              {row.rating}
                             </td>
                             <td className="px-6 py-4 text-center font-bold text-primary">
                               {row.score}
@@ -1251,7 +1804,7 @@ export default function PlatformRankingsPage() {
                           </div>
                           <div>
                             <p className="text-slate-500 text-[9px] uppercase font-bold">
-                              Attendance
+                              Completion
                             </p>
                             <p className="font-bold text-primary mt-0.5">{row.attendance}%</p>
                           </div>
@@ -1288,8 +1841,8 @@ export default function PlatformRankingsPage() {
                             <p className="font-bold text-white mt-0.5">{row.approvals}</p>
                           </div>
                           <div>
-                            <p className="text-slate-500 text-[9px] uppercase font-bold">Rating</p>
-                            <p className="font-bold text-amber-500 mt-0.5">{row.rating}★</p>
+                            <p className="text-slate-500 text-[9px] uppercase font-bold">QA Rate</p>
+                            <p className="font-bold text-amber-500 mt-0.5">{row.rating}</p>
                           </div>
                         </div>
                       )}
@@ -1466,30 +2019,134 @@ export default function PlatformRankingsPage() {
             <div className="flex items-center gap-2">
               <button
                 onClick={handleBulkVerify}
-                className="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-white text-[11px] font-bold rounded-lg transition-colors flex items-center gap-1 shadow-sm active:scale-95 cursor-pointer focus:outline-none"
+                disabled={isExecutingBulkAction}
+                className="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-white text-[11px] font-bold rounded-lg transition-colors flex items-center gap-1 shadow-sm active:scale-95 cursor-pointer focus:outline-none disabled:opacity-50"
               >
                 <Check className="w-3.5 h-3.5" /> Verify
               </button>
               <button
                 onClick={handleBulkSuspend}
-                className="px-3 py-1.5 bg-rose-500 hover:bg-rose-600 text-white text-[11px] font-bold rounded-lg transition-colors flex items-center gap-1 shadow-sm active:scale-95 cursor-pointer focus:outline-none"
+                disabled={isExecutingBulkAction}
+                className="px-3 py-1.5 bg-rose-500 hover:bg-rose-600 text-white text-[11px] font-bold rounded-lg transition-colors flex items-center gap-1 shadow-sm active:scale-95 cursor-pointer focus:outline-none disabled:opacity-50"
               >
                 <Trash2 className="w-3.5 h-3.5" /> Suspend
               </button>
               <button
                 onClick={handleBulkExport}
-                className="px-3 py-1.5 bg-[#161F30] border border-[#1E3A52] text-white text-[11px] font-bold rounded-lg transition-colors flex items-center gap-1 shadow-sm active:scale-95 cursor-pointer focus:outline-none hover:bg-[#233648]"
+                disabled={isExporting}
+                className="px-3 py-1.5 bg-[#161F30] border border-[#1E3A52] text-white text-[11px] font-bold rounded-lg transition-colors flex items-center gap-1 shadow-sm active:scale-95 cursor-pointer focus:outline-none hover:bg-[#233648] disabled:opacity-50"
               >
-                <Download className="w-3.5 h-3.5" /> Export
+                {isExporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                {isExporting ? "Exporting..." : "Export"}
               </button>
             </div>
             <button
               onClick={() => setSelectedIds([])}
-              className="text-slate-400 hover:text-white transition-colors text-[10px] uppercase font-bold pl-2 cursor-pointer focus:outline-none"
+              disabled={isExecutingBulkAction}
+              className="text-slate-400 hover:text-white transition-colors text-[10px] uppercase font-bold pl-2 cursor-pointer focus:outline-none disabled:opacity-40"
             >
               Clear
             </button>
           </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Confirmation Dialog for Bulk Actions */}
+      <AnimatePresence>
+        {bulkConfirmAction && (
+          <div className="fixed inset-0 z-[110] flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => !isExecutingBulkAction && setBulkConfirmAction(null)}
+              className="fixed inset-0 bg-black/80 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 10 }}
+              className="bg-[#0B0F19] border border-[#1E293B] rounded-2xl w-full max-w-md p-6 text-white shadow-2xl relative z-10 space-y-4"
+            >
+              <div className="flex items-start gap-3">
+                <div
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${
+                    bulkConfirmAction === "suspend"
+                      ? "bg-rose-500/10 text-rose-400 border border-rose-500/30"
+                      : "bg-emerald-500/10 text-emerald-400 border border-emerald-500/30"
+                  }`}
+                >
+                  {bulkConfirmAction === "suspend" ? (
+                    <AlertTriangle className="w-5 h-5" />
+                  ) : (
+                    <CheckCircle className="w-5 h-5" />
+                  )}
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-white">
+                    {bulkConfirmAction === "suspend" ? "Confirm Account Suspension" : "Confirm Batch Verification"}
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+                    {bulkConfirmAction === "suspend" ? (
+                      <>
+                        Are you sure you want to suspend{" "}
+                        <span className="text-rose-400 font-bold">{selectedIds.length}</span> selected candidate(s)?
+                        Suspended users will be barred from attempting tests or accessing platform features.
+                      </>
+                    ) : (
+                      <>
+                        Are you sure you want to verify{" "}
+                        <span className="text-emerald-400 font-bold">{selectedIds.length}</span> selected candidate(s)?
+                        Their account status will be set to approved.
+                      </>
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-semibold text-slate-300">
+                  Reason for Action (Optional audit trail)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Identity verified / Term violation..."
+                  value={bulkActionReason}
+                  onChange={e => setBulkActionReason(e.target.value)}
+                  disabled={isExecutingBulkAction}
+                  className="w-full bg-[#060814] border border-[#161F30] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-primary placeholder:text-slate-600"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[#161F30]">
+                <button
+                  type="button"
+                  onClick={() => setBulkConfirmAction(null)}
+                  disabled={isExecutingBulkAction}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-white transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmBulkAction}
+                  disabled={isExecutingBulkAction}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+                    bulkConfirmAction === "suspend"
+                      ? "bg-rose-600 hover:bg-rose-500 text-white"
+                      : "bg-emerald-600 hover:bg-emerald-500 text-white"
+                  } disabled:opacity-50`}
+                >
+                  {isExecutingBulkAction && (
+                    <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  )}
+                  {bulkConfirmAction === "suspend"
+                    ? `Suspend (${selectedIds.length})`
+                    : `Verify (${selectedIds.length})`}
+                </button>
+              </div>
+            </motion.div>
+          </div>
         )}
       </AnimatePresence>
 
@@ -1611,7 +2268,54 @@ export default function PlatformRankingsPage() {
                           <span className="px-2.5 py-1 text-[10px] bg-blue-500/10 text-blue-400 font-bold rounded-lg border border-blue-500/20">
                             {profileData.batch}
                           </span>
+                          <span
+                            className={`px-2.5 py-1 text-[10px] font-bold rounded-lg border ${
+                              profileData.account_status === "suspended"
+                                ? "bg-rose-500/10 text-rose-400 border-rose-500/20"
+                                : profileData.account_status === "approved"
+                                ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                                : "bg-blue-500/10 text-blue-400 border-blue-500/20"
+                            }`}
+                          >
+                            Status: {profileData.account_status || "Active"}
+                          </span>
                         </div>
+
+                        {/* Quick Status Action Controls (Super Admin Only) */}
+                        {isSuperAdmin && (
+                          <div className="w-full mt-4 pt-3 border-t border-[#161F30] flex items-center justify-center gap-2">
+                            {profileData.account_status !== "approved" && (
+                              <button
+                                onClick={() => handleUpdateCandidateStatus(profileData.id, "approved")}
+                                disabled={isUpdatingStatus}
+                                className="px-2.5 py-1 text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/20 rounded-lg transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                title="Approve and verify candidate"
+                              >
+                                {isUpdatingStatus ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />} Verify
+                              </button>
+                            )}
+                            {profileData.account_status !== "suspended" && (
+                              <button
+                                onClick={() => handleUpdateCandidateStatus(profileData.id, "suspended")}
+                                disabled={isUpdatingStatus}
+                                className="px-2.5 py-1 text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/30 hover:bg-rose-500/20 rounded-lg transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                title="Suspend candidate access"
+                              >
+                                {isUpdatingStatus ? <Loader2 className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />} Suspend
+                              </button>
+                            )}
+                            {profileData.account_status === "suspended" && (
+                              <button
+                                onClick={() => handleUpdateCandidateStatus(profileData.id, "active")}
+                                disabled={isUpdatingStatus}
+                                className="px-2.5 py-1 text-[10px] font-bold bg-blue-500/10 text-blue-400 border border-blue-500/30 hover:bg-blue-500/20 rounded-lg transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                title="Reactivate candidate account"
+                              >
+                                {isUpdatingStatus ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />} Activate
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       {/* Contact Info Card */}
@@ -1651,38 +2355,228 @@ export default function PlatformRankingsPage() {
 
                       {/* Internal Admin Notes Section */}
                       <div className="p-4 bg-[#0B0F19] border border-[#161F30] rounded-2xl space-y-3 text-xs">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                          Internal Admin Notes
-                        </p>
-                        <div className="space-y-1">
-                          <label className="block text-[10px] font-semibold text-slate-400">
-                            Admin Notes
-                          </label>
-                          <textarea
-                            placeholder="Write review notes..."
-                            value={adminNotes}
-                            onChange={e => setAdminNotes(e.target.value)}
-                            className="w-full bg-[#060814] border border-[#161F30] rounded-xl p-2.5 text-white placeholder-slate-650 focus:outline-none focus:border-primary resize-y h-16 min-h-[50px] text-xs"
-                          ></textarea>
+                        <div className="flex items-center justify-between">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                            <FileText className="w-3.5 h-3.5 text-primary" />
+                            Internal Admin Notes
+                          </p>
+                          {lastSavedTime && (
+                            <span className="text-[10px] text-emerald-400 font-medium flex items-center gap-1">
+                              <Check className="w-3 h-3" />
+                              Saved at {lastSavedTime}
+                            </span>
+                          )}
                         </div>
-                        <div className="space-y-1">
-                          <label className="block text-[10px] font-semibold text-slate-400">
-                            Academic Feedback
-                          </label>
-                          <textarea
-                            placeholder="Write solution feedback..."
-                            value={expertFeedback}
-                            onChange={e => setExpertFeedback(e.target.value)}
-                            className="w-full bg-[#060814] border border-[#161F30] rounded-xl p-2.5 text-white placeholder-slate-650 focus:outline-none focus:border-primary resize-y h-16 min-h-[50px] text-xs"
-                          ></textarea>
+
+                        {/* View Switcher: Quick Form vs Audit Log */}
+                        <div className="flex items-center gap-1 bg-[#060814] p-1 rounded-xl border border-[#161F30]">
+                          <button
+                            type="button"
+                            onClick={() => setNotesViewMode("quick")}
+                            className={`flex-1 py-1 px-2 rounded-lg text-[10px] font-bold transition-all ${
+                              notesViewMode === "quick"
+                                ? "bg-primary text-white shadow-sm"
+                                : "text-slate-400 hover:text-white"
+                            }`}
+                          >
+                            Quick Overview
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setNotesViewMode("log")}
+                            className={`flex-1 py-1 px-2 rounded-lg text-[10px] font-bold transition-all flex items-center justify-center gap-1 ${
+                              notesViewMode === "log"
+                                ? "bg-primary text-white shadow-sm"
+                                : "text-slate-400 hover:text-white"
+                            }`}
+                          >
+                            Audit Log
+                            {notesHistory.length > 0 && (
+                              <span className="px-1.5 py-0.2 bg-white/20 rounded-full text-[9px]">
+                                {notesHistory.length}
+                              </span>
+                            )}
+                          </button>
                         </div>
-                        <Button
-                          onClick={handleSaveNotes}
-                          disabled={isSavingNotes}
-                          className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-9 rounded-xl text-xs"
-                        >
-                          {isSavingNotes ? "Saving Notes..." : "Update Notes"}
-                        </Button>
+
+                        {notesViewMode === "quick" ? (
+                          <div className="space-y-3">
+                            <div className="space-y-1">
+                              <label className="block text-[10px] font-semibold text-slate-400">
+                                Admin Notes
+                              </label>
+                              <textarea
+                                placeholder="Write persistent review notes..."
+                                value={adminNotes}
+                                onChange={e => setAdminNotes(e.target.value)}
+                                className="w-full bg-[#060814] border border-[#161F30] rounded-xl p-2.5 text-white placeholder-slate-650 focus:outline-none focus:border-primary resize-y h-16 min-h-[50px] text-xs"
+                              ></textarea>
+                            </div>
+                            <div className="space-y-1">
+                              <label className="block text-[10px] font-semibold text-slate-400">
+                                Academic Feedback
+                              </label>
+                              <textarea
+                                placeholder="Write persistent solution feedback..."
+                                value={expertFeedback}
+                                onChange={e => setExpertFeedback(e.target.value)}
+                                className="w-full bg-[#060814] border border-[#161F30] rounded-xl p-2.5 text-white placeholder-slate-650 focus:outline-none focus:border-primary resize-y h-16 min-h-[50px] text-xs"
+                              ></textarea>
+                            </div>
+                            <Button
+                              onClick={handleSaveNotes}
+                              disabled={isSavingNotes}
+                              className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-9 rounded-xl text-xs flex items-center justify-center gap-1.5"
+                            >
+                              {isSavingNotes ? (
+                                <>
+                                  <RotateCcw className="w-3.5 h-3.5 animate-spin" />
+                                  Persisting Notes...
+                                </>
+                              ) : (
+                                <>
+                                  <Check className="w-3.5 h-3.5" />
+                                  Update & Persist Notes
+                                </>
+                              )}
+                            </Button>
+                          </div>
+                        ) : (
+                          <div className="space-y-3">
+                            {/* New Note Form */}
+                            <div className="p-2.5 bg-[#060814] border border-[#161F30] rounded-xl space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[10px] font-semibold text-slate-400">Add Entry</span>
+                                <select
+                                  value={newLogType}
+                                  onChange={e => setNewLogType(e.target.value as any)}
+                                  className="bg-[#0B0F19] border border-[#161F30] rounded-lg px-2 py-0.5 text-[10px] text-slate-300 focus:outline-none"
+                                >
+                                  <option value="admin_note">Admin Note</option>
+                                  <option value="expert_feedback">Academic Feedback</option>
+                                </select>
+                              </div>
+                              <textarea
+                                placeholder="Write a new audit note entry..."
+                                value={newLogContent}
+                                onChange={e => setNewLogContent(e.target.value)}
+                                className="w-full bg-[#0B0F19] border border-[#161F30] rounded-lg p-2 text-white placeholder-slate-650 focus:outline-none focus:border-primary resize-y h-14 text-xs"
+                              ></textarea>
+                              <Button
+                                onClick={handleCreateLogNote}
+                                disabled={isCreatingLog || !newLogContent.trim()}
+                                className="w-full bg-primary/80 hover:bg-primary text-white font-semibold h-7 rounded-lg text-[10px]"
+                              >
+                                {isCreatingLog ? "Adding..." : "+ Add Note to Log"}
+                              </Button>
+                            </div>
+
+                            {/* Note History Timeline */}
+                            <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                              {notesHistory.length === 0 ? (
+                                <div className="text-center py-4 text-slate-500 text-[11px] bg-[#060814] rounded-xl border border-dashed border-[#161F30]">
+                                  No internal notes recorded yet.
+                                </div>
+                              ) : (
+                                notesHistory.map(note => (
+                                  <div
+                                    key={note.id}
+                                    className="p-2.5 bg-[#060814] border border-[#161F30] rounded-xl space-y-1.5"
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div className="flex items-center gap-1.5">
+                                        <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                          note.note_type === "expert_feedback"
+                                            ? "bg-purple-500/20 text-purple-300 border border-purple-500/30"
+                                            : "bg-blue-500/20 text-blue-300 border border-blue-500/30"
+                                        }`}>
+                                          {note.note_type === "expert_feedback" ? "Academic" : "Admin"}
+                                        </span>
+                                        <span className="text-[10px] text-slate-400 font-medium truncate max-w-[100px]">
+                                          {note.admin_name}
+                                        </span>
+                                      </div>
+                                      <div className="flex items-center gap-1">
+                                        <span className="text-[9px] text-slate-500">
+                                          {new Date(note.created_at).toLocaleDateString([], { month: "short", day: "numeric" })}
+                                        </span>
+                                        {editingNoteId !== note.id && (
+                                          <button
+                                            onClick={() => {
+                                              setEditingNoteId(note.id);
+                                              setEditingContent(note.content);
+                                            }}
+                                            className="p-1 hover:text-white text-slate-500 transition-colors"
+                                            title="Edit note"
+                                          >
+                                            <Edit2 className="w-3 h-3" />
+                                          </button>
+                                        )}
+                                        {deletingNoteId !== note.id && (
+                                          <button
+                                            onClick={() => setDeletingNoteId(note.id)}
+                                            className="p-1 hover:text-rose-400 text-slate-500 transition-colors"
+                                            title="Delete note"
+                                          >
+                                            <Trash2 className="w-3 h-3" />
+                                          </button>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    {editingNoteId === note.id ? (
+                                      <div className="space-y-1.5 pt-1">
+                                        <textarea
+                                          value={editingContent}
+                                          onChange={e => setEditingContent(e.target.value)}
+                                          className="w-full bg-[#0B0F19] border border-[#161F30] rounded-lg p-1.5 text-white text-xs focus:outline-none focus:border-primary resize-y h-14"
+                                        />
+                                        <div className="flex items-center justify-end gap-1.5">
+                                          <button
+                                            onClick={() => setEditingNoteId(null)}
+                                            className="px-2 py-0.5 rounded text-[10px] text-slate-400 hover:text-white"
+                                          >
+                                            Cancel
+                                          </button>
+                                          <button
+                                            onClick={() => handleSaveEditNote(note.id)}
+                                            disabled={isUpdatingNote}
+                                            className="px-2.5 py-0.5 bg-primary text-white rounded text-[10px] font-bold"
+                                          >
+                                            {isUpdatingNote ? "Saving..." : "Save"}
+                                          </button>
+                                        </div>
+                                      </div>
+                                    ) : deletingNoteId === note.id ? (
+                                      <div className="p-2 bg-rose-950/30 border border-rose-800/40 rounded-lg text-[10px] space-y-1">
+                                        <p className="text-rose-300 font-semibold">Delete this note permanently?</p>
+                                        <div className="flex items-center justify-end gap-2">
+                                          <button
+                                            onClick={() => setDeletingNoteId(null)}
+                                            className="text-slate-400 hover:text-white text-[10px]"
+                                          >
+                                            Cancel
+                                          </button>
+                                          <button
+                                            onClick={() => handleConfirmDeleteNote(note.id)}
+                                            disabled={isDeletingNote}
+                                            className="px-2 py-0.5 bg-rose-600 hover:bg-rose-500 text-white rounded text-[10px] font-bold"
+                                          >
+                                            {isDeletingNote ? "Deleting..." : "Confirm Delete"}
+                                          </button>
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      <p className="text-[11px] text-slate-200 break-words whitespace-pre-wrap leading-relaxed">
+                                        {note.content}
+                                      </p>
+                                    )}
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
 
