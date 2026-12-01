@@ -36,6 +36,7 @@ import {
   reviewBucketQuestion,
   approveEntireMockBucket,
 } from "@/lib/actions/question";
+import QuestionRichText from "../QuestionRichText";
 
 interface BucketStats {
   totalCount: number;
@@ -394,31 +395,35 @@ export default function ExpertBucketReviewModal({
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         onClick={onClose}
-        className="absolute inset-0 bg-black/80 backdrop-blur-md"
+        className="absolute inset-0 bg-slate-950/60 dark:bg-black/80 backdrop-blur-sm"
       />
 
       {/* Main Shell */}
       <motion.div
-        initial={{ scale: 0.95, opacity: 0, y: 15 }}
+        initial={{ scale: 0.98, opacity: 0, y: 10 }}
         animate={{ scale: 1, opacity: 1, y: 0 }}
-        exit={{ scale: 0.95, opacity: 0, y: 15 }}
-        transition={{ type: "spring", stiffness: 320, damping: 26 }}
-        className="relative w-full max-w-[1240px] h-[92vh] max-h-[880px] bg-[#0c1424] border border-white/[0.08] rounded-2xl shadow-[0_32px_64px_rgba(0,0,0,0.7)] flex flex-col overflow-hidden z-10"
+        exit={{ scale: 0.98, opacity: 0, y: 10 }}
+        transition={{ duration: 0.16, ease: "easeOut" }}
+        role="dialog"
+        aria-modal="true"
+        className="relative w-full max-w-[1240px] h-[92vh] max-h-[880px] bg-white dark:bg-[#0d1527] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden z-10 text-slate-900 dark:text-slate-100"
       >
         {/* Top Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-white/[0.08] bg-slate-900/40 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-[#0a1020] shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-violet-500/10 border border-violet-500/25 flex items-center justify-center text-violet-600 dark:text-violet-400 shrink-0">
               <Layers size={20} />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-base font-black text-white tracking-tight">
-                  {role === "admin" ? "Expert Mock Question Bucket Review" : "Mock Submission Bucket Inspector"}
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-base font-bold text-slate-900 dark:text-white tracking-tight">
+                  {role === "admin"
+                    ? "Expert Mock Question Bucket Review"
+                    : "Mock Submission Bucket Inspector"}
                 </h3>
                 {activeBucket && getStatusBadge(activeBucket.status)}
               </div>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
                 {role === "admin"
                   ? "Sequential moderator queue for reviewing Expert-submitted Mock sessions."
                   : "Inspect, verify, and submit your Mock session questions for Admin review."}
@@ -426,46 +431,48 @@ export default function ExpertBucketReviewModal({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            {/* Admin Bulk Approve Entire Bucket Action */}
+          <div className="flex items-center gap-2 shrink-0">
             {role === "admin" && activeBucket && activeBucket.status !== "approved" && (
               <button
                 type="button"
                 onClick={() => setBulkApproveConfirmOpen(true)}
-                className="px-3.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                className="px-3.5 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-emerald-700 dark:text-emerald-300 text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 <CheckCircle2 size={14} />
                 Approve Entire Bucket
               </button>
             )}
 
-            {/* Expert Submit Bucket for Approval Action */}
-            {role === "expert" && activeBucket && activeBucket.status !== "pending_review" && activeBucket.status !== "approved" && (
-              <button
-                type="button"
-                onClick={() => setSubmitBucketConfirmOpen(true)}
-                className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-lg shadow-indigo-500/25 border border-indigo-400/30"
-              >
-                <Send size={13} />
-                Submit Bucket for Approval
-              </button>
-            )}
+            {role === "expert" &&
+              activeBucket &&
+              activeBucket.status !== "pending_review" &&
+              activeBucket.status !== "approved" && (
+                <button
+                  type="button"
+                  onClick={() => setSubmitBucketConfirmOpen(true)}
+                  className="px-3.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Send size={13} />
+                  Submit Bucket for Approval
+                </button>
+              )}
 
             <button
+              type="button"
               onClick={onClose}
-              className="p-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] text-slate-400 hover:text-white transition-all cursor-pointer"
+              aria-label="Close bucket review modal"
+              className="p-2 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
             >
               <X size={18} />
             </button>
           </div>
         </div>
 
-        {/* Modal Body: Left sidebar (Buckets list) + Right workspace (Sequential question reviewer) */}
+        {/* Modal Body */}
         <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[320px_1fr] overflow-hidden">
           {/* Left Column: Buckets List */}
-          <div className="border-r border-white/[0.08] bg-slate-900/20 flex flex-col overflow-hidden">
-            {/* Search & Filter Bar */}
-            <div className="p-3 border-b border-white/[0.06] space-y-2 shrink-0">
+          <div className="border-r border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-[#0a1020] flex flex-col overflow-hidden">
+            <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2 shrink-0">
               <div className="relative">
                 <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
@@ -473,20 +480,20 @@ export default function ExpertBucketReviewModal({
                   placeholder="Search bucket code or session..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#111928] border border-white/[0.1] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-[#0d1527] border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-violet-500"
                 />
               </div>
 
-              {/* Status Filter Tabs */}
-              <div className="flex items-center gap-1 overflow-x-auto pb-1" style={{ scrollbarWidth: "none" }}>
+              <div className="flex items-center gap-1 overflow-x-auto pb-1">
                 {["all", "pending_review", "draft", "approved", "rejected"].map((st) => (
                   <button
                     key={st}
+                    type="button"
                     onClick={() => setStatusFilter(st)}
-                    className={`px-2 py-0.5 rounded-lg text-[10px] font-bold whitespace-nowrap capitalize transition-all cursor-pointer ${
+                    className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold whitespace-nowrap capitalize transition-colors cursor-pointer ${
                       statusFilter === st
-                        ? "bg-indigo-600 text-white shadow-sm"
-                        : "text-slate-400 hover:text-white hover:bg-white/[0.04]"
+                        ? "bg-violet-600 text-white"
+                        : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800"
                     }`}
                   >
                     {st === "pending_review" ? "Pending" : st}
@@ -495,12 +502,13 @@ export default function ExpertBucketReviewModal({
               </div>
             </div>
 
-            {/* Buckets List Scrollable */}
-            <div className="flex-1 overflow-y-auto p-2 space-y-2" style={{ scrollbarWidth: "thin", scrollbarColor: "rgba(255,255,255,0.08) transparent" }}>
+            <div className="flex-1 overflow-y-auto p-2 space-y-2">
               {isLoadingBuckets ? (
                 <div className="p-6 text-center text-xs text-slate-500">Loading buckets...</div>
               ) : buckets.length === 0 ? (
-                <div className="p-6 text-center text-xs text-slate-500">No submission buckets found.</div>
+                <div className="p-6 text-center text-xs text-slate-500">
+                  No submission buckets found.
+                </div>
               ) : (
                 buckets.map((b) => {
                   const isSelected = selectedBucketId === b.id;
@@ -508,39 +516,38 @@ export default function ExpertBucketReviewModal({
                     <div
                       key={b.id}
                       onClick={() => setSelectedBucketId(b.id)}
-                      className={`p-3 rounded-xl border transition-all cursor-pointer text-left ${
+                      className={`p-3 rounded-xl border transition-colors cursor-pointer text-left ${
                         isSelected
-                          ? "bg-indigo-600/15 border-indigo-500/40 shadow-md shadow-indigo-500/10"
-                          : "bg-white/[0.02] border-white/[0.05] hover:bg-white/[0.04] hover:border-white/[0.1]"
+                          ? "bg-violet-50 dark:bg-violet-500/15 border-violet-300 dark:border-violet-500/40"
+                          : "bg-white dark:bg-slate-900/40 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700"
                       }`}
                     >
                       <div className="flex items-center justify-between gap-1 mb-1">
-                        <span className="font-mono text-[10px] font-black text-indigo-400">
+                        <span className="font-mono text-[10px] font-bold text-violet-700 dark:text-violet-400">
                           {b.bucket_code}
                         </span>
                         {getStatusBadge(b.status)}
                       </div>
 
-                      <h4 className="text-xs font-bold text-white line-clamp-1 mb-1">
+                      <h4 className="text-xs font-bold text-slate-900 dark:text-white line-clamp-1 mb-1">
                         {b.session_name}
                       </h4>
 
-                      <div className="flex items-center gap-1.5 text-[10px] text-slate-400 mb-2">
+                      <div className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400 mb-2 tabular-nums">
                         <User size={11} />
                         <span className="truncate max-w-[120px] font-medium">{b.expert_name}</span>
                         <span>•</span>
                         <span>{b.stats.totalCount} Qs</span>
                       </div>
 
-                      {/* Difficulty breakdown pill bar */}
-                      <div className="grid grid-cols-3 gap-1 text-[9px] font-mono text-center pt-1 border-t border-white/[0.04]">
-                        <span className="text-emerald-400 bg-emerald-500/10 rounded py-0.5">
+                      <div className="grid grid-cols-3 gap-1 text-[10px] font-mono text-center pt-1.5 border-t border-slate-200/80 dark:border-slate-800 tabular-nums">
+                        <span className="text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 rounded py-0.5">
                           E: {b.stats.easyCount}
                         </span>
-                        <span className="text-amber-400 bg-amber-500/10 rounded py-0.5">
+                        <span className="text-amber-700 dark:text-amber-400 bg-amber-500/10 rounded py-0.5">
                           M: {b.stats.mediumCount}
                         </span>
-                        <span className="text-rose-400 bg-rose-500/10 rounded py-0.5">
+                        <span className="text-rose-700 dark:text-rose-400 bg-rose-500/10 rounded py-0.5">
                           H: {b.stats.hardCount}
                         </span>
                       </div>
@@ -551,100 +558,107 @@ export default function ExpertBucketReviewModal({
             </div>
           </div>
 
-          {/* Right Column: Question Sequential Reviewer Workspace */}
-          <div className="flex flex-col overflow-hidden bg-slate-950/40">
+          {/* Right Column */}
+          <div className="flex flex-col overflow-hidden bg-white dark:bg-[#0d1527]">
             {isLoadingDetails ? (
-              <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
+              <div className="flex-1 flex items-center justify-center text-xs text-slate-500 dark:text-slate-400">
                 Loading bucket questions...
               </div>
             ) : !activeBucket || currentQuestions.length === 0 ? (
               <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-                <div className="w-14 h-14 rounded-2xl bg-white/[0.03] border border-white/[0.06] flex items-center justify-center text-slate-500 mb-3">
+                <div className="w-14 h-14 rounded-2xl bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-400 mb-3">
                   <HelpCircle size={28} />
                 </div>
-                <h4 className="text-sm font-bold text-white">No Questions in This Bucket</h4>
-                <p className="text-xs text-slate-400 mt-1 max-w-sm">
-                  This bucket does not contain any questions yet. Add questions with Session Type "Mock" to populate this bucket.
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                  No Questions in This Bucket
+                </h4>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm">
+                  This bucket does not contain any questions yet. Add questions with Session Type &ldquo;Mock&rdquo; to populate it.
                 </p>
               </div>
             ) : (
               <>
-                {/* Bucket Sub-Header & Sequential Question Progress Bar */}
-                <div className="px-6 py-3 border-b border-white/[0.06] bg-slate-900/40 shrink-0 flex items-center justify-between gap-4">
-                  <div className="flex items-center gap-3">
-                    <span className="text-xs font-black text-white">
+                <div className="px-6 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0a1020] shrink-0 flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <span className="text-xs font-bold text-slate-900 dark:text-white tabular-nums">
                       Question {activeQuestionIndex + 1} of {currentQuestions.length}
                     </span>
-                    <span className="font-mono text-[10.5px] text-indigo-400 bg-indigo-500/10 px-2 py-0.5 rounded border border-indigo-500/20">
+                    <span className="font-mono text-[11px] text-violet-700 dark:text-violet-300 bg-violet-500/10 px-2 py-0.5 rounded border border-violet-500/20">
                       {currentQuestion.question_code}
                     </span>
-                    {getDifficultyBadge(currentQuestion.difficulty_code, currentQuestion.difficulty_name)}
+                    {getDifficultyBadge(
+                      currentQuestion.difficulty_code,
+                      currentQuestion.difficulty_name
+                    )}
                     {getStatusBadge(currentQuestion.status)}
                   </div>
 
-                  {/* Navigation controls */}
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 tabular-nums">
                     <button
                       type="button"
                       disabled={activeQuestionIndex === 0}
                       onClick={() => setActiveQuestionIndex((prev) => Math.max(0, prev - 1))}
-                      className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] disabled:opacity-30 disabled:cursor-not-allowed text-white transition-all cursor-pointer"
+                      className="p-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-35 disabled:cursor-not-allowed text-slate-700 dark:text-white transition-colors cursor-pointer"
                     >
                       <ChevronLeft size={16} />
                     </button>
-                    <span className="text-xs font-mono text-slate-400 px-1">
+                    <span className="text-xs font-mono text-slate-500 dark:text-slate-400 px-1">
                       {activeQuestionIndex + 1} / {currentQuestions.length}
                     </span>
                     <button
                       type="button"
                       disabled={activeQuestionIndex >= currentQuestions.length - 1}
-                      onClick={() => setActiveQuestionIndex((prev) => Math.min(currentQuestions.length - 1, prev + 1))}
-                      className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] disabled:opacity-30 disabled:cursor-not-allowed text-white transition-all cursor-pointer"
+                      onClick={() =>
+                        setActiveQuestionIndex((prev) =>
+                          Math.min(currentQuestions.length - 1, prev + 1)
+                        )
+                      }
+                      className="p-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-35 disabled:cursor-not-allowed text-slate-700 dark:text-white transition-colors cursor-pointer"
                     >
                       <ChevronRight size={16} />
                     </button>
                   </div>
                 </div>
 
-                {/* Question Details Content Viewport */}
-                <div className="flex-1 overflow-y-auto p-6 space-y-5" style={{ scrollbarWidth: "thin", scrollbarColor: "rgba(255,255,255,0.08) transparent" }}>
-                  {/* Rejection Alert if rejected */}
+                <div className="flex-1 overflow-y-auto p-6 space-y-5">
                   {currentQuestion.status === "rejected" && (
-                    <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/25 flex items-start gap-3 text-rose-200">
-                      <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                    <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 flex items-start gap-3 text-rose-800 dark:text-rose-200">
+                      <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
                       <div>
-                        <span className="text-[10px] font-black uppercase tracking-wider text-rose-400 block mb-0.5">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400 block mb-0.5">
                           Admin Rejection Feedback
                         </span>
                         <p className="text-xs font-medium leading-relaxed">
-                          "{currentQuestion.rejection_reason || "Revisions required."}"
+                          &ldquo;{currentQuestion.rejection_reason || "Revisions required."}&rdquo;
                         </p>
                       </div>
                     </div>
                   )}
 
-                  {/* Statement Section */}
                   <div className="space-y-2">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
                       Question Statement
                     </span>
-                    <div className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.06] text-white text-sm leading-relaxed space-y-3">
-                      {stmtParsed.text && <p className="whitespace-pre-wrap">{stmtParsed.text}</p>}
+                    <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white text-sm leading-relaxed space-y-3">
+                      {stmtParsed.text && (
+                        <div>
+                          <QuestionRichText text={stmtParsed.text} />
+                        </div>
+                      )}
                       {stmtParsed.image && (
                         <div className="pt-2">
                           <img
                             src={stmtParsed.image}
                             alt="Question Diagram"
-                            className="max-h-60 rounded-lg border border-white/[0.1] object-contain bg-black/40"
+                            className="max-h-60 rounded-lg border border-slate-200 dark:border-slate-700 object-contain bg-white dark:bg-[#0a1020]"
                           />
                         </div>
                       )}
                     </div>
                   </div>
 
-                  {/* Options List */}
                   <div className="space-y-2">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
                       Options &amp; Correct Answer
                     </span>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -653,24 +667,26 @@ export default function ExpertBucketReviewModal({
                           key={opt.id || opt.option_key}
                           className={`p-3 rounded-xl border flex items-center justify-between gap-3 ${
                             opt.is_correct
-                              ? "bg-emerald-500/10 border-emerald-500/40 text-emerald-200 shadow-sm shadow-emerald-500/10"
-                              : "bg-white/[0.02] border-white/[0.06] text-slate-300"
+                              ? "bg-emerald-50 dark:bg-emerald-500/10 border-emerald-300 dark:border-emerald-500/40 text-emerald-900 dark:text-emerald-200"
+                              : "bg-slate-50/70 dark:bg-slate-900/40 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300"
                           }`}
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
                             <span
-                              className={`w-6 h-6 rounded-lg font-mono text-xs font-black flex items-center justify-center shrink-0 ${
+                              className={`w-6 h-6 rounded-lg font-mono text-xs font-bold flex items-center justify-center shrink-0 ${
                                 opt.is_correct
-                                  ? "bg-emerald-500 text-slate-950"
-                                  : "bg-white/[0.06] text-slate-400"
+                                  ? "bg-emerald-600 text-white"
+                                  : "bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-700"
                               }`}
                             >
                               {opt.option_key}
                             </span>
-                            <span className="text-xs truncate font-medium">{opt.option_text || "(Option text)"}</span>
+                            <span className="text-xs truncate font-medium">
+                              <QuestionRichText text={opt.option_text || "(Option text)"} />
+                            </span>
                           </div>
                           {opt.is_correct && (
-                            <span className="flex items-center gap-1 text-[9px] font-black uppercase tracking-wider text-emerald-400 shrink-0">
+                            <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 shrink-0">
                               <Check size={12} className="stroke-[3]" /> Correct
                             </span>
                           )}
@@ -679,55 +695,73 @@ export default function ExpertBucketReviewModal({
                     </div>
                   </div>
 
-                  {/* Explanation Section */}
                   {(expParsed.text || expParsed.image) && (
                     <div className="space-y-2">
-                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
                         Detailed Explanation
                       </span>
-                      <div className="p-4 rounded-xl bg-white/[0.02] border border-white/[0.05] text-slate-300 text-xs leading-relaxed space-y-2">
-                        {expParsed.text && <p className="whitespace-pre-wrap">{expParsed.text}</p>}
+                      <div className="p-4 rounded-xl bg-violet-50/70 dark:bg-violet-500/[0.05] border border-violet-200 dark:border-violet-500/20 text-slate-800 dark:text-slate-300 text-xs leading-relaxed space-y-2">
+                        {expParsed.text && (
+                          <div>
+                            <QuestionRichText text={expParsed.text} />
+                          </div>
+                        )}
                         {expParsed.image && (
                           <img
                             src={expParsed.image}
                             alt="Explanation Diagram"
-                            className="max-h-52 rounded-lg border border-white/[0.1] object-contain bg-black/40"
+                            className="max-h-52 rounded-lg border border-slate-200 dark:border-slate-700 object-contain bg-white dark:bg-[#0a1020]"
                           />
                         )}
                       </div>
                     </div>
                   )}
 
-                  {/* Metadata & Marks */}
-                  <div className="flex items-center gap-4 text-xs font-mono text-slate-400 pt-2 border-t border-white/[0.04]">
-                    <span>Marks: <strong className="text-emerald-400">+{currentQuestion.marks}</strong></span>
-                    <span>Negative: <strong className="text-rose-400">-{currentQuestion.negative_marks}</strong></span>
-                    <span>Language: <strong className="text-white">{currentQuestion.language_name}</strong></span>
+                  <div className="flex items-center gap-4 text-xs font-mono text-slate-500 dark:text-slate-400 pt-2 border-t border-slate-200 dark:border-slate-800 tabular-nums">
+                    <span>
+                      Marks:{" "}
+                      <strong className="text-emerald-600 dark:text-emerald-400">
+                        +{currentQuestion.marks}
+                      </strong>
+                    </span>
+                    <span>
+                      Negative:{" "}
+                      <strong className="text-rose-600 dark:text-rose-400">
+                        -{currentQuestion.negative_marks}
+                      </strong>
+                    </span>
+                    <span>
+                      Language:{" "}
+                      <strong className="text-slate-900 dark:text-white">
+                        {currentQuestion.language_name}
+                      </strong>
+                    </span>
                   </div>
                 </div>
 
                 {/* Footer Action Bar */}
-                <div className="px-6 py-4 border-t border-white/[0.08] bg-slate-900/60 shrink-0 flex items-center justify-between gap-4">
-                  {/* Left: Edit Question Button (Available for Expert when in draft/rejected state) */}
+                <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-[#0a1020] shrink-0 flex items-center justify-between gap-4">
                   <div>
-                    {role === "expert" && (activeBucket.status === "draft" || activeBucket.status === "rejected" || activeBucket.status === "partially_rejected") && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (onEditQuestion) {
-                            onClose();
-                            onEditQuestion(currentQuestion.id);
-                          }
-                        }}
-                        className="px-3.5 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] text-indigo-300 hover:text-white border border-white/[0.08] text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Edit2 size={13} />
-                        Edit Question
-                      </button>
-                    )}
+                    {role === "expert" &&
+                      (activeBucket.status === "draft" ||
+                        activeBucket.status === "rejected" ||
+                        activeBucket.status === "partially_rejected") && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (onEditQuestion) {
+                              onClose();
+                              onEditQuestion(currentQuestion.id);
+                            }
+                          }}
+                          className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-violet-700 dark:text-violet-300 border border-slate-200 dark:border-slate-700 text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Edit2 size={13} />
+                          Edit Question
+                        </button>
+                      )}
                   </div>
 
-                  {/* Right: Admin Moderation Controls or Expert Status */}
                   <div className="flex items-center gap-2.5">
                     {role === "admin" ? (
                       <>
@@ -735,7 +769,7 @@ export default function ExpertBucketReviewModal({
                           type="button"
                           disabled={isActionLoading || currentQuestion.status === "rejected"}
                           onClick={handleOpenRejectDialog}
-                          className="px-4 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+                          className="px-4 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-700 dark:text-rose-300 text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
                         >
                           <ThumbsDown size={14} />
                           Reject Question
@@ -744,24 +778,24 @@ export default function ExpertBucketReviewModal({
                           type="button"
                           disabled={isActionLoading || currentQuestion.status === "approved"}
                           onClick={handleApproveCurrentQuestion}
-                          className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer shadow-lg shadow-emerald-500/20 disabled:opacity-40"
+                          className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
                         >
                           <ThumbsUp size={14} />
                           Approve Question
                         </button>
                       </>
                     ) : (
-                      <div className="flex items-center gap-2 text-xs text-slate-400">
+                      <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                         {activeBucket.status === "pending_review" ? (
-                          <span className="flex items-center gap-1.5 text-amber-400 font-semibold">
+                          <span className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400 font-semibold">
                             <Lock size={12} /> Under Admin review (Locked)
                           </span>
                         ) : activeBucket.status === "approved" ? (
-                          <span className="flex items-center gap-1.5 text-emerald-400 font-semibold">
+                          <span className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-semibold">
                             <CheckCircle2 size={12} /> Approved by Admin
                           </span>
                         ) : (
-                          <span className="text-slate-400 font-medium">
+                          <span className="font-medium">
                             Draft mode. Ready to submit when all questions are complete.
                           </span>
                         )}
@@ -775,7 +809,7 @@ export default function ExpertBucketReviewModal({
         </div>
       </motion.div>
 
-      {/* ── REJECTION REASON MODAL (ADMIN MANDATORY FEEDBACK) ───────── */}
+      {/* REJECTION REASON MODAL */}
       <AnimatePresence>
         {rejectDialogOpen && (
           <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
@@ -784,38 +818,38 @@ export default function ExpertBucketReviewModal({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setRejectDialogOpen(false)}
-              className="absolute inset-0 bg-black/80 backdrop-blur-sm"
+              className="absolute inset-0 bg-slate-950/60 dark:bg-black/80 backdrop-blur-sm"
             />
             <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
+              initial={{ scale: 0.96, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="relative w-full max-w-md bg-[#0c1424] border border-rose-500/30 rounded-2xl p-6 shadow-2xl z-10 space-y-4"
+              exit={{ scale: 0.96, opacity: 0 }}
+              className="relative w-full max-w-md bg-white dark:bg-[#0d1527] border border-rose-300 dark:border-rose-500/30 rounded-2xl p-6 shadow-2xl z-10 space-y-4 text-slate-900 dark:text-white"
             >
-              <div className="flex items-center gap-2.5 text-rose-400">
+              <div className="flex items-center gap-2.5 text-rose-600 dark:text-rose-400">
                 <AlertTriangle size={20} />
-                <h4 className="text-sm font-black text-white uppercase tracking-wider">
+                <h4 className="text-sm font-bold uppercase tracking-wider">
                   Reject Question #{currentQuestion?.questionNumber}
                 </h4>
               </div>
 
-              <p className="text-xs text-slate-300">
-                Please provide specific feedback and reasons for rejecting this question. The author will see this feedback when revising.
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                Please provide specific feedback and reasons for rejecting this question.
               </p>
 
               <textarea
                 rows={4}
                 value={rejectFeedback}
                 onChange={(e) => setRejectFeedback(e.target.value)}
-                placeholder="Explain the required revisions (e.g. incorrect option key, ambiguous wording, diagram quality issue)..."
-                className="w-full p-3 text-xs bg-[#111928] border border-white/[0.1] focus:border-rose-500 rounded-xl text-white placeholder:text-slate-500 focus:outline-none"
+                placeholder="Explain required revisions..."
+                className="w-full p-3 text-xs bg-slate-50 dark:bg-[#0a1020] border border-slate-200 dark:border-slate-700 focus:border-rose-500 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none"
               />
 
               <div className="flex items-center justify-end gap-2.5 pt-2">
                 <button
                   type="button"
                   onClick={() => setRejectDialogOpen(false)}
-                  className="px-3.5 py-1.5 rounded-xl bg-white/[0.04] text-slate-300 hover:text-white text-xs font-bold transition-all cursor-pointer"
+                  className="px-3.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -823,7 +857,7 @@ export default function ExpertBucketReviewModal({
                   type="button"
                   disabled={isActionLoading || !rejectFeedback.trim()}
                   onClick={handleConfirmRejectQuestion}
-                  className="px-4 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white text-xs font-bold transition-all cursor-pointer"
+                  className="px-4 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer"
                 >
                   Confirm Rejection
                 </button>
@@ -833,7 +867,7 @@ export default function ExpertBucketReviewModal({
         )}
       </AnimatePresence>
 
-      {/* ── BULK APPROVE CONFIRMATION MODAL ───────────────────────── */}
+      {/* BULK APPROVE CONFIRMATION MODAL */}
       <AnimatePresence>
         {bulkApproveConfirmOpen && (
           <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
@@ -842,31 +876,34 @@ export default function ExpertBucketReviewModal({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setBulkApproveConfirmOpen(false)}
-              className="absolute inset-0 bg-black/80 backdrop-blur-sm"
+              className="absolute inset-0 bg-slate-950/60 dark:bg-black/80 backdrop-blur-sm"
             />
             <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
+              initial={{ scale: 0.96, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="relative w-full max-w-md bg-[#0c1424] border border-emerald-500/30 rounded-2xl p-6 shadow-2xl z-10 space-y-4"
+              exit={{ scale: 0.96, opacity: 0 }}
+              className="relative w-full max-w-md bg-white dark:bg-[#0d1527] border border-emerald-300 dark:border-emerald-500/30 rounded-2xl p-6 shadow-2xl z-10 space-y-4 text-slate-900 dark:text-white"
             >
-              <div className="flex items-center gap-2.5 text-emerald-400">
+              <div className="flex items-center gap-2.5 text-emerald-600 dark:text-emerald-400">
                 <CheckCircle2 size={20} />
-                <h4 className="text-sm font-black text-white uppercase tracking-wider">
+                <h4 className="text-sm font-bold uppercase tracking-wider">
                   Bulk Approve Entire Bucket
                 </h4>
               </div>
 
-              <p className="text-xs text-slate-300 leading-relaxed">
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                 Are you sure you want to approve all remaining pending questions in bucket{" "}
-                <strong className="text-white font-mono">{activeBucket?.bucket_code}</strong>? All questions will be published as active.
+                <strong className="text-slate-900 dark:text-white font-mono">
+                  {activeBucket?.bucket_code}
+                </strong>
+                ? All questions will be published as active.
               </p>
 
               <div className="flex items-center justify-end gap-2.5 pt-2">
                 <button
                   type="button"
                   onClick={() => setBulkApproveConfirmOpen(false)}
-                  className="px-3.5 py-1.5 rounded-xl bg-white/[0.04] text-slate-300 hover:text-white text-xs font-bold transition-all cursor-pointer"
+                  className="px-3.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -874,7 +911,7 @@ export default function ExpertBucketReviewModal({
                   type="button"
                   disabled={isActionLoading}
                   onClick={handleApproveEntireBucket}
-                  className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-bold transition-all cursor-pointer shadow-lg shadow-emerald-500/20"
+                  className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer"
                 >
                   Approve All Questions
                 </button>
@@ -884,7 +921,7 @@ export default function ExpertBucketReviewModal({
         )}
       </AnimatePresence>
 
-      {/* ── SUBMIT BUCKET CONFIRMATION MODAL (EXPERT) ─────────────────── */}
+      {/* SUBMIT BUCKET CONFIRMATION MODAL */}
       <AnimatePresence>
         {submitBucketConfirmOpen && (
           <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
@@ -893,30 +930,35 @@ export default function ExpertBucketReviewModal({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setSubmitBucketConfirmOpen(false)}
-              className="absolute inset-0 bg-black/80 backdrop-blur-sm"
+              className="absolute inset-0 bg-slate-950/60 dark:bg-black/80 backdrop-blur-sm"
             />
             <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
+              initial={{ scale: 0.96, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="relative w-full max-w-md bg-[#0c1424] border border-indigo-500/30 rounded-2xl p-6 shadow-2xl z-10 space-y-4"
+              exit={{ scale: 0.96, opacity: 0 }}
+              className="relative w-full max-w-md bg-white dark:bg-[#0d1527] border border-violet-300 dark:border-violet-500/30 rounded-2xl p-6 shadow-2xl z-10 space-y-4 text-slate-900 dark:text-white"
             >
-              <div className="flex items-center gap-2.5 text-indigo-400">
+              <div className="flex items-center gap-2.5 text-violet-600 dark:text-violet-400">
                 <Send size={20} />
-                <h4 className="text-sm font-black text-white uppercase tracking-wider">
+                <h4 className="text-sm font-bold uppercase tracking-wider">
                   Submit Bucket for Admin Review
                 </h4>
               </div>
 
-              <p className="text-xs text-slate-300 leading-relaxed">
-                You are submitting bucket <strong className="text-white font-mono">{activeBucket?.bucket_code}</strong> ({currentQuestions.length} questions) for Administrator approval. While under review, these questions will be locked from editing.
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                You are submitting bucket{" "}
+                <strong className="text-slate-900 dark:text-white font-mono">
+                  {activeBucket?.bucket_code}
+                </strong>{" "}
+                ({currentQuestions.length} questions) for Administrator approval. While under
+                review, these questions will be locked from editing.
               </p>
 
               <div className="flex items-center justify-end gap-2.5 pt-2">
                 <button
                   type="button"
                   onClick={() => setSubmitBucketConfirmOpen(false)}
-                  className="px-3.5 py-1.5 rounded-xl bg-white/[0.04] text-slate-300 hover:text-white text-xs font-bold transition-all cursor-pointer"
+                  className="px-3.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -924,7 +966,7 @@ export default function ExpertBucketReviewModal({
                   type="button"
                   disabled={isActionLoading}
                   onClick={handleSubmitBucketForApproval}
-                  className="px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-xs font-bold transition-all cursor-pointer shadow-lg shadow-indigo-500/25"
+                  className="px-4 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer"
                 >
                   Submit Bucket
                 </button>

@@ -145,8 +145,8 @@ export class AdminController {
       const questionIds = Array.isArray(req.body?.question_ids)
         ? req.body.question_ids
         : req.body?.question_id
-        ? [req.body.question_id]
-        : [];
+          ? [req.body.question_id]
+          : [];
       const result = await ReservationService.reserveQuestionsForSession({
         sessionId: id,
         questionIds,
@@ -425,8 +425,8 @@ export class AdminController {
         typeof err?.statusCode === "number"
           ? err.statusCode
           : String(err?.message || "").toLowerCase().includes("not found")
-          ? 404
-          : 500;
+            ? 404
+            : 500;
       sendError(
         res,
         status === 404 ? "Session not found." : err.message || "Failed to load session analytics",
@@ -516,7 +516,7 @@ export class AdminController {
       const status =
         err.statusCode ||
         (err.message?.includes("Quiz sessions are direct-published") ||
-        err.message?.includes("not in a reviewable status")
+          err.message?.includes("not in a reviewable status")
           ? 409
           : 500);
       sendError(res, err.message || "Approval action failed", status);
@@ -1059,7 +1059,7 @@ export class AdminController {
             updated_at: now,
           },
         });
-      } catch (_) {}
+      } catch (_) { }
 
       await prisma.subscription_audit_logs.create({
         data: {

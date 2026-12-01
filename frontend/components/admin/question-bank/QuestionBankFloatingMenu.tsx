@@ -2,14 +2,14 @@
 
 import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { 
-  Plus, 
-  X, 
-  Pencil, 
-  Upload, 
-  Sparkles, 
+import {
+  Plus,
+  X,
+  Pencil,
+  Upload,
+  Sparkles,
   FolderTree,
-  Clock 
+  Clock
 } from "lucide-react";
 
 interface QuestionBankFloatingMenuProps {
@@ -42,45 +42,51 @@ export default function QuestionBankFloatingMenu({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen]);
 
-  // Construct actions based on role permissions (ordered top-to-bottom so Single Question sits closest to FAB)
   const actions = [
     {
       id: "sub_category",
-      label: "Add with Sub-Category",
+      label: "Add Subject & Category",
       description: "Assign subject, chapter & topics",
-      icon: <FolderTree className="w-4 h-4 text-indigo-300" />,
-      iconBg: "bg-indigo-600/30 border-indigo-500/40 text-indigo-300",
+      icon: <FolderTree className="w-4 h-4 text-violet-600 dark:text-violet-300" />,
+      iconBg:
+        "bg-violet-50 dark:bg-violet-600/30 border-violet-200 dark:border-violet-500/40 text-violet-600 dark:text-violet-300",
       action: onSelectSubCategory,
-      visible: role === "admin"
+      visible: role === "admin",
     },
     {
       id: "expert_queue",
-      label: expertPendingCount > 0 ? `From Expert Queue (${expertPendingCount})` : "From Expert Queue",
+      label:
+        expertPendingCount > 0
+          ? `Expert Queue (${expertPendingCount})`
+          : "Expert Queue",
       description: "Review expert submissions",
-      icon: <Clock className="w-4 h-4 text-amber-300" />,
-      iconBg: "bg-amber-600/30 border-amber-500/40 text-amber-300",
+      icon: <Clock className="w-4 h-4 text-amber-600 dark:text-amber-300" />,
+      iconBg:
+        "bg-amber-50 dark:bg-amber-600/30 border-amber-200 dark:border-amber-500/40 text-amber-600 dark:text-amber-300",
       action: onSelectExpertQueue,
-      visible: role === "admin"
+      visible: role === "admin",
     },
     {
       id: "bulk_upload",
       label: "Bulk Upload",
-      description: "Upload Excel or CSV file",
-      icon: <Upload className="w-4 h-4 text-blue-300" />,
-      iconBg: "bg-blue-600/30 border-blue-500/40 text-blue-300",
+      description: "Upload CSV or JSON file",
+      icon: <Upload className="w-4 h-4 text-sky-600 dark:text-sky-300" />,
+      iconBg:
+        "bg-sky-50 dark:bg-sky-600/30 border-sky-200 dark:border-sky-500/40 text-sky-600 dark:text-sky-300",
       action: onSelectBulkUpload,
-      visible: true
+      visible: true,
     },
     {
       id: "single",
-      label: "Single Question",
+      label: "New Question",
       description: "Create one question manually",
-      icon: <Pencil className="w-4 h-4 text-purple-300" />,
-      iconBg: "bg-purple-600/30 border-purple-500/40 text-purple-300",
+      icon: <Pencil className="w-4 h-4 text-emerald-600 dark:text-emerald-300" />,
+      iconBg:
+        "bg-emerald-50 dark:bg-emerald-600/30 border-emerald-200 dark:border-emerald-500/40 text-emerald-600 dark:text-emerald-300",
       action: onSelectSingle,
-      visible: true
-    }
-  ].filter(a => a.visible);
+      visible: true,
+    },
+  ].filter((a) => a.visible);
 
   return (
     <div className="md:hidden">
@@ -100,7 +106,7 @@ export default function QuestionBankFloatingMenu({
       </AnimatePresence>
 
       {/* ── Fixed Floating Action Container ── */}
-      <div 
+      <div
         className="fixed z-50 flex flex-col items-end pointer-events-none"
         style={{
           bottom: "calc(1.25rem + env(safe-area-inset-bottom, 0px))",
@@ -110,7 +116,7 @@ export default function QuestionBankFloatingMenu({
         {/* ── Speed-Dial Actions (Expand upward from FAB) ── */}
         <AnimatePresence>
           {isOpen && (
-            <motion.div 
+            <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
@@ -123,8 +129,8 @@ export default function QuestionBankFloatingMenu({
                   initial={{ opacity: 0, y: 12, scale: 0.9 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 8, scale: 0.9 }}
-                  transition={{ 
-                    duration: 0.18, 
+                  transition={{
+                    duration: 0.18,
                     delay: (actions.length - 1 - idx) * 0.035,
                     ease: "easeOut"
                   }}
@@ -136,12 +142,14 @@ export default function QuestionBankFloatingMenu({
                   className="flex items-center gap-2.5 cursor-pointer select-none group"
                 >
                   {/* Compact Floating Label Pill */}
-                  <div className="px-3 py-1.5 rounded-xl bg-[#0f172a]/95 border border-slate-700/80 shadow-[0_4px_16px_rgba(0,0,0,0.5)] text-xs font-semibold text-white group-hover:border-purple-500/50 group-hover:text-purple-200 transition-colors whitespace-nowrap">
+                  <div className="px-3 py-1.5 rounded-xl bg-white dark:bg-[#0f172a] border border-slate-200 dark:border-slate-700/80 shadow-lg text-xs font-semibold text-slate-900 dark:text-white group-hover:border-violet-500/50 transition-colors whitespace-nowrap">
                     {item.label}
                   </div>
 
                   {/* Circular Icon Button (mr-2 centers 40px icon over 56px FAB) */}
-                  <div className={`w-10 h-10 rounded-full border shadow-md flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 mr-2 ${item.iconBg}`}>
+                  <div
+                    className={`w-10 h-10 rounded-full border shadow-md flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 mr-2 ${item.iconBg}`}
+                  >
                     {item.icon}
                   </div>
                 </motion.div>
@@ -153,10 +161,10 @@ export default function QuestionBankFloatingMenu({
         {/* ── Primary Floating Action Button (+) / (X) ── */}
         <button
           type="button"
-          onClick={() => setIsOpen(prev => !prev)}
+          onClick={() => setIsOpen((prev) => !prev)}
           aria-expanded={isOpen}
           aria-label={isOpen ? "Close action menu" : "Open action menu"}
-          className="pointer-events-auto w-14 h-14 rounded-full bg-gradient-to-tr from-purple-700 via-purple-600 to-indigo-500 text-white flex items-center justify-center shadow-[0_0_24px_rgba(168,85,247,0.55)] border border-purple-400/40 active:scale-95 transition-all cursor-pointer"
+          className="pointer-events-auto w-14 h-14 rounded-full bg-violet-600 hover:bg-violet-500 text-white flex items-center justify-center shadow-lg border border-violet-500 active:scale-95 transition-colors cursor-pointer"
         >
           <motion.div
             animate={{ rotate: isOpen ? 135 : 0 }}

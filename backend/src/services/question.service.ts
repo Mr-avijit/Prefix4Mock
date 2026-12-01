@@ -45,11 +45,11 @@ export class QuestionService {
           whereClauses.push(`(q.created_by = $${sqlParams.length} OR (q.session_type = 'mock' AND q.status = 'approved'))`);
         }
 
-        // Search term
+        // Search term (matches statement text, question_code, or ID)
         if (params.filters?.search && params.filters.search.trim()) {
           const term = `%${params.filters.search.trim()}%`;
           sqlParams.push(term);
-          whereClauses.push(`(q.statement ILIKE $${sqlParams.length} OR q.question_code ILIKE $${sqlParams.length})`);
+          whereClauses.push(`(q.statement ILIKE $${sqlParams.length} OR q.question_code ILIKE $${sqlParams.length} OR q.id::text ILIKE $${sqlParams.length})`);
         }
 
         // Availability / Status filter
@@ -57,9 +57,9 @@ export class QuestionService {
           const avail = params.filters.availability;
           if (avail === "available" || avail === "approved") {
             whereClauses.push("q.status = 'approved'");
-          } else if (avail === "pending_review") {
+          } else if (avail === "pending_review" || avail === "in_review") {
             whereClauses.push("q.status = 'pending_review'");
-          } else if (avail === "in_review" || avail === "pending") {
+          } else if (avail === "pending") {
             whereClauses.push("q.status IN ('pending_review', 'draft')");
           } else if (avail === "rejected") {
             whereClauses.push("q.status = 'rejected'");
@@ -468,11 +468,13 @@ export class QuestionService {
 
       if (params.filters?.search && params.filters.search.trim()) {
         const term = params.filters.search.trim();
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(term);
         where.AND = where.AND || [];
         where.AND.push({
           OR: [
             { statement: { contains: term, mode: "insensitive" } },
             { question_code: { contains: term, mode: "insensitive" } },
+            ...(isUuid ? [{ id: term }] : []),
           ]
         });
       }
@@ -481,14 +483,18 @@ export class QuestionService {
         const avail = params.filters.availability;
         if (avail === "available" || avail === "approved") {
           where.status = "approved" as any;
-        } else if (avail === "in_review" || avail === "pending" || avail === "pending_review") {
+        } else if (avail === "in_review" || avail === "pending_review") {
+          where.status = "pending_review" as any;
+        } else if (avail === "pending") {
           where.status = { in: ["pending_review", "draft"] as any };
         } else if (avail === "rejected") {
           where.status = "rejected" as any;
+        } else if (avail === "revision_requested") {
+          where.status = "revision_requested" as any;
         } else if (avail === "my_questions" && userId) {
           where.created_by = userId;
         } else if (avail === "suspended" || avail === "archived") {
-          where.status = { in: ["suspended", "archived", "rejected"] as any };
+          where.status = { in: ["suspended", "archived"] as any };
         } else if (avail === "draft") {
           where.status = "draft" as any;
         }
@@ -1744,7 +1750,7 @@ export class QuestionService {
         await tx.question_media.deleteMany({ where: { question_id: questionId } });
         await tx.question_reviews.deleteMany({ where: { question_id: questionId } });
         await tx.questions.delete({ where: { id: questionId } });
-      });
+      }, { timeout: 15000 });
 
       // 3. Post-commit: safely clean up R2 objects only if they are no longer referenced by any other record
       for (const key of mediaKeys) {

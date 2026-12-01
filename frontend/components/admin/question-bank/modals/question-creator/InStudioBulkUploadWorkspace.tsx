@@ -522,30 +522,34 @@ export default function InStudioBulkUploadWorkspace({
     }
   };
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // STAGE 2: UPLOADING & PROCESSING ANIMATION (Requirement 4 Stage 2)
-  // ═══════════════════════════════════════════════════════════════════════════
+  // STAGE 2: UPLOADING & PROCESSING
   if (stage === "uploading") {
     return (
       <div className="flex-1 flex flex-col items-center justify-center p-8 text-center min-h-[400px]">
-        <div className="w-full max-w-md p-8 rounded-2xl bg-[#0c1424] border border-purple-500/30 shadow-2xl space-y-4">
-          <div className="w-14 h-14 rounded-2xl bg-purple-600/20 border border-purple-500/40 text-purple-400 flex items-center justify-center mx-auto shadow-md">
+        <div className="w-full max-w-md p-8 rounded-2xl bg-white dark:bg-[#0d1527] border border-violet-200 dark:border-violet-500/30 shadow-xl space-y-4">
+          <div className="w-14 h-14 rounded-2xl bg-violet-500/10 border border-violet-500/25 text-violet-600 dark:text-violet-400 flex items-center justify-center mx-auto">
             <Loader2 className="w-7 h-7 animate-spin" />
           </div>
 
           <div>
-            <h4 className="text-base font-bold text-white tracking-tight">Uploading File</h4>
-            <p className="text-xs font-mono text-purple-200 mt-1 truncate">{file?.name}</p>
+            <h4 className="text-base font-bold text-slate-900 dark:text-white tracking-tight">
+              Uploading File
+            </h4>
+            <p className="text-xs font-mono text-violet-700 dark:text-violet-300 mt-1 truncate">
+              {file?.name}
+            </p>
           </div>
 
           <div className="space-y-1.5 pt-2">
-            <div className="flex items-center justify-between text-xs text-slate-400">
+            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
               <span>{uploadMessage}</span>
-              <span className="font-mono font-bold text-purple-300">{uploadProgress}%</span>
+              <span className="font-mono font-bold text-violet-700 dark:text-violet-300 tabular-nums">
+                {uploadProgress}%
+              </span>
             </div>
-            <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+            <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
               <motion.div
-                className="h-full bg-gradient-to-r from-purple-600 to-indigo-500 rounded-full"
+                className="h-full bg-violet-600 rounded-full"
                 initial={{ width: 0 }}
                 animate={{ width: `${uploadProgress}%` }}
                 transition={{ ease: "easeOut" }}
@@ -553,12 +557,12 @@ export default function InStudioBulkUploadWorkspace({
             </div>
           </div>
 
-          <div className="flex items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-white/[0.08]">
+          <div className="flex items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-slate-200 dark:border-slate-800">
             <span>{file ? formatBytes(file.size) : "0 B"}</span>
             <button
               type="button"
               onClick={() => setStage("select")}
-              className="text-slate-400 hover:text-white transition-colors cursor-pointer"
+              className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer font-medium"
             >
               Cancel Upload
             </button>
@@ -568,48 +572,46 @@ export default function InStudioBulkUploadWorkspace({
     );
   }
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // STAGE 3 & 4: STRUCTURED QUESTION REVIEW & EDIT INTERFACE (Section 8)
-  // ═══════════════════════════════════════════════════════════════════════════
+  // STAGE 3 & 4: STRUCTURED QUESTION REVIEW & EDIT
   if (stage === "review") {
     return (
       <div className="flex flex-col h-full overflow-hidden bg-transparent select-none">
-        
         {/* Top Summary Bar */}
-        <div className="px-6 py-3.5 border-b border-white/[0.08] bg-[#0c1322] flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-[#0a1020] flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <span className="text-xs font-mono font-bold text-purple-300 bg-purple-950/80 px-2.5 py-1 rounded-lg border border-purple-700/40 truncate max-w-[180px]">
+            <span className="text-xs font-mono font-semibold text-violet-700 dark:text-violet-300 bg-violet-500/10 px-2.5 py-1 rounded-lg border border-violet-500/20 truncate max-w-[180px]">
               {file?.name || "Uploaded Batch"}
             </span>
 
-            <div className="flex items-center gap-1.5 text-xs font-bold">
-              <span className="text-slate-400">Total: {totalCount}</span>
-              <span className="text-slate-600">•</span>
-              <span className="text-emerald-400">{readyCount} Ready</span>
+            <div className="flex items-center gap-1.5 text-xs font-semibold tabular-nums">
+              <span className="text-slate-600 dark:text-slate-400">Total: {totalCount}</span>
+              <span className="text-slate-300 dark:text-slate-600">•</span>
+              <span className="text-emerald-600 dark:text-emerald-400">{readyCount} Ready</span>
               {attentionCount > 0 && (
                 <>
-                  <span className="text-slate-600">•</span>
-                  <span className="text-amber-400">{attentionCount} Needs Attention</span>
+                  <span className="text-slate-300 dark:text-slate-600">•</span>
+                  <span className="text-amber-600 dark:text-amber-400">
+                    {attentionCount} Needs Attention
+                  </span>
                 </>
               )}
             </div>
           </div>
 
-          {/* Filter views */}
           <div className="flex items-center gap-1.5">
             {[
               { id: "all", label: `All (${totalCount})` },
               { id: "ready", label: `Ready (${readyCount})` },
-              { id: "attention", label: `Needs Review (${attentionCount})` }
-            ].map(f => (
+              { id: "attention", label: `Needs Review (${attentionCount})` },
+            ].map((f) => (
               <button
                 key={f.id}
                 type="button"
                 onClick={() => setFilterView(f.id as any)}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                   filterView === f.id
-                    ? "bg-purple-600 text-white shadow-sm"
-                    : "text-slate-400 hover:text-white hover:bg-white/[0.04]"
+                    ? "bg-violet-600 text-white"
+                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800"
                 }`}
               >
                 {f.label}
@@ -620,7 +622,7 @@ export default function InStudioBulkUploadWorkspace({
               type="button"
               onClick={() => setStage("select")}
               title="Upload different file"
-              className="p-1.5 ml-1 text-slate-400 hover:text-white rounded-lg hover:bg-white/[0.06] transition-colors"
+              className="p-1.5 ml-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
@@ -628,8 +630,8 @@ export default function InStudioBulkUploadWorkspace({
         </div>
 
         {/* Question Navigator Strip */}
-        <div className="px-6 py-2 border-b border-white/[0.06] bg-[#0a101d] flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
-          <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 mr-1 shrink-0">
+        <div className="px-6 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-[#080d1a] flex items-center gap-1.5 overflow-x-auto shrink-0">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mr-1 shrink-0">
             Navigator:
           </span>
           {questions.map((q, idx) => {
@@ -641,12 +643,14 @@ export default function InStudioBulkUploadWorkspace({
                 key={q.id}
                 type="button"
                 onClick={() => {
-                  document.getElementById(`import-card-${q.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  document
+                    .getElementById(`import-card-${q.id}`)
+                    ?.scrollIntoView({ behavior: "smooth", block: "center" });
                 }}
-                className={`px-2.5 py-0.5 rounded-md text-[11px] font-mono font-bold transition-all cursor-pointer shrink-0 border ${
+                className={`px-2.5 py-0.5 rounded-md text-[11px] font-mono font-semibold transition-colors cursor-pointer shrink-0 border ${
                   isReady
-                    ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20"
-                    : "bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20"
+                    ? "bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30"
+                    : "bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30"
                 }`}
               >
                 Q{idx + 1} {isReady ? "✓" : "!"}
@@ -656,7 +660,7 @@ export default function InStudioBulkUploadWorkspace({
         </div>
 
         {/* Scrollable Structured Question Cards List */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-4" style={{ scrollbarWidth: "thin", scrollbarColor: "rgba(255,255,255,0.1) transparent" }}>
+        <div className="flex-1 overflow-y-auto p-6 space-y-4">
           {filteredQuestions.map((q, qIdx) => {
             const v = validateQuestion(q);
             const isReady = v.status === "ready";
@@ -665,93 +669,102 @@ export default function InStudioBulkUploadWorkspace({
               <div
                 key={q.id}
                 id={`import-card-${q.id}`}
-                className={`rounded-2xl border transition-all duration-200 overflow-hidden ${
+                className={`rounded-2xl border transition-colors overflow-hidden ${
                   isReady
-                    ? "border-white/[0.08] bg-[#0c1322]"
-                    : "border-amber-500/40 bg-[#121422] shadow-sm shadow-amber-500/5"
+                    ? "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/40"
+                    : "border-amber-300 dark:border-amber-500/40 bg-amber-50/30 dark:bg-amber-500/[0.04]"
                 }`}
               >
-                {/* Card Header */}
                 <div
                   onClick={() => handleToggleExpand(q.id)}
-                  className="px-5 py-3.5 flex flex-wrap items-center justify-between cursor-pointer hover:bg-white/[0.02] transition-colors gap-2"
+                  className="px-5 py-3.5 flex flex-wrap items-center justify-between cursor-pointer hover:bg-slate-50 dark:hover:bg-white/[0.02] transition-colors gap-2"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <span className={`w-7 h-7 rounded-lg font-mono font-bold text-xs flex items-center justify-center border shrink-0 ${
-                      isReady ? "bg-purple-600 text-white border-purple-400" : "bg-amber-500/20 text-amber-300 border-amber-500/40"
-                    }`}>
+                    <span
+                      className={`w-7 h-7 rounded-lg font-mono font-bold text-xs flex items-center justify-center border shrink-0 ${
+                        isReady
+                          ? "bg-violet-600 text-white border-violet-500"
+                          : "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30"
+                      }`}
+                    >
                       #{String(qIdx + 1).padStart(3, "0")}
                     </span>
 
                     <div className="min-w-0 space-y-0.5">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-white">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white">
                           Question #{qIdx + 1}
                         </span>
-                        <span className="text-[10px] font-bold px-2 py-0.2 rounded bg-white/[0.05] text-slate-300">
-                          {q.content_format === "text" ? "Text Only" : q.content_format === "image" ? "Image Only" : "Text + Image"}
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                          {q.content_format === "text"
+                            ? "Text Only"
+                            : q.content_format === "image"
+                            ? "Image Only"
+                            : "Text + Image"}
                         </span>
-                        <span className={`text-[10px] font-bold px-2 py-0.2 rounded-full border ${
-                          isReady
-                            ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-                            : "bg-amber-500/15 text-amber-300 border-amber-500/30"
-                        }`}>
+                        <span
+                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                            isReady
+                              ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25"
+                              : "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25"
+                          }`}
+                        >
                           {v.label}
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-400 truncate max-w-sm sm:max-w-xl">
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-sm sm:max-w-xl">
                         {q.statement || (q.image_url ? "(Diagram Question)" : "(Missing Statement)")}
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0" onClick={e => e.stopPropagation()}>
-                    {/* Duplicate Action */}
+                  <div
+                    className="flex items-center gap-1.5 shrink-0"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <button
                       type="button"
                       onClick={() => handleDuplicate(q.id)}
                       title="Duplicate Question"
-                      className="p-1.5 rounded-lg hover:bg-white/[0.08] text-slate-400 hover:text-white transition-colors cursor-pointer"
+                      className="p-1.5 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
                     >
                       <Copy size={13} />
                     </button>
 
-                    {/* Delete Action */}
                     <button
                       type="button"
                       onClick={() => setDeleteConfirmIndex(qIdx)}
                       title="Delete Question from batch"
-                      className="p-1.5 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
+                      className="p-1.5 rounded-lg hover:bg-rose-500/10 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
                     >
                       <Trash2 size={13} />
                     </button>
 
-                    {/* Expand/Collapse */}
                     <button
                       type="button"
                       onClick={() => handleToggleExpand(q.id)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                     >
                       {q.isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                     </button>
                   </div>
                 </div>
 
-                {/* Expanded Editable Question Body (Requirement 6) */}
                 <AnimatePresence>
                   {q.isExpanded && (
                     <motion.div
                       initial={{ opacity: 0, height: 0 }}
                       animate={{ opacity: 1, height: "auto" }}
                       exit={{ opacity: 0, height: 0 }}
-                      className="px-5 pb-5 pt-3 border-t border-white/[0.06] space-y-4"
+                      className="px-5 pb-5 pt-3 border-t border-slate-200 dark:border-slate-800 space-y-4"
                     >
-                      {/* Statement Input */}
                       <div className="space-y-1.5">
-                        <label className="text-[10px] font-black uppercase tracking-wider text-slate-300 flex items-center justify-between">
+                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center justify-between">
                           <span>Question Statement *</span>
                           {!q.statement.trim() && (
-                            <span className="text-rose-400 text-[10px] font-bold">Statement is required</span>
+                            <span className="text-rose-600 dark:text-rose-400 text-[10px] font-semibold">
+                              Statement is required
+                            </span>
                           )}
                         </label>
                         <textarea
@@ -759,15 +772,14 @@ export default function InStudioBulkUploadWorkspace({
                           onChange={(e) => handleUpdateStatement(q.id, e.target.value)}
                           placeholder="Enter question statement here..."
                           rows={3}
-                          className="w-full resize-none p-3 text-xs bg-[#090f1d] border border-white/[0.1] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:border-purple-500 font-medium"
+                          className="w-full resize-none p-3 text-xs bg-white dark:bg-[#0a101f] border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-violet-500 font-medium"
                         />
                       </div>
 
-                      {/* Options Grid (4 Options with Correct Answer Selector) */}
                       <div className="space-y-1.5">
-                        <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-slate-300">
+                        <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                           <span>Options (Select 1 Correct) *</span>
-                          <span className="text-slate-400 font-mono">
+                          <span className="text-slate-500 dark:text-slate-400 font-mono">
                             Correct: {q.correct_option || "None"}
                           </span>
                         </div>
@@ -777,15 +789,19 @@ export default function InStudioBulkUploadWorkspace({
                             <div
                               key={opt.option_key}
                               onClick={() => handleSelectCorrect(q.id, opt.option_key)}
-                              className={`flex items-center gap-2.5 p-2.5 rounded-xl border transition-all cursor-pointer ${
+                              className={`flex items-center gap-2.5 p-2.5 rounded-xl border transition-colors cursor-pointer ${
                                 opt.is_correct
-                                  ? "bg-purple-950/40 border-purple-500/80 ring-1 ring-purple-500/40"
-                                  : "bg-[#090f1d] border-white/[0.08] hover:border-white/[0.15]"
+                                  ? "bg-violet-50 dark:bg-violet-500/15 border-violet-400 dark:border-violet-500/70"
+                                  : "bg-slate-50 dark:bg-[#0a101f] border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700"
                               }`}
                             >
-                              <span className={`w-6 h-6 rounded-lg text-[10px] font-bold flex items-center justify-center shrink-0 ${
-                                opt.is_correct ? "bg-purple-600 text-white" : "bg-white/[0.06] text-slate-400"
-                              }`}>
+                              <span
+                                className={`w-6 h-6 rounded-lg text-[10px] font-bold flex items-center justify-center shrink-0 ${
+                                  opt.is_correct
+                                    ? "bg-violet-600 text-white"
+                                    : "bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400"
+                                }`}
+                              >
                                 {opt.option_key}
                               </span>
                               <input
@@ -796,11 +812,15 @@ export default function InStudioBulkUploadWorkspace({
                                   handleUpdateOptionText(q.id, opt.option_key, e.target.value);
                                 }}
                                 placeholder={`Option ${opt.option_key}...`}
-                                className="flex-1 bg-transparent text-xs text-white placeholder:text-slate-500 focus:outline-none"
+                                className="flex-1 bg-transparent text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none"
                               />
-                              <div className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 border ${
-                                opt.is_correct ? "bg-emerald-500 border-emerald-400 text-white" : "border-slate-600"
-                              }`}>
+                              <div
+                                className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 border ${
+                                  opt.is_correct
+                                    ? "bg-emerald-600 border-emerald-500 text-white"
+                                    : "border-slate-300 dark:border-slate-600"
+                                }`}
+                              >
                                 {opt.is_correct && <Check size={11} className="stroke-[3]" />}
                               </div>
                             </div>
@@ -808,9 +828,8 @@ export default function InStudioBulkUploadWorkspace({
                         </div>
                       </div>
 
-                      {/* Explanation Input */}
                       <div className="space-y-1.5">
-                        <label className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                           Step-by-Step Explanation (Optional)
                         </label>
                         <textarea
@@ -818,7 +837,7 @@ export default function InStudioBulkUploadWorkspace({
                           onChange={(e) => handleUpdateExplanation(q.id, e.target.value)}
                           placeholder="Explain solution steps..."
                           rows={2}
-                          className="w-full resize-none p-2.5 text-xs bg-[#090f1d] border border-white/[0.08] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:border-purple-500"
+                          className="w-full resize-none p-2.5 text-xs bg-white dark:bg-[#0a101f] border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-violet-500"
                         />
                       </div>
                     </motion.div>
@@ -831,24 +850,26 @@ export default function InStudioBulkUploadWorkspace({
 
         {/* Delete Confirmation Dialog */}
         {deleteConfirmIndex !== null && (
-          <div className="fixed inset-0 bg-black/70 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-            <div className="bg-[#0f172a] border border-white/[0.1] rounded-2xl p-5 max-w-sm w-full space-y-3">
-              <h4 className="text-sm font-bold text-white">Remove Question from Batch?</h4>
-              <p className="text-xs text-slate-300">
+          <div className="fixed inset-0 bg-slate-950/60 dark:bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <div className="bg-white dark:bg-[#0f172a] border border-slate-200 dark:border-slate-800 rounded-2xl p-5 max-w-sm w-full space-y-3 shadow-2xl">
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                Remove Question from Batch?
+              </h4>
+              <p className="text-xs text-slate-600 dark:text-slate-300">
                 This question will be removed from your current import batch. It has not yet been saved to the database.
               </p>
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setDeleteConfirmIndex(null)}
-                  className="px-3.5 py-1.5 rounded-xl bg-white/[0.06] text-slate-300 text-xs font-bold"
+                  className="px-3.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={() => handleDelete(deleteConfirmIndex)}
-                  className="px-3.5 py-1.5 rounded-xl bg-rose-600 text-white text-xs font-bold shadow-md shadow-rose-600/30"
+                  className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer"
                 >
                   Delete Question
                 </button>
@@ -857,16 +878,20 @@ export default function InStudioBulkUploadWorkspace({
           </div>
         )}
 
-        {/* Sticky Review Footer (Section 8) */}
-        <div className="px-6 py-3.5 border-t border-white/[0.08] bg-[#0a101d] flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
-          <div className="text-xs text-slate-400 font-medium">
+        {/* Sticky Review Footer */}
+        <div className="px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-[#0a1020] flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0 tabular-nums">
+          <div className="text-xs text-slate-600 dark:text-slate-400 font-medium">
             <span>{totalCount} Questions</span>
             <span className="mx-1.5">•</span>
-            <span className="text-emerald-400 font-bold">{readyCount} Ready</span>
+            <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+              {readyCount} Ready
+            </span>
             {attentionCount > 0 && (
               <>
                 <span className="mx-1.5">•</span>
-                <span className="text-amber-400 font-bold">{attentionCount} Incomplete</span>
+                <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                  {attentionCount} Incomplete
+                </span>
               </>
             )}
           </div>
@@ -875,7 +900,7 @@ export default function InStudioBulkUploadWorkspace({
             <button
               type="button"
               onClick={onCancel}
-              className="px-4 py-2 rounded-xl border border-white/[0.1] bg-white/[0.03] text-slate-300 text-xs font-bold hover:text-white"
+              className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
             >
               Cancel Import
             </button>
@@ -883,7 +908,7 @@ export default function InStudioBulkUploadWorkspace({
               type="button"
               onClick={handleFinalSubmit}
               disabled={isSubmitting || readyCount === 0}
-              className="px-6 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-bold shadow-lg shadow-purple-600/30 flex items-center gap-2 cursor-pointer active:scale-95 disabled:opacity-50"
+              className="px-6 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50"
             >
               {isSubmitting ? (
                 <>
@@ -899,42 +924,42 @@ export default function InStudioBulkUploadWorkspace({
             </button>
           </div>
         </div>
-
       </div>
     );
   }
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // STAGE 1: FILE SELECTION (Reference Image 3)
-  // ═══════════════════════════════════════════════════════════════════════════
+  // STAGE 1: FILE SELECTION
   return (
-    <div className="w-full text-slate-100 p-6 space-y-6 max-w-[1000px] mx-auto select-none">
-      
-      {/* Header (Reference Image 3) */}
+    <div className="w-full text-slate-900 dark:text-slate-100 p-6 space-y-6 max-w-[1000px] mx-auto select-none">
       <div className="space-y-1">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-purple-600/20 border border-purple-500/30 text-purple-400 flex items-center justify-center">
+          <div className="w-8 h-8 rounded-xl bg-violet-500/10 border border-violet-500/25 text-violet-600 dark:text-violet-400 flex items-center justify-center">
             <Upload className="w-4 h-4" />
           </div>
           <div className="flex items-center gap-2">
-            <h3 className="text-base font-bold text-white tracking-tight">Bulk Question Upload</h3>
-            <span className="px-2 py-0.5 rounded-md bg-purple-900/50 border border-purple-500/40 text-[10px] font-mono font-bold text-purple-300">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white tracking-tight">
+              Bulk Question Upload
+            </h3>
+            <span className="px-2 py-0.5 rounded-md bg-violet-500/10 border border-violet-500/25 text-[10px] font-mono font-semibold text-violet-700 dark:text-violet-300">
               CSV &amp; JSON
             </span>
           </div>
         </div>
-        <p className="text-xs text-slate-400">
+        <p className="text-xs text-slate-500 dark:text-slate-400">
           Upload question datasets in bulk with schema validation, taxonomy resolution, and live preview.
         </p>
       </div>
 
-      {/* 2-Column Body (Reference Image 3) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        
-        {/* Left: Drag & Drop Upload Zone */}
         <div
-          onDragEnter={(e) => { e.preventDefault(); setIsDragging(true); }}
-          onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+          onDragEnter={(e) => {
+            e.preventDefault();
+            setIsDragging(true);
+          }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDragging(true);
+          }}
           onDragLeave={() => setIsDragging(false)}
           onDrop={(e) => {
             e.preventDefault();
@@ -942,10 +967,10 @@ export default function InStudioBulkUploadWorkspace({
             if (e.dataTransfer.files[0]) processFile(e.dataTransfer.files[0]);
           }}
           onClick={() => fileInputRef.current?.click()}
-          className={`flex flex-col items-center justify-center p-8 rounded-2xl border-2 border-dashed transition-all cursor-pointer min-h-[260px] text-center ${
+          className={`flex flex-col items-center justify-center p-8 rounded-2xl border-2 border-dashed transition-colors cursor-pointer min-h-[260px] text-center ${
             isDragging
-              ? "border-purple-400 bg-purple-500/10 text-purple-200"
-              : "border-purple-500/30 hover:border-purple-500/60 bg-gradient-to-b from-[#11192e]/80 to-[#0c1220]/80 hover:bg-[#121c33]"
+              ? "border-violet-500 bg-violet-50 dark:bg-violet-500/10 text-violet-700 dark:text-violet-200"
+              : "border-slate-300 dark:border-slate-700 hover:border-violet-400 dark:hover:border-violet-500/60 bg-slate-50/70 dark:bg-slate-900/40"
           }`}
         >
           <input
@@ -956,12 +981,16 @@ export default function InStudioBulkUploadWorkspace({
             onChange={(e) => e.target.files?.[0] && processFile(e.target.files[0])}
           />
 
-          <div className="w-14 h-14 rounded-2xl bg-purple-600/20 border border-purple-500/40 text-purple-400 flex items-center justify-center mb-3 shadow-lg shadow-purple-600/10">
+          <div className="w-14 h-14 rounded-2xl bg-violet-500/10 border border-violet-500/25 text-violet-600 dark:text-violet-400 flex items-center justify-center mb-3">
             <Upload className="w-7 h-7" />
           </div>
 
-          <h4 className="text-sm font-bold text-white">Drag and drop your CSV or JSON file here</h4>
-          <p className="text-xs text-slate-400 mt-1">or click to browse from your computer</p>
+          <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+            Drag and drop your CSV or JSON file here
+          </h4>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            or click to browse from your computer
+          </p>
 
           <button
             type="button"
@@ -969,124 +998,119 @@ export default function InStudioBulkUploadWorkspace({
               e.stopPropagation();
               fileInputRef.current?.click();
             }}
-            className="mt-4 px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold shadow-md shadow-purple-600/30 flex items-center gap-2 cursor-pointer transition-all active:scale-95"
+            className="mt-4 px-5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors"
           >
             <FolderOpen className="w-4 h-4" />
             <span>Choose File</span>
           </button>
 
-          <span className="text-[10px] text-slate-500 font-mono mt-4">
+          <span className="text-[11px] text-slate-400 font-mono mt-4">
             Supported formats: .csv, .json | Max 500 questions per file
           </span>
         </div>
 
-        {/* Right: Sample Templates & Guidelines Card (Reference Image 3) */}
-        <div className="p-5 rounded-2xl bg-[#0c1322] border border-white/[0.08] flex flex-col justify-between space-y-4">
+        <div className="p-5 rounded-2xl bg-slate-50 dark:bg-[#0a1020] border border-slate-200 dark:border-slate-800 flex flex-col justify-between space-y-4">
           <div className="space-y-3">
             <div>
-              <h4 className="text-xs font-black uppercase tracking-wider text-slate-200 flex items-center gap-1.5">
-                <FileCode className="w-3.5 h-3.5 text-purple-400" />
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                <FileCode className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
                 Sample Templates
               </h4>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                Download structured templates pre-formatted with all required columns and sample MCQ rows.
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Download structured templates pre-formatted with required columns and sample MCQ rows.
               </p>
             </div>
 
-            {/* Template Buttons */}
             <div className="space-y-2">
               <button
                 type="button"
                 onClick={handleDownloadCsv}
-                className="w-full flex items-center justify-between p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.08] hover:border-emerald-500/40 transition-all cursor-pointer group"
+                className="w-full flex items-center justify-between p-3 rounded-xl bg-white dark:bg-slate-900/60 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer group"
               >
                 <div className="flex items-center gap-2.5">
-                  <FileText className="w-4 h-4 text-emerald-400" />
-                  <span className="text-xs font-bold text-white group-hover:text-emerald-300">
+                  <FileText className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  <span className="text-xs font-semibold text-slate-800 dark:text-white">
                     CSV Template (.csv)
                   </span>
                 </div>
-                <Download className="w-4 h-4 text-slate-400 group-hover:text-emerald-400 transition-colors" />
+                <Download className="w-4 h-4 text-slate-400" />
               </button>
 
               <button
                 type="button"
                 onClick={handleDownloadJson}
-                className="w-full flex items-center justify-between p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.08] hover:border-blue-500/40 transition-all cursor-pointer group"
+                className="w-full flex items-center justify-between p-3 rounded-xl bg-white dark:bg-slate-900/60 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer group"
               >
                 <div className="flex items-center gap-2.5">
-                  <FileCode className="w-4 h-4 text-blue-400" />
-                  <span className="text-xs font-bold text-white group-hover:text-blue-300">
+                  <FileCode className="w-4 h-4 text-violet-600 dark:text-violet-400" />
+                  <span className="text-xs font-semibold text-slate-800 dark:text-white">
                     JSON Template (.json)
                   </span>
                 </div>
-                <Download className="w-4 h-4 text-slate-400 group-hover:text-blue-400 transition-colors" />
+                <Download className="w-4 h-4 text-slate-400" />
               </button>
             </div>
           </div>
 
-          {/* Template Guidelines */}
-          <div className="p-3.5 rounded-xl bg-white/[0.02] border border-white/[0.04] space-y-2">
-            <h5 className="text-[10px] font-black uppercase tracking-wider text-slate-400 flex items-center gap-1">
-              <HelpCircle className="w-3 h-3 text-purple-400" />
+          <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900/40 border border-slate-200 dark:border-slate-800 space-y-2">
+            <h5 className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1">
+              <HelpCircle className="w-3 h-3 text-violet-600 dark:text-violet-400" />
               Template Guidelines
             </h5>
-            <ul className="text-[11px] text-slate-300 space-y-1 font-medium">
-              <li className="flex items-center gap-1.5 text-emerald-400">
+            <ul className="text-[11px] text-slate-600 dark:text-slate-300 space-y-1 font-medium">
+              <li className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
                 <Check className="w-3.5 h-3.5" /> Follow the required column structure
               </li>
-              <li className="flex items-center gap-1.5 text-emerald-400">
+              <li className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
                 <Check className="w-3.5 h-3.5" /> Use a single correct option (A/B/C/D)
               </li>
-              <li className="flex items-center gap-1.5 text-emerald-400">
+              <li className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
                 <Check className="w-3.5 h-3.5" /> Supported question types: MCQ, Quiz
               </li>
-              <li className="flex items-center gap-1.5 text-emerald-400">
-                <Check className="w-3.5 h-3.5" /> Ensure subject, class and difficulty are valid
+              <li className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
+                <Check className="w-3.5 h-3.5" /> Ensure subject, class, and difficulty match taxonomy
               </li>
             </ul>
           </div>
         </div>
-
       </div>
 
-      {/* Auto-approve Option (Admin Only, Reference Image 3) */}
       {role === "admin" && (
-        <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-white/[0.02] border border-white/[0.06] cursor-pointer hover:bg-white/[0.04] transition-colors">
+        <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-800 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-900/60 transition-colors">
           <input
             type="checkbox"
             checked={autoApprove}
             onChange={(e) => setAutoApprove(e.target.checked)}
-            className="w-4 h-4 rounded text-purple-600 focus:ring-purple-500 border-white/[0.2] bg-black/40 mt-0.5 cursor-pointer"
+            className="w-4 h-4 rounded text-violet-600 focus:ring-violet-500 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 mt-0.5 cursor-pointer"
           />
           <div>
-            <span className="text-xs font-bold text-white block">Auto-approve valid questions immediately</span>
-            <span className="text-[11px] text-slate-400 block mt-0.5">
+            <span className="text-xs font-bold text-slate-900 dark:text-white block">
+              Auto-approve valid questions immediately
+            </span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5">
               Sets status to Approved for all valid questions after import.
             </span>
           </div>
         </label>
       )}
 
-      {/* Footer Actions (Reference Image 3) */}
-      <div className="pt-4 border-t border-white/[0.08] flex items-center justify-end gap-3">
+      <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-3">
         <button
           type="button"
           onClick={onCancel}
-          className="px-5 py-2.5 rounded-xl border border-white/[0.12] bg-[#121c33] hover:bg-[#1a2847] text-slate-300 hover:text-white text-xs font-bold transition-all cursor-pointer"
+          className="px-5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-semibold transition-colors cursor-pointer"
         >
           Cancel
         </button>
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
-          className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-bold shadow-lg shadow-purple-600/30 flex items-center gap-2 cursor-pointer transition-all active:scale-95"
+          className="px-6 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors"
         >
           <Upload className="w-4 h-4" />
           <span>Import Questions</span>
         </button>
       </div>
-
     </div>
   );
 }
