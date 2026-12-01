@@ -19,8 +19,11 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import { Question } from "@/types/question";
 import QuestionRichText from "../QuestionRichText";
+import QuestionImage from "../QuestionImage";
+import UserAvatar from "@/components/shared/profile/UserAvatar";
+import { resolveQuestionSlotMedia, resolveOptionSlotMedia } from "@/lib/utils/questionMedia";
+import { resolveQuestionAuthor } from "@/lib/utils/questionAuthor";
 import {
-  parseQuestionContent,
   getQuestionStatusBadge,
   getDifficultyBadge,
   formatQuestionDate,
@@ -43,7 +46,7 @@ export default function QuestionViewModal({
   onApprove,
   onReject,
 }: QuestionViewModalProps) {
-  const [zoomImage, setZoomImage] = useState<string | null>(null);
+  const [zoomImage, setZoomImage] = useState<{ src: string; mediaId?: string | null } | null>(null);
   const [showReviewAction, setShowReviewAction] = useState(false);
   const [reviewComment, setReviewComment] = useState("");
   const [actionType, setActionType] = useState<"approve" | "reject" | null>(null);
@@ -85,8 +88,9 @@ export default function QuestionViewModal({
     }
   };
 
-  const parsedStatement = parseQuestionContent(question.statement);
-  const parsedExplanation = parseQuestionContent(question.explanation);
+  const parsedStatement = resolveQuestionSlotMedia(question, "statement");
+  const parsedExplanation = resolveQuestionSlotMedia(question, "explanation");
+  const authorInfo = resolveQuestionAuthor(question);
 
   return (
     <div
@@ -223,12 +227,16 @@ export default function QuestionViewModal({
                   <QuestionRichText text={parsedStatement.text} />
                 </div>
               )}
-              {parsedStatement.image && (
+              {(parsedStatement.url || parsedStatement.mediaId) && (
                 <div className="max-w-md w-full border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden bg-white dark:bg-[#0a1020] p-1.5 select-none">
-                  <img
-                    src={parsedStatement.image}
+                  <QuestionImage
+                    src={parsedStatement.url}
+                    mediaId={parsedStatement.mediaId}
                     alt="Question diagram"
-                    onClick={() => setZoomImage(parsedStatement.image)}
+                    onClick={() =>
+                      parsedStatement.url &&
+                      setZoomImage({ src: parsedStatement.url, mediaId: parsedStatement.mediaId })
+                    }
                     className="w-full max-h-64 object-contain rounded-lg cursor-zoom-in hover:opacity-95 transition-opacity"
                   />
                   <span className="block text-center text-[10px] text-slate-500 dark:text-slate-400 py-1">
@@ -248,7 +256,8 @@ export default function QuestionViewModal({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {(question.options || []).map((opt) => {
                 const isOptionCorrect = opt.is_correct;
-                const optionHasImage = !!opt.option_image_url;
+                const resolvedOpt = resolveOptionSlotMedia(opt, question.media);
+                const optionHasImage = Boolean(resolvedOpt.url || resolvedOpt.mediaId);
 
                 return (
                   <div
@@ -283,10 +292,14 @@ export default function QuestionViewModal({
 
                     {optionHasImage && (
                       <div className="w-full border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden bg-white dark:bg-[#0a1020] p-1 select-none">
-                        <img
-                          src={opt.option_image_url!}
+                        <QuestionImage
+                          src={resolvedOpt.url}
+                          mediaId={resolvedOpt.mediaId}
                           alt={`Option ${opt.option_key}`}
-                          onClick={() => setZoomImage(opt.option_image_url!)}
+                          onClick={() =>
+                            resolvedOpt.url &&
+                            setZoomImage({ src: resolvedOpt.url, mediaId: resolvedOpt.mediaId })
+                          }
                           className="w-full max-h-40 object-contain rounded-md cursor-zoom-in hover:opacity-95 transition-opacity"
                         />
                       </div>
@@ -298,7 +311,7 @@ export default function QuestionViewModal({
           </div>
 
           {/* Explanation Section */}
-          {(parsedExplanation.text || parsedExplanation.image) && (
+          {(parsedExplanation.text || parsedExplanation.url || parsedExplanation.mediaId) && (
             <div className="space-y-2">
               <h4 className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5 select-none">
                 <FileText className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
@@ -310,12 +323,19 @@ export default function QuestionViewModal({
                     <QuestionRichText text={parsedExplanation.text} />
                   </div>
                 )}
-                {parsedExplanation.image && (
+                {(parsedExplanation.url || parsedExplanation.mediaId) && (
                   <div className="max-w-md w-full border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden bg-white dark:bg-[#0a1020] p-1 select-none">
-                    <img
-                      src={parsedExplanation.image}
+                    <QuestionImage
+                      src={parsedExplanation.url}
+                      mediaId={parsedExplanation.mediaId}
                       alt="Explanation visual"
-                      onClick={() => setZoomImage(parsedExplanation.image)}
+                      onClick={() =>
+                        parsedExplanation.url &&
+                        setZoomImage({
+                          src: parsedExplanation.url,
+                          mediaId: parsedExplanation.mediaId,
+                        })
+                      }
                       className="w-full max-h-64 object-contain rounded-lg cursor-zoom-in hover:opacity-95 transition-opacity"
                     />
                   </div>
@@ -373,11 +393,26 @@ export default function QuestionViewModal({
                 Author &amp; Audit Information
               </h5>
               <div className="space-y-2 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500 dark:text-slate-400">Created By:</span>
-                  <span className="font-semibold text-slate-900 dark:text-white">
-                    {question.author_name || "System"}
-                  </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400 shrink-0">Created By:</span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <UserAvatar
+                      name={authorInfo.name}
+                      avatarUrl={authorInfo.avatarUrl}
+                      size="xs"
+                    />
+                    <span
+                      title={authorInfo.name}
+                      className="font-semibold text-slate-900 dark:text-white truncate max-w-[160px]"
+                    >
+                      {authorInfo.name}
+                    </span>
+                    {authorInfo.roleLabel && (
+                      <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 shrink-0">
+                        {authorInfo.roleLabel}
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-slate-500 dark:text-slate-400">Submitted:</span>
@@ -575,8 +610,9 @@ export default function QuestionViewModal({
               exit={{ opacity: 0, scale: 0.96 }}
               className="relative max-w-full max-h-[90vh] z-10 flex items-center justify-center select-none"
             >
-              <img
-                src={zoomImage}
+              <QuestionImage
+                src={zoomImage.src}
+                mediaId={zoomImage.mediaId}
                 alt="Zoomed preview"
                 className="max-w-full max-h-[90vh] object-contain rounded-xl shadow-2xl border border-white/15"
               />

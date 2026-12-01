@@ -31,13 +31,20 @@ import toast from "react-hot-toast";
 
 import {
   getQuestionsList,
-  getQuestionMetadata,
   createQuestion,
   updateQuestion,
   deleteQuestion,
   updateQuestionStatus,
   getQuestionStats,
 } from "@/lib/actions/question";
+import {
+  fetchTaxonomyMetadata,
+  getSubjectsForClass,
+  getSubjectsForExamCategory,
+  getTopicsForSubject,
+  type ClassSubjectMappingDto,
+  type ExamCategorySubjectMappingDto,
+} from "@/lib/api/taxonomy";
 import { Question, QuestionFilter, QuestionStatus } from "@/types/question";
 import { Button } from "@/components/ui/button";
 
@@ -91,8 +98,16 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
     classes: Array<{ id: string; name: string; code: string }>;
     exams: Array<{ id: string; name: string; code: string }>;
     examCategories: Array<{ id: string; name: string; code: string; exam_id: string }>;
-    subjects: Array<{ id: string; name: string; code: string }>;
+    subjects: Array<{
+      id: string;
+      name: string;
+      code: string;
+      class_ids?: string[];
+      exam_category_ids?: string[];
+    }>;
     topics: Array<{ id: string; name: string; parent_id: string | null; subject_id: string }>;
+    classSubjects: ClassSubjectMappingDto[];
+    examCategorySubjects: ExamCategorySubjectMappingDto[];
     mocks?: Array<{
       id: string;
       title: string;
@@ -110,6 +125,8 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
     examCategories: [],
     subjects: [],
     topics: [],
+    classSubjects: [],
+    examCategorySubjects: [],
     mocks: [],
   });
 
@@ -188,22 +205,23 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
   const fetchMetadata = useCallback(async () => {
     setIsMetadataLoading(true);
     try {
-      const res = await getQuestionMetadata();
-      if (res.success) {
-        setMetadata({
-          languages: res.languages || [],
-          difficulties: res.difficulties || [],
-          boards: res.boards || [],
-          classes: res.classes || [],
-          exams: res.exams || [],
-          examCategories: (res as any).examCategories || [],
-          subjects: res.subjects || [],
-          topics: res.topics || [],
-          mocks: res.mocks || [],
-        });
-      } else {
-        toast.error("Failed to load filter metadata options.");
-      }
+      const res = await fetchTaxonomyMetadata();
+      setMetadata({
+        languages: res.languages || [],
+        difficulties: res.difficulties || [],
+        boards: res.boards || [],
+        classes: res.classes || [],
+        exams: res.exams || [],
+        examCategories: res.examCategories || [],
+        subjects: res.subjects || [],
+        topics: res.topics || [],
+        classSubjects: res.classSubjects || [],
+        examCategorySubjects: res.examCategorySubjects || [],
+        mocks: res.mocks || [],
+      });
+    } catch (err) {
+      console.error("Failed to load filter metadata options", err);
+      toast.error("Failed to load filter metadata options.");
     } finally {
       setIsMetadataLoading(false);
     }
@@ -232,6 +250,7 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
           difficulty_id: selectedFilters.difficulty_id || undefined,
           language_id: selectedFilters.language_id || undefined,
           subject_id: selectedFilters.subject_id || undefined,
+          topic_id: selectedFilters.topic_id || undefined,
           session_type: selectedFilters.session_type || undefined,
           audience: categoryType !== "all" ? categoryType : undefined,
           exam_id: categoryType !== "student" ? selectedFilters.exam_id || undefined : undefined,
@@ -289,6 +308,20 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
       // Changing availability tab clears explicit status override so tabs remain authoritative
       if (key === "availability") {
         delete next.status;
+      }
+      // Clear dependent downstream filters when a parent taxonomy selector changes
+      if (key === "class_id") {
+        delete next.subject_id;
+        delete next.topic_id;
+      } else if (key === "exam_id") {
+        delete next.exam_category_id;
+        delete next.subject_id;
+        delete next.topic_id;
+      } else if (key === "exam_category_id") {
+        delete next.subject_id;
+        delete next.topic_id;
+      } else if (key === "subject_id") {
+        delete next.topic_id;
       }
       return next;
     });
@@ -423,6 +456,7 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
     selectedFilters.exam_id,
     selectedFilters.exam_category_id,
     selectedFilters.subject_id,
+    selectedFilters.topic_id,
     selectedFilters.session_type,
     selectedFilters.status,
   ].filter(Boolean).length;
@@ -434,6 +468,49 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
     Boolean(selectedFilters.language_id) ||
     (selectedFilters.availability && selectedFilters.availability !== "all") ||
     searchQuery.trim() !== "";
+
+  // Scope Subject filter options dynamically by selected Student Class or Aspirant Exam Category
+  const scopedFilterSubjects = (() => {
+    if (selectedFilters.class_id) {
+      return getSubjectsForClass(metadata.subjects, metadata.classSubjects, selectedFilters.class_id);
+    }
+    if (selectedFilters.exam_category_id) {
+      return getSubjectsForExamCategory(
+        metadata.subjects,
+        metadata.examCategorySubjects,
+        selectedFilters.exam_category_id
+      );
+    }
+    if (selectedFilters.exam_id) {
+      const catIds = new Set(
+        metadata.examCategories
+          .filter((ec) => ec.exam_id === selectedFilters.exam_id)
+          .map((ec) => ec.id)
+      );
+      return metadata.subjects.filter((sub) =>
+        metadata.examCategorySubjects.some(
+          (m) => catIds.has(m.exam_category_id) && m.subject_id === sub.id
+        ) || (sub.exam_category_ids || []).some((id) => catIds.has(id))
+      );
+    }
+    if (categoryType === "student" && metadata.classSubjects.length > 0) {
+      const studentSubIds = new Set(metadata.classSubjects.map((m) => m.subject_id));
+      return metadata.subjects.filter(
+        (sub) => studentSubIds.has(sub.id) || (sub.class_ids || []).length > 0
+      );
+    }
+    if (categoryType === "aspirant" && metadata.examCategorySubjects.length > 0) {
+      const aspirantSubIds = new Set(metadata.examCategorySubjects.map((m) => m.subject_id));
+      return metadata.subjects.filter(
+        (sub) => aspirantSubIds.has(sub.id) || (sub.exam_category_ids || []).length > 0
+      );
+    }
+    return metadata.subjects;
+  })();
+
+  const scopedFilterTopics = selectedFilters.subject_id
+    ? getTopicsForSubject(metadata.topics, selectedFilters.subject_id)
+    : [];
 
   const expertPendingCount = role === "admin" ? (stats.expert_pending ?? stats.pending) : stats.pending;
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
@@ -1054,6 +1131,8 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
                         class_id: undefined,
                         exam_id: undefined,
                         exam_category_id: undefined,
+                        subject_id: undefined,
+                        topic_id: undefined,
                       }));
                       setCurrentPage(1);
                     }}
@@ -1130,20 +1209,57 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
                   </div>
                 )}
 
-                {/* Subject */}
+                {/* Subject (scoped by parent Class / Exam Category) */}
                 <div className="space-y-1">
                   <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
                     Subject
                   </label>
                   <select
+                    aria-label="Filter by Subject"
                     value={selectedFilters.subject_id || ""}
                     onChange={(e) => handleApplyFilter("subject_id", e.target.value)}
-                    className="w-full h-9 px-3 text-xs bg-slate-50 dark:bg-[#11192e] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-violet-500 cursor-pointer"
+                    disabled={
+                      Boolean(selectedFilters.class_id || selectedFilters.exam_category_id) &&
+                      scopedFilterSubjects.length === 0
+                    }
+                    className="w-full h-9 px-3 text-xs bg-slate-50 dark:bg-[#11192e] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-violet-500 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    <option value="">All Subjects</option>
-                    {metadata.subjects.map((sub) => (
+                    <option value="">
+                      {(selectedFilters.class_id || selectedFilters.exam_category_id) &&
+                      scopedFilterSubjects.length === 0
+                        ? "No mapped subjects"
+                        : "All Subjects"}
+                    </option>
+                    {scopedFilterSubjects.map((sub) => (
                       <option key={sub.id} value={sub.id}>
                         {sub.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Topic (scoped strictly by selected Subject) */}
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
+                    Topic
+                  </label>
+                  <select
+                    aria-label="Filter by Topic"
+                    value={selectedFilters.topic_id || ""}
+                    onChange={(e) => handleApplyFilter("topic_id", e.target.value)}
+                    disabled={!selectedFilters.subject_id || scopedFilterTopics.length === 0}
+                    className="w-full h-9 px-3 text-xs bg-slate-50 dark:bg-[#11192e] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-violet-500 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <option value="">
+                      {!selectedFilters.subject_id
+                        ? "Select Subject first..."
+                        : scopedFilterTopics.length === 0
+                          ? "No topics defined"
+                          : "All Topics"}
+                    </option>
+                    {scopedFilterTopics.map((top) => (
+                      <option key={top.id} value={top.id}>
+                        {top.name}
                       </option>
                     ))}
                   </select>
@@ -1584,6 +1700,8 @@ export default function QuestionBankClient({ role }: QuestionBankClientProps) {
             exams: metadata.exams,
             subjects: metadata.subjects,
             topics: metadata.topics,
+            classSubjects: metadata.classSubjects,
+            examCategorySubjects: metadata.examCategorySubjects,
           }}
         />
 

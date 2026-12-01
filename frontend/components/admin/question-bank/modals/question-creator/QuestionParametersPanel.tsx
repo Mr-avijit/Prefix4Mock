@@ -15,8 +15,16 @@ import {
   Gauge,
   BookOpen,
   Award,
+  Tags,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
+import {
+  getSubjectsForClass,
+  getSubjectsForExamCategory,
+  getTopicsForSubject,
+  type ClassSubjectMappingDto,
+  type ExamCategorySubjectMappingDto,
+} from "@/lib/api/taxonomy";
 
 interface QuestionParametersPanelProps {
   sessionType?: "quiz" | "mock";
@@ -37,6 +45,8 @@ interface QuestionParametersPanelProps {
   setExamCategoryId: (id: string) => void;
   examSubjectId: string;
   setExamSubjectId: (id: string) => void;
+  topicId?: string;
+  setTopicId?: (id: string) => void;
   metadata: {
     languages: Array<{ id: string; name: string; code: string }>;
     difficulties?: Array<{ id: string; name: string; code: string; weight?: number }>;
@@ -48,7 +58,16 @@ interface QuestionParametersPanelProps {
       exam_id: string;
       exams?: any;
     }>;
-    subjects: Array<{ id: string; name: string; code: string }>;
+    subjects: Array<{
+      id: string;
+      name: string;
+      code: string;
+      class_ids?: string[];
+      exam_category_ids?: string[];
+    }>;
+    topics?: Array<{ id: string; name: string; parent_id: string | null; subject_id: string }>;
+    classSubjects?: ClassSubjectMappingDto[];
+    examCategorySubjects?: ExamCategorySubjectMappingDto[];
     mocks?: Array<{
       id: string;
       title: string;
@@ -88,6 +107,8 @@ export default function QuestionParametersPanel({
   setExamCategoryId,
   examSubjectId,
   setExamSubjectId,
+  topicId = "",
+  setTopicId,
   metadata,
   errors,
   hasAttemptedSubmit,
@@ -119,14 +140,45 @@ export default function QuestionParametersPanel({
     }
   };
 
+  const activeSubjectId = audience === "student" ? subjectId : examSubjectId;
+
+  const studentScopedSubjects = getSubjectsForClass(
+    metadata.subjects,
+    metadata.classSubjects,
+    classId
+  );
+  const legacyStudentSubject =
+    audience === "student" &&
+    subjectId &&
+    !studentScopedSubjects.some((s) => s.id === subjectId)
+      ? metadata.subjects.find((s) => s.id === subjectId)
+      : undefined;
+
+  const aspirantScopedSubjects = getSubjectsForExamCategory(
+    metadata.subjects,
+    metadata.examCategorySubjects,
+    examCategoryId
+  );
+  const legacyAspirantSubject =
+    audience === "aspirant" &&
+    examSubjectId &&
+    !aspirantScopedSubjects.some((s) => s.id === examSubjectId)
+      ? metadata.subjects.find((s) => s.id === examSubjectId)
+      : undefined;
+
+  const availableTopics = getTopicsForSubject(metadata.topics || [], activeSubjectId);
+  const legacySelectedTopic =
+    topicId && !availableTopics.some((t) => t.id === topicId)
+      ? (metadata.topics || []).find((t) => t.id === topicId)
+      : undefined;
+
   const selectedLang =
     metadata.languages.find((l) => l.id === languageId)?.name || "Not Selected";
   const selectedDiff = (metadata.difficulties || []).find((d) => d.id === difficultyId);
   const selectedClass = metadata.classes.find((c) => c.id === classId)?.name;
   const selectedExamCat = metadata.examCategories.find((c) => c.id === examCategoryId)?.name;
-  const selectedSub = metadata.subjects.find(
-    (s) => s.id === (audience === "student" ? subjectId : examSubjectId)
-  )?.name;
+  const selectedSub = metadata.subjects.find((s) => s.id === activeSubjectId)?.name;
+  const selectedTopic = (metadata.topics || []).find((t) => t.id === topicId)?.name;
   const selectedMock = (metadata.mocks || []).find((m) => m.id === mockId);
 
   const selectClass =
@@ -218,8 +270,8 @@ export default function QuestionParametersPanel({
             </span>
             <span className="font-semibold text-violet-700 dark:text-violet-300 text-[11px]">
               {audience === "student"
-                ? `Student • ${selectedClass || "Class"} • ${selectedSub || "Subject"}`
-                : `Aspirant • ${selectedExamCat || "Category"} • ${selectedSub || "Subject"}`}
+                ? `Student • ${selectedClass || "Class"} • ${selectedSub || "Subject"}${selectedTopic ? ` • ${selectedTopic}` : ""}`
+                : `Aspirant • ${selectedExamCat || "Category"} • ${selectedSub || "Subject"}${selectedTopic ? ` • ${selectedTopic}` : ""}`}
             </span>
           </div>
         </div>
@@ -442,7 +494,10 @@ export default function QuestionParametersPanel({
           <div className="grid grid-cols-2 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 gap-1">
             <button
               type="button"
-              onClick={() => setAudience("student")}
+              onClick={() => {
+                setAudience("student");
+                setTopicId?.("");
+              }}
               className={`py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
                 audience === "student"
                   ? "bg-violet-600 text-white"
@@ -453,7 +508,10 @@ export default function QuestionParametersPanel({
             </button>
             <button
               type="button"
-              onClick={() => setAudience("aspirant")}
+              onClick={() => {
+                setAudience("aspirant");
+                setTopicId?.("");
+              }}
               className={`py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
                 audience === "aspirant"
                   ? "bg-violet-600 text-white"
@@ -484,6 +542,7 @@ export default function QuestionParametersPanel({
                   onChange={(e) => {
                     setClassId(e.target.value);
                     setSubjectId("");
+                    setTopicId?.("");
                   }}
                   className={`${selectClass} ${
                     hasAttemptedSubmit && errors.classId
@@ -511,8 +570,11 @@ export default function QuestionParametersPanel({
                 </label>
                 <select
                   value={subjectId}
-                  onChange={(e) => setSubjectId(e.target.value)}
-                  disabled={!classId}
+                  onChange={(e) => {
+                    setSubjectId(e.target.value);
+                    setTopicId?.("");
+                  }}
+                  disabled={!classId || (studentScopedSubjects.length === 0 && !legacyStudentSubject)}
                   className={`${selectClass} disabled:opacity-40 disabled:cursor-not-allowed ${
                     hasAttemptedSubmit && errors.subjectId
                       ? "border-rose-500"
@@ -520,14 +582,28 @@ export default function QuestionParametersPanel({
                   }`}
                 >
                   <option value="">
-                    {!classId ? "Select Academic Class first..." : "Select Subject..."}
+                    {!classId
+                      ? "Select Academic Class first..."
+                      : studentScopedSubjects.length === 0 && !legacyStudentSubject
+                        ? "No subjects mapped to this Class yet"
+                        : "Select Subject..."}
                   </option>
-                  {metadata.subjects.map((sub) => (
+                  {studentScopedSubjects.map((sub) => (
                     <option key={sub.id} value={sub.id}>
                       {sub.name}
                     </option>
                   ))}
+                  {legacyStudentSubject && (
+                    <option value={legacyStudentSubject.id}>
+                      {legacyStudentSubject.name} (Legacy Unmapped)
+                    </option>
+                  )}
                 </select>
+                {classId && studentScopedSubjects.length === 0 && !legacyStudentSubject && (
+                  <span className="text-[10px] text-amber-600 dark:text-amber-400 block">
+                    No subjects are linked to this Class yet. Map subjects inside Manage Taxonomy.
+                  </span>
+                )}
                 {hasAttemptedSubmit && errors.subjectId && (
                   <span className="text-[10px] text-rose-600 dark:text-rose-400 font-semibold block">
                     {errors.subjectId}
@@ -553,6 +629,7 @@ export default function QuestionParametersPanel({
                   onChange={(e) => {
                     setExamCategoryId(e.target.value);
                     setExamSubjectId("");
+                    setTopicId?.("");
                   }}
                   className={`${selectClass} ${
                     hasAttemptedSubmit && errors.examCategoryId
@@ -580,8 +657,11 @@ export default function QuestionParametersPanel({
                 </label>
                 <select
                   value={examSubjectId}
-                  onChange={(e) => setExamSubjectId(e.target.value)}
-                  disabled={!examCategoryId}
+                  onChange={(e) => {
+                    setExamSubjectId(e.target.value);
+                    setTopicId?.("");
+                  }}
+                  disabled={!examCategoryId || (aspirantScopedSubjects.length === 0 && !legacyAspirantSubject)}
                   className={`${selectClass} disabled:opacity-40 disabled:cursor-not-allowed ${
                     hasAttemptedSubmit && errors.examSubjectId
                       ? "border-rose-500"
@@ -589,14 +669,28 @@ export default function QuestionParametersPanel({
                   }`}
                 >
                   <option value="">
-                    {!examCategoryId ? "Select Category first..." : "Select Subject..."}
+                    {!examCategoryId
+                      ? "Select Category first..."
+                      : aspirantScopedSubjects.length === 0 && !legacyAspirantSubject
+                        ? "No subjects mapped to this Category yet"
+                        : "Select Subject..."}
                   </option>
-                  {metadata.subjects.map((sub) => (
+                  {aspirantScopedSubjects.map((sub) => (
                     <option key={sub.id} value={sub.id}>
                       {sub.name}
                     </option>
                   ))}
+                  {legacyAspirantSubject && (
+                    <option value={legacyAspirantSubject.id}>
+                      {legacyAspirantSubject.name} (Legacy Unmapped)
+                    </option>
+                  )}
                 </select>
+                {examCategoryId && aspirantScopedSubjects.length === 0 && !legacyAspirantSubject && (
+                  <span className="text-[10px] text-amber-600 dark:text-amber-400 block">
+                    No subjects are linked to this Exam Category yet. Map subjects inside Manage Taxonomy.
+                  </span>
+                )}
                 {hasAttemptedSubmit && errors.examSubjectId && (
                   <span className="text-[10px] text-rose-600 dark:text-rose-400 font-semibold block">
                     {errors.examSubjectId}
@@ -606,6 +700,44 @@ export default function QuestionParametersPanel({
             </motion.div>
           )}
         </AnimatePresence>
+
+        {/* Hierarchical Topic Selector (scoped strictly to selected Subject) */}
+        {setTopicId && (
+          <div className="space-y-1 pt-1 border-t border-slate-200/70 dark:border-slate-800/70">
+            <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+              <Tags className="w-3 h-3 text-violet-600 dark:text-violet-400" />
+              Topic <span className="text-slate-400 font-normal">(Optional)</span>
+            </label>
+            <select
+              value={topicId}
+              onChange={(e) => setTopicId(e.target.value)}
+              disabled={!activeSubjectId || (availableTopics.length === 0 && !legacySelectedTopic)}
+              className={`${selectClass} disabled:opacity-40 disabled:cursor-not-allowed ${
+                hasAttemptedSubmit && errors.topicId
+                  ? "border-rose-500"
+                  : "border-slate-200 dark:border-slate-700 focus:border-violet-500"
+              }`}
+            >
+              <option value="">
+                {!activeSubjectId
+                  ? "Select Subject first..."
+                  : availableTopics.length === 0 && !legacySelectedTopic
+                    ? "No topics defined for this Subject"
+                    : "All / General Topic"}
+              </option>
+              {availableTopics.map((topic) => (
+                <option key={topic.id} value={topic.id}>
+                  {topic.name}
+                </option>
+              ))}
+              {legacySelectedTopic && (
+                <option value={legacySelectedTopic.id}>
+                  {legacySelectedTopic.name} (Legacy Mismatched)
+                </option>
+              )}
+            </select>
+          </div>
+        )}
       </div>
 
       {/* Group C: Scoring Scheme */}

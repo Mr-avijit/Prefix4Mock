@@ -957,7 +957,24 @@ model classes {
   student_profiles student_profiles[]
   mocks            mocks[]
   library_resources library_resources[]
+  class_subjects   class_subjects[]
 
+  @@schema("public")
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model class_subjects {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  class_id   String   @db.Uuid
+  subject_id String   @db.Uuid
+  sort_order Int      @default(0)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  classes    classes  @relation(fields: [class_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  subjects   subjects @relation(fields: [subject_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([class_id, subject_id], map: "unique_class_subject")
+  @@index([class_id], map: "idx_class_subjects_class")
+  @@index([subject_id], map: "idx_class_subjects_subject")
   @@schema("public")
 }
 
@@ -1267,9 +1284,26 @@ model exam_categories {
   mocks      mocks[]
   library_resource_exams library_resource_exams[]
   library_roadmaps       library_roadmaps[]
+  exam_category_subjects exam_category_subjects[]
 
   @@unique([exam_id, code], map: "unique_exam_category")
   @@index([exam_id], map: "idx_exam_categories_exam")
+  @@schema("public")
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model exam_category_subjects {
+  id               String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  exam_category_id String          @db.Uuid
+  subject_id       String          @db.Uuid
+  sort_order       Int             @default(0)
+  created_at       DateTime        @default(now()) @db.Timestamptz(6)
+  exam_categories  exam_categories @relation(fields: [exam_category_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  subjects         subjects        @relation(fields: [subject_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([exam_category_id, subject_id], map: "unique_exam_category_subject")
+  @@index([exam_category_id], map: "idx_exam_category_subjects_category")
+  @@index([subject_id], map: "idx_exam_category_subjects_subject")
   @@schema("public")
 }
 
@@ -2375,8 +2409,10 @@ model subjects {
   expert_profiles   expert_profiles[]
   question_subjects question_subjects[]
   topics            topics[]
-  mocks             mocks[]
-  library_resources library_resources[]
+  mocks                  mocks[]
+  library_resources      library_resources[]
+  class_subjects         class_subjects[]
+  exam_category_subjects exam_category_subjects[]
 
   @@schema("public")
 }

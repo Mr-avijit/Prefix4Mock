@@ -34,7 +34,11 @@ questionRouter.patch("/batch/status", requireRole(["admin"]), QuestionController
 
 // Taxonomy helpers managed by question screen
 questionRouter.post("/taxonomy/subject", requireRole(["admin"]), QuestionController.createSubject);
+questionRouter.put("/taxonomy/subject/:id", requireRole(["admin"]), QuestionController.updateSubject);
+questionRouter.delete("/taxonomy/subject/:id", requireRole(["admin"]), QuestionController.deleteSubject);
 questionRouter.post("/taxonomy/topic", requireRole(["admin"]), QuestionController.createTopic);
+questionRouter.put("/taxonomy/topic/:id", requireRole(["admin"]), QuestionController.updateTopic);
+questionRouter.delete("/taxonomy/topic/:id", requireRole(["admin"]), QuestionController.deleteTopic);
 questionRouter.post("/taxonomy/class", requireRole(["admin"]), QuestionController.createClass);
 questionRouter.put("/taxonomy/class/:id", requireRole(["admin"]), QuestionController.updateClass);
 questionRouter.delete("/taxonomy/class/:id", requireRole(["admin"]), QuestionController.deleteClass);

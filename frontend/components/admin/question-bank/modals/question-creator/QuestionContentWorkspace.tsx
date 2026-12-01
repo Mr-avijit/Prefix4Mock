@@ -24,8 +24,15 @@ import {
   UploadProgressInfo,
 } from "@/lib/services/media.service";
 import RichTextToolbar from "./RichTextToolbar";
+import QuestionImage from "../../QuestionImage";
 
 export type ContentMode = "text" | "image" | "mixed";
+export type ImageUploadLifecycleState =
+  | "idle"
+  | "validating"
+  | "uploading"
+  | "success"
+  | "error";
 
 export interface QuestionOption {
   option_key: string;
@@ -42,6 +49,7 @@ interface QuestionContentWorkspaceProps {
   questionText: string;
   setQuestionText: (v: string) => void;
   questionImage: string | null;
+  questionImageMediaId?: string | null;
   setQuestionImage: (v: string | null, mediaId?: string) => void;
   options: QuestionOption[];
   handleOptionTextChange: (key: string, text: string) => void;
@@ -50,7 +58,10 @@ interface QuestionContentWorkspaceProps {
   explanationText: string;
   setExplanationText: (v: string) => void;
   explanationImage: string | null;
+  explanationImageMediaId?: string | null;
   setExplanationImage: (v: string | null, mediaId?: string) => void;
+  questionId?: string;
+  onUploadingChange?: (isUploading: boolean) => void;
   errors: Record<string, string>;
   hasAttemptedSubmit: boolean;
   onClose: () => void;
@@ -64,53 +75,89 @@ interface QuestionContentWorkspaceProps {
 
 export interface UploaderProps {
   imageUrl: string | null;
+  mediaId?: string | null;
+  questionId?: string;
   onUpload: (url: string, mediaId?: string) => void;
   onClear: () => void;
+  onUploadStateChange?: (uploading: boolean) => void;
   hint?: string;
   compact?: boolean;
+  inline?: boolean;
   context?: "statement" | "option" | "explanation";
   layout?: "split" | "standalone" | "inline";
 }
 
 export function ImageUploader({
   imageUrl,
+  mediaId,
+  questionId,
   onUpload,
   onClear,
+  onUploadStateChange,
   hint = "Drag & drop an image here or click to browse",
   compact = false,
+  inline = false,
   context = "statement",
 }: UploaderProps) {
   const [drag, setDrag] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [currentFileName, setCurrentFileName] = useState<string>("image.png");
+  const [uploadStatus, setUploadStatus] = useState<ImageUploadLifecycleState>(
+    imageUrl ? "success" : "idle"
+  );
+  const [currentFileName, setCurrentFileName] = useState<string>("diagram");
   const [currentFileSize, setCurrentFileSize] = useState<number>(0);
   const [progressInfo, setProgressInfo] = useState<UploadProgressInfo | null>(null);
   const [lastError, setLastError] = useState<string | null>(null);
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const replaceInputRef = useRef<HTMLInputElement>(null);
+  const lastFileRef = useRef<File | null>(null);
+  const uploadingRef = useRef(false);
 
   const processUpload = async (file: File) => {
+    if (uploadingRef.current) {
+      return;
+    }
+
+    lastFileRef.current = file;
+    setCurrentFileName(file.name);
+    setCurrentFileSize(file.size);
+    setLastError(null);
+    setUploadStatus("validating");
+
     if (!file.type.startsWith("image/")) {
-      toast.error("Only image files (JPG, PNG, WebP, GIF) are accepted.");
+      const errMsg = "Only valid image files (JPG, PNG, WebP, GIF) are accepted.";
+      setLastError(errMsg);
+      setUploadStatus("error");
+      toast.error(errMsg);
       return;
     }
     if (file.size > 15 * 1024 * 1024) {
-      toast.error("Image file is too large (maximum 15 MB before compression).");
+      const errMsg = "Image file is too large (maximum 15 MB before compression).";
+      setLastError(errMsg);
+      setUploadStatus("error");
+      toast.error(errMsg);
       return;
     }
 
-    setLastError(null);
-    setCurrentFileName(file.name);
-    setCurrentFileSize(file.size);
-    setUploading(true);
+    uploadingRef.current = true;
+    onUploadStateChange?.(true);
+    setUploadStatus("uploading");
 
     try {
-      const result = await uploadQuestionImage(file, context, (info) =>
-        setProgressInfo(info)
+      const result = await uploadQuestionImage(
+        file,
+        context,
+        (info) => setProgressInfo(info),
+        questionId
       );
+
+      if (!result?.url || !result?.id) {
+        throw new Error("Server did not return a confirmed image preview.");
+      }
 
       onUpload(result.url, result.id);
       setCurrentFileSize(result.fileSize || file.size);
+      setUploadStatus("success");
       toast.success(
         `Image uploaded successfully (${formatBytes(result.fileSize || file.size)}).`
       );
@@ -118,29 +165,54 @@ export function ImageUploader({
       console.error("[ImageUploader] Upload failed:", err?.message || "Upload error");
       const msg = err?.message || "Image upload failed. Please retry.";
       setLastError(msg);
+      setUploadStatus("error");
       toast.error(msg);
     } finally {
-      setUploading(false);
+      uploadingRef.current = false;
+      onUploadStateChange?.(false);
       setProgressInfo(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      if (replaceInputRef.current) replaceInputRef.current.value = "";
     }
   };
 
-  if (uploading) {
-    const percent = progressInfo?.progressPercent || 35;
+  const handleRetry = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (lastFileRef.current) {
+      void processUpload(lastFileRef.current);
+    } else {
+      fileInputRef.current?.click();
+    }
+  };
+
+  const handleRemove = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setLastError(null);
+    setUploadStatus("idle");
+    lastFileRef.current = null;
+    onClear();
+  };
+
+  if (uploadStatus === "uploading") {
+    const percent = progressInfo?.progressPercent || 25;
     const stageMessage = progressInfo?.message || "Uploading image...";
 
     return (
-      <div className="w-full flex flex-col items-center justify-center p-4 rounded-2xl border border-violet-300 dark:border-violet-500/40 bg-violet-50 dark:bg-violet-950/20">
-        <div className="flex items-center gap-2 mb-2">
-          <Loader2 className="w-4 h-4 text-violet-600 dark:text-violet-400 animate-spin" />
+      <div
+        className={`w-full flex flex-col items-center justify-center rounded-2xl border border-violet-300 dark:border-violet-500/40 bg-violet-50 dark:bg-violet-950/20 ${
+          inline ? "p-2.5" : "p-4"
+        }`}
+      >
+        <div className="flex items-center gap-2 mb-1.5">
+          <Loader2 className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 animate-spin shrink-0" />
           <span className="text-xs font-semibold text-slate-900 dark:text-white">
             {stageMessage}
           </span>
         </div>
-        <p className="text-[11px] font-mono text-violet-700 dark:text-violet-200 mb-2 truncate max-w-xs">
+        <p className="text-[11px] font-mono text-violet-700 dark:text-violet-200 mb-1.5 truncate max-w-full">
           {currentFileName}
         </p>
-        <div className="w-full max-w-sm bg-slate-200 dark:bg-white/10 rounded-full h-1.5 overflow-hidden mb-1.5">
+        <div className="w-full max-w-sm bg-slate-200 dark:bg-white/10 rounded-full h-1.5 overflow-hidden mb-1">
           <motion.div
             className="bg-violet-600 h-full rounded-full"
             initial={{ width: 0 }}
@@ -156,59 +228,77 @@ export function ImageUploader({
     );
   }
 
-  if (imageUrl) {
+  if (imageUrl && uploadStatus !== "error") {
     return (
       <>
-        <div className="flex items-center justify-between p-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0d1527] gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <div
+          className={`flex items-center justify-between border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0d1527] gap-2.5 ${
+            inline ? "p-2 rounded-xl" : "p-3 rounded-2xl"
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
             <div
               onClick={() => setPreviewModalOpen(true)}
-              className="w-16 h-12 rounded-xl bg-white dark:bg-[#0a1020] border border-slate-200 dark:border-slate-700 overflow-hidden flex items-center justify-center shrink-0 cursor-pointer hover:border-violet-500 transition-colors"
+              className={`${
+                inline ? "w-11 h-9 rounded-lg" : "w-16 h-12 rounded-xl"
+              } bg-white dark:bg-[#0a1020] border border-slate-200 dark:border-slate-700 overflow-hidden flex items-center justify-center shrink-0 cursor-pointer hover:border-violet-500 transition-colors`}
             >
-              <img
+              <QuestionImage
                 src={imageUrl}
+                mediaId={mediaId}
                 alt="Uploaded diagram"
+                compact={inline || compact}
                 className="w-full h-full object-contain"
+                onResolvedUrl={(freshUrl) => onUpload(freshUrl, mediaId || undefined)}
               />
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-semibold text-slate-900 dark:text-white truncate max-w-[200px] sm:max-w-[280px]">
-                {currentFileName}
-              </p>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <p className="text-xs font-semibold text-slate-900 dark:text-white truncate max-w-[140px] sm:max-w-[220px]">
+                  {currentFileName}
+                </p>
+                {uploadStatus === "success" && currentFileSize > 0 && (
+                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold shrink-0">
+                    <CheckCircle2 className="w-2.5 h-2.5" />
+                    Uploaded
+                  </span>
+                )}
+              </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono mt-0.5">
-                {currentFileSize > 0 ? formatBytes(currentFileSize) : "Ready"}
+                {currentFileSize > 0 ? formatBytes(currentFileSize) : "Saved media"}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => setPreviewModalOpen(true)}
               title="Preview Image"
-              className="p-2 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+              className="p-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
             >
-              <Eye className="w-4 h-4" />
+              <Eye className="w-3.5 h-3.5" />
             </button>
             <label
               title="Replace Image"
-              className="p-2 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+              className="p-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
             >
-              <RefreshCw className="w-4 h-4" />
+              <RefreshCw className="w-3.5 h-3.5" />
               <input
+                ref={replaceInputRef}
                 type="file"
                 accept="image/png,image/jpeg,image/webp,image/gif"
                 className="hidden"
-                onChange={(e) => e.target.files?.[0] && processUpload(e.target.files[0])}
+                onChange={(e) => e.target.files?.[0] && void processUpload(e.target.files[0])}
               />
             </label>
             <button
               type="button"
-              onClick={onClear}
+              onClick={handleRemove}
               title="Remove Image"
-              className="p-2 rounded-xl bg-rose-50 dark:bg-rose-500/10 hover:bg-rose-100 dark:hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-500/20 transition-colors cursor-pointer"
+              className="p-1.5 rounded-lg bg-rose-50 dark:bg-rose-500/10 hover:bg-rose-100 dark:hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-500/20 transition-colors cursor-pointer"
             >
-              <Trash2 className="w-4 h-4" />
+              <Trash2 className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
@@ -230,14 +320,16 @@ export function ImageUploader({
                   type="button"
                   onClick={() => setPreviewModalOpen(false)}
                   aria-label="Close diagram preview"
-                  className="absolute top-4 right-4 p-2 rounded-full bg-black/65 text-white hover:bg-black transition-colors cursor-pointer"
+                  className="absolute top-4 right-4 z-10 p-2 rounded-full bg-black/65 text-white hover:bg-black transition-colors cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
-                <img
+                <QuestionImage
                   src={imageUrl}
+                  mediaId={mediaId}
                   alt="Full diagram"
                   className="max-w-full max-h-[80vh] object-contain rounded-xl"
+                  onResolvedUrl={(freshUrl) => onUpload(freshUrl, mediaId || undefined)}
                 />
               </motion.div>
             </div>
@@ -247,8 +339,52 @@ export function ImageUploader({
     );
   }
 
+  if (inline) {
+    return (
+      <div className="flex flex-col gap-1.5 w-full">
+        <div
+          onClick={() => fileInputRef.current?.click()}
+          className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-dashed transition-colors cursor-pointer select-none ${
+            uploadStatus === "error" || lastError
+              ? "border-rose-400 dark:border-rose-500/50 bg-rose-50/70 dark:bg-rose-500/[0.06]"
+              : "border-slate-300 dark:border-slate-700 hover:border-violet-400 text-slate-600 dark:text-slate-300 bg-slate-50/70 dark:bg-slate-900/40"
+          }`}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            className="hidden"
+            onChange={(e) => e.target.files?.[0] && void processUpload(e.target.files[0])}
+          />
+          <div className="flex items-center gap-2 min-w-0">
+            <ImageIcon className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
+            <span className="text-[11px] font-semibold truncate">{hint}</span>
+          </div>
+          <span className="text-[10px] font-medium text-violet-600 dark:text-violet-400 shrink-0">
+            Browse
+          </span>
+        </div>
+
+        {(uploadStatus === "error" || lastError) && (
+          <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-[11px] text-rose-700 dark:text-rose-300">
+            <span className="truncate">{lastError || "Upload failed."}</span>
+            <button
+              type="button"
+              onClick={handleRetry}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-semibold shrink-0 cursor-pointer"
+            >
+              <RefreshCw className="w-2.5 h-2.5" />
+              Retry
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
-    <div className="flex flex-col gap-1 w-full">
+    <div className="flex flex-col gap-1.5 w-full">
       <div
         onDragEnter={(e) => {
           e.preventDefault();
@@ -262,7 +398,7 @@ export function ImageUploader({
         onDrop={(e) => {
           e.preventDefault();
           setDrag(false);
-          if (e.dataTransfer.files[0]) processUpload(e.dataTransfer.files[0]);
+          if (e.dataTransfer.files[0]) void processUpload(e.dataTransfer.files[0]);
         }}
         onClick={() => fileInputRef.current?.click()}
         className={`flex flex-col items-center justify-center gap-2 p-5 rounded-2xl border-2 border-dashed transition-colors cursor-pointer select-none ${
@@ -278,7 +414,7 @@ export function ImageUploader({
           type="file"
           accept="image/png,image/jpeg,image/webp,image/gif"
           className="hidden"
-          onChange={(e) => e.target.files?.[0] && processUpload(e.target.files[0])}
+          onChange={(e) => e.target.files?.[0] && void processUpload(e.target.files[0])}
         />
 
         <div className="w-10 h-10 rounded-xl bg-violet-500/10 border border-violet-500/25 text-violet-600 dark:text-violet-400 flex items-center justify-center shrink-0">
@@ -308,9 +444,19 @@ export function ImageUploader({
       </div>
 
       {lastError && (
-        <span className="text-[10px] text-rose-600 dark:text-rose-400 px-1 font-semibold">
-          {lastError} (Click to retry)
-        </span>
+        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-xs text-rose-700 dark:text-rose-300">
+          <span className="font-medium truncate">{lastError}</span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleRetry}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" />
+              Retry
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -345,6 +491,7 @@ export default function QuestionContentWorkspace({
   questionText,
   setQuestionText,
   questionImage,
+  questionImageMediaId,
   setQuestionImage,
   options,
   handleOptionTextChange,
@@ -353,7 +500,10 @@ export default function QuestionContentWorkspace({
   explanationText,
   setExplanationText,
   explanationImage,
+  explanationImageMediaId,
   setExplanationImage,
+  questionId,
+  onUploadingChange,
   errors,
   hasAttemptedSubmit,
   onClose,
@@ -365,6 +515,15 @@ export default function QuestionContentWorkspace({
 }: QuestionContentWorkspaceProps) {
   const statementTextareaRef = useRef<HTMLTextAreaElement>(null);
   const explanationTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const activeUploadsRef = useRef(0);
+  const [hasActiveUploads, setHasActiveUploads] = useState(false);
+
+  const handleSlotUploadStateChange = (isSlotUploading: boolean) => {
+    activeUploadsRef.current = Math.max(0, activeUploadsRef.current + (isSlotUploading ? 1 : -1));
+    const anyUploading = activeUploadsRef.current > 0;
+    setHasActiveUploads(anyUploading);
+    onUploadingChange?.(anyUploading);
+  };
 
   const handleInsertStatementSyntax = (
     prefix: string,
@@ -488,9 +647,12 @@ export default function QuestionContentWorkspace({
           {contentMode === "image" && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <ImageUploader
-                imageUrl={null}
+                imageUrl={questionImage}
+                mediaId={questionImageMediaId}
+                questionId={questionId}
                 onUpload={(url, mediaId) => setQuestionImage(url, mediaId)}
                 onClear={() => setQuestionImage(null)}
+                onUploadStateChange={handleSlotUploadStateChange}
                 hint="Drag & drop an image here or click to browse"
                 context="statement"
               />
@@ -501,17 +663,21 @@ export default function QuestionContentWorkspace({
                       type="button"
                       onClick={() => setQuestionImage(null)}
                       title="Remove image"
-                      className="absolute top-2 right-2 p-1.5 rounded-full bg-black/60 text-white hover:bg-rose-600 transition-colors cursor-pointer"
+                      className="absolute top-2 right-2 z-10 p-1.5 rounded-full bg-black/60 text-white hover:bg-rose-600 transition-colors cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
-                    <img
+                    <QuestionImage
                       src={questionImage}
+                      mediaId={questionImageMediaId}
                       alt="Question Statement"
                       className="max-h-48 object-contain rounded-lg"
+                      onResolvedUrl={(freshUrl) =>
+                        setQuestionImage(freshUrl, questionImageMediaId || undefined)
+                      }
                     />
                     <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono mt-2">
-                      Diagram Image Uploaded
+                      Diagram Preview Ready
                     </span>
                   </div>
                 ) : (
@@ -540,8 +706,11 @@ export default function QuestionContentWorkspace({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <ImageUploader
                   imageUrl={questionImage}
+                  mediaId={questionImageMediaId}
+                  questionId={questionId}
                   onUpload={(url, mediaId) => setQuestionImage(url, mediaId)}
                   onClear={() => setQuestionImage(null)}
+                  onUploadStateChange={handleSlotUploadStateChange}
                   hint="Upload Statement Image"
                   compact
                   context="statement"
@@ -629,7 +798,7 @@ export default function QuestionContentWorkspace({
                     {opt.option_key}
                   </span>
 
-                  <div className="flex-1 min-w-0" onClick={(e) => e.stopPropagation()}>
+                  <div className="flex-1 min-w-0 space-y-1.5" onClick={(e) => e.stopPropagation()}>
                     {(contentMode === "text" || contentMode === "mixed") && (
                       <input
                         type="text"
@@ -640,91 +809,27 @@ export default function QuestionContentWorkspace({
                       />
                     )}
 
-                    {contentMode === "image" && (
-                      <div>
-                        {opt.option_image_url ? (
-                          <div className="flex items-center justify-between p-1">
-                            <img
-                              src={opt.option_image_url}
-                              alt={`Option ${opt.option_key}`}
-                              className="h-8 object-contain rounded"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleOptionImageChange(opt.option_key, null, null)}
-                              className="text-rose-500 p-1 hover:bg-rose-500/10 rounded cursor-pointer"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        ) : (
-                          <label className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 hover:border-violet-400 text-slate-500 dark:text-slate-400 hover:text-violet-600 dark:hover:text-violet-300 text-[11px] font-semibold cursor-pointer">
-                            <ImageIcon className="w-3.5 h-3.5" />
-                            <span>Upload Option {opt.option_key} Image</span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              className="hidden"
-                              onChange={async (e) => {
-                                const f = e.target.files?.[0];
-                                if (!f) return;
-                                try {
-                                  const res = await uploadQuestionImage(f, "option");
-                                  handleOptionImageChange(opt.option_key, res.url, res.id);
-                                  toast.success(`Option ${opt.option_key} image uploaded.`);
-                                } catch (err: any) {
-                                  toast.error(err?.message || "Upload failed");
-                                }
-                              }}
-                            />
-                          </label>
-                        )}
-                      </div>
-                    )}
-
-                    {contentMode === "mixed" && opt.option_image_url && (
-                      <div className="flex items-center gap-2 pt-1">
-                        <img
-                          src={opt.option_image_url}
-                          alt="Option thumbnail"
-                          className="h-6 w-8 object-contain rounded bg-slate-100 dark:bg-black/40"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handleOptionImageChange(opt.option_key, null, null)}
-                          className="text-rose-500 text-[10px] hover:underline cursor-pointer"
-                        >
-                          Remove
-                        </button>
-                      </div>
+                    {(contentMode === "image" || contentMode === "mixed") && (
+                      <ImageUploader
+                        inline
+                        compact
+                        context="option"
+                        imageUrl={opt.option_image_url || null}
+                        mediaId={opt.media_id || null}
+                        questionId={questionId}
+                        hint={
+                          contentMode === "image"
+                            ? `Upload Option ${opt.option_key} Image`
+                            : `Attach Option ${opt.option_key} Image (Optional)`
+                        }
+                        onUpload={(url, mediaId) =>
+                          handleOptionImageChange(opt.option_key, url, mediaId ?? null)
+                        }
+                        onClear={() => handleOptionImageChange(opt.option_key, null, null)}
+                        onUploadStateChange={handleSlotUploadStateChange}
+                      />
                     )}
                   </div>
-
-                  {contentMode === "mixed" && !opt.option_image_url && (
-                    <label
-                      onClick={(e) => e.stopPropagation()}
-                      title="Attach option image"
-                      className="p-1.5 text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
-                    >
-                      <ImageIcon className="w-3.5 h-3.5" />
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={async (e) => {
-                          const f = e.target.files?.[0];
-                          if (!f) return;
-                          try {
-                            const res = await uploadQuestionImage(f, "option");
-                            handleOptionImageChange(opt.option_key, res.url, res.id);
-                            toast.success(`Option ${opt.option_key} image attached.`);
-                          } catch (err: any) {
-                            toast.error(err?.message || "Upload failed");
-                          }
-                        }}
-                      />
-                    </label>
-                  )}
 
                   <button
                     type="button"
@@ -769,32 +874,29 @@ export default function QuestionContentWorkspace({
 
           <div className="space-y-0 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 focus-within:border-violet-500 transition-colors">
             <RichTextToolbar onInsertSyntax={handleInsertExplanationSyntax} />
-            <div className="flex flex-col sm:flex-row items-stretch bg-white dark:bg-[#0a101f]">
+            <div className="bg-white dark:bg-[#0a101f]">
               <textarea
                 ref={explanationTextareaRef}
                 value={explanationText}
                 onChange={(e) => setExplanationText(e.target.value)}
                 placeholder="Explain the detailed solution and conceptual steps behind the correct answer..."
                 rows={3}
-                className="flex-1 resize-none p-3.5 text-xs sm:text-sm bg-transparent text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none leading-relaxed"
+                className="w-full resize-none p-3.5 text-xs sm:text-sm bg-transparent text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none leading-relaxed"
               />
-              {explanationImage && (
-                <div className="p-3 border-t sm:border-t-0 sm:border-l border-slate-200 dark:border-slate-700 flex items-center gap-2 shrink-0 bg-slate-50 dark:bg-[#0d1527]">
-                  <img
-                    src={explanationImage}
-                    alt="Explanation diagram"
-                    className="h-12 w-16 object-contain rounded bg-white dark:bg-black/40"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setExplanationImage(null)}
-                    className="p-1 text-rose-500 hover:bg-rose-500/10 rounded cursor-pointer"
-                    title="Remove explanation image"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
+              <div className="px-3 pb-3 pt-1 border-t border-slate-100 dark:border-slate-800/80">
+                <ImageUploader
+                  inline
+                  compact
+                  context="explanation"
+                  imageUrl={explanationImage}
+                  mediaId={explanationImageMediaId}
+                  questionId={questionId}
+                  onUpload={(url, mediaId) => setExplanationImage(url, mediaId)}
+                  onClear={() => setExplanationImage(null)}
+                  onUploadStateChange={handleSlotUploadStateChange}
+                  hint="Attach Explanation Diagram (Optional)"
+                />
+              </div>
             </div>
           </div>
         </section>
@@ -814,10 +916,15 @@ export default function QuestionContentWorkspace({
           <button
             type="button"
             onClick={onSubmit}
-            disabled={isSubmitting}
+            disabled={isSubmitting || hasActiveUploads}
             className="w-full sm:w-auto px-8 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
           >
-            {isSubmitting ? (
+            {hasActiveUploads ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Waiting for Image Upload...</span>
+              </>
+            ) : isSubmitting ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
                 <span>Saving Question...</span>

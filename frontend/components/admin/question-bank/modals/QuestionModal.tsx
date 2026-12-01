@@ -26,6 +26,16 @@ import {
 import { Question, QuestionType } from "@/types/question";
 import toast from "react-hot-toast";
 import { bulkCreateQuestions } from "@/lib/actions/question";
+import {
+  resolveQuestionSlotMedia,
+  resolveOptionSlotMedia,
+  serializeQuestionMediaContent,
+} from "@/lib/utils/questionMedia";
+import {
+  getSubjectsForClass,
+  type ClassSubjectMappingDto,
+  type ExamCategorySubjectMappingDto,
+} from "@/lib/api/taxonomy";
 
 // Sub-components
 import QuestionParametersPanel from "./question-creator/QuestionParametersPanel";
@@ -35,11 +45,11 @@ import BulkQuestionNavigator from "./question-creator/BulkQuestionNavigator";
 import BulkQuestionPreview from "./question-creator/BulkQuestionPreview";
 import RichTextToolbar from "./question-creator/RichTextToolbar";
 import InStudioBulkUploadWorkspace from "./question-creator/InStudioBulkUploadWorkspace";
-import { 
-  BulkDraftQuestion, 
-  getBulkQuestionDetailedStatus, 
+import {
+  BulkDraftQuestion,
+  getBulkQuestionDetailedStatus,
   ContentFormat,
-  CONTENT_FORMAT_OPTIONS 
+  CONTENT_FORMAT_OPTIONS
 } from "./question-creator/bulk-types";
 
 export type WorkflowMode = "single" | "bulk" | "import";
@@ -58,8 +68,16 @@ interface QuestionModalProps {
     classes: Array<{ id: string; name: string; code: string }>;
     exams: Array<{ id: string; name: string; code: string }>;
     examCategories: Array<{ id: string; name: string; code: string; exam_id: string; exams?: any }>;
-    subjects: Array<{ id: string; name: string; code: string }>;
+    subjects: Array<{
+      id: string;
+      name: string;
+      code: string;
+      class_ids?: string[];
+      exam_category_ids?: string[];
+    }>;
     topics: Array<{ id: string; name: string; parent_id: string | null; subject_id: string }>;
+    classSubjects?: ClassSubjectMappingDto[];
+    examCategorySubjects?: ExamCategorySubjectMappingDto[];
     mocks?: Array<{ id: string; title: string; mock_code: string; scheduled_at?: string; starts_at?: string; status?: string }>;
   };
   onOpenBulkUpload?: () => void;
@@ -67,24 +85,6 @@ interface QuestionModalProps {
   role?: "admin" | "expert";
   initialWorkflowMode?: WorkflowMode;
 }
-
-// Helper to parse content which might be serialized JSON or plain text
-const parseContent = (val: string | null) => {
-  if (!val) return { text: "", image: "" };
-  const trimmed = val.trim();
-  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-    try {
-      const parsed = JSON.parse(trimmed);
-      return {
-        text: parsed.text || "",
-        image: parsed.image || ""
-      };
-    } catch {
-      // not valid JSON
-    }
-  }
-  return { text: val, image: "" };
-};
 
 export default function QuestionModal({
   isOpen,
@@ -115,14 +115,17 @@ export default function QuestionModal({
 
   // Step C: Audience & Taxonomy
   const [audience, setAudience] = useState<"student" | "aspirant">("student");
-  
+
   // Student Flow
   const [classId, setClassId] = useState("");
   const [subjectId, setSubjectId] = useState("");
-  
+
   // Aspirant Flow
   const [examCategoryId, setExamCategoryId] = useState("");
   const [examSubjectId, setExamSubjectId] = useState("");
+
+  // Scoped Topic (shared downstream selector for chosen Subject)
+  const [topicId, setTopicId] = useState("");
 
   // Scoring
   const [marks, setMarks] = useState(1.00);
@@ -199,6 +202,7 @@ export default function QuestionModal({
   ]);
   const [isBulkSubmitting, setIsBulkSubmitting] = useState(false);
   const [bulkAttemptedSubmit, setBulkAttemptedSubmit] = useState(false);
+  const [isImageUploading, setIsImageUploading] = useState(false);
 
   const handleQuestionImageChange = (url: string | null, mediaId?: string) => {
     setQuestionImage(url);
@@ -229,9 +233,12 @@ export default function QuestionModal({
       setMockId((question as any).mock_id || (question as any).bucket_id || "");
       setLanguageId(question.language_id || "");
       setDifficultyId(question.difficulty_id || metadata.difficulties[1]?.id || metadata.difficulties[0]?.id || "");
-      
+
       // Determine if student or aspirant question
-      if (question.exam_id || question.exam_category_id) {
+      const isAspirantQuestion =
+        question.question_target === "aspirant" ||
+        Boolean(question.exam_category_id || question.exam_id);
+      if (isAspirantQuestion) {
         setAudience("aspirant");
         setExamCategoryId(question.exam_category_id || question.exam_id || "");
         setExamSubjectId(question.subject_id || "");
@@ -244,35 +251,41 @@ export default function QuestionModal({
         setExamCategoryId("");
         setExamSubjectId("");
       }
+      setTopicId(question.topic_id || "");
 
-      // Parse Statement
-      const parsedStatement = parseContent(question.statement);
-      setQuestionText(parsedStatement.text);
-      setQuestionImage(parsedStatement.image || null);
+      // Hydrate Statement & durable media reference (preferring fresh media URL over legacy JSON URL)
+      const hydratedStatement = resolveQuestionSlotMedia(question, "statement");
+      setQuestionText(hydratedStatement.text);
+      setQuestionImage(hydratedStatement.url);
+      setQuestionImageMediaId(hydratedStatement.mediaId);
 
-      // Parse Explanation
-      const parsedExplanation = parseContent(question.explanation);
-      setExplanationText(parsedExplanation.text);
-      setExplanationImage(parsedExplanation.image || null);
+      // Hydrate Explanation & durable media reference
+      const hydratedExplanation = resolveQuestionSlotMedia(question, "explanation");
+      setExplanationText(hydratedExplanation.text);
+      setExplanationImage(hydratedExplanation.url);
+      setExplanationImageMediaId(hydratedExplanation.mediaId);
 
-      // Determine content mode based on parsed data
-      if (parsedStatement.text && parsedStatement.image) {
+      // Determine content mode based on hydrated statement data
+      if (hydratedStatement.text && (hydratedStatement.url || hydratedStatement.mediaId)) {
         setContentMode("mixed");
-      } else if (parsedStatement.image) {
+      } else if (hydratedStatement.url || hydratedStatement.mediaId) {
         setContentMode("image");
       } else {
         setContentMode("text");
       }
 
-      // Parse Options
+      // Hydrate Options & option media references
       if (question.options && question.options.length > 0) {
         const mapped = ["A", "B", "C", "D"].map((key, idx) => {
           const existing = question.options?.find(o => o.option_key === key);
+          const resolvedOptMedia = existing
+            ? resolveOptionSlotMedia(existing, question.media)
+            : { url: null, mediaId: null };
           return {
             option_key: key,
             option_text: existing?.option_text || "",
-            option_image_url: existing?.option_image_url || null,
-            media_id: existing?.media_id || null,
+            option_image_url: resolvedOptMedia.url,
+            media_id: resolvedOptMedia.mediaId,
             is_correct: existing?.is_correct || false,
             sort_order: idx + 1
           };
@@ -292,10 +305,15 @@ export default function QuestionModal({
       setLanguageId(metadata.languages[0]?.id || "");
       setDifficultyId(metadata.difficulties[1]?.id || metadata.difficulties[0]?.id || "");
       setAudience("student");
-      setClassId(metadata.classes[0]?.id || "");
-      setSubjectId(metadata.subjects[0]?.id || "");
+      const defaultClassId = metadata.classes[0]?.id || "";
+      const defaultClassSubjects = defaultClassId
+        ? getSubjectsForClass(metadata.subjects, metadata.classSubjects, defaultClassId)
+        : [];
+      setClassId(defaultClassId);
+      setSubjectId(defaultClassSubjects[0]?.id || "");
       setExamCategoryId("");
-      setExamSubjectId(metadata.subjects[0]?.id || "");
+      setExamSubjectId("");
+      setTopicId("");
       setContentMode("text");
       setQuestionText("");
       setQuestionImage(null);
@@ -409,7 +427,7 @@ export default function QuestionModal({
     const errs: Record<string, string> = {};
     if (!languageId) errs.languageId = "Language selection is required.";
     if (!difficultyId) errs.difficultyId = "Difficulty selection is required.";
-    
+
     if (audience === "student") {
       if (!classId) errs.classId = "Academic Class selection is required.";
       if (!subjectId) errs.subjectId = "Subject mapping is required.";
@@ -422,7 +440,7 @@ export default function QuestionModal({
       if (!questionText.trim()) errs.questionText = "Question statement text is required.";
     }
     if (contentMode === "image") {
-      if (!questionImage) errs.questionImage = "Question diagram/image upload is required.";
+      if (!questionImage && !questionImageMediaId) errs.questionImage = "Question diagram/image upload is required.";
     }
 
     options.forEach(opt => {
@@ -431,10 +449,10 @@ export default function QuestionModal({
         if (!opt.option_text.trim()) errs[key] = `Option ${opt.option_key} text is required.`;
       }
       if (contentMode === "image") {
-        if (!opt.option_image_url) errs[key] = `Option ${opt.option_key} image is required.`;
+        if (!opt.option_image_url && !opt.media_id) errs[key] = `Option ${opt.option_key} image is required.`;
       }
       if (contentMode === "mixed") {
-        if (!opt.option_text.trim() && !opt.option_image_url) {
+        if (!opt.option_text.trim() && !opt.option_image_url && !opt.media_id) {
           errs[key] = `Option ${opt.option_key} requires text or image.`;
         }
       }
@@ -453,28 +471,40 @@ export default function QuestionModal({
   // Single Question Submit Handler
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isImageUploading) {
+      toast.error("Please wait for active image uploads to complete before saving.");
+      return;
+    }
     setHasAttemptedSubmit(true);
     if (hasErrors) {
       toast.error("Validation failed. Please resolve all required fields.");
       return;
     }
 
-    const serializedStatement = JSON.stringify({
-      text: (contentMode === "text" || contentMode === "mixed") ? questionText.trim() : "",
-      image: (contentMode === "image" || contentMode === "mixed") ? questionImage || "" : ""
+    const statementHasImage = contentMode === "image" || contentMode === "mixed";
+    const activeStatementImage = statementHasImage ? questionImage : null;
+    const activeStatementMediaId = statementHasImage ? questionImageMediaId : null;
+
+    const serializedStatement = serializeQuestionMediaContent({
+      text: contentMode === "text" || contentMode === "mixed" ? questionText.trim() : "",
+      image: activeStatementImage,
+      mediaId: activeStatementMediaId,
     });
 
-    const serializedExplanation = JSON.stringify({
-      text: (contentMode === "text" || contentMode === "mixed") ? explanationText.trim() : "",
-      image: (contentMode === "image" || contentMode === "mixed") ? explanationImage || "" : ""
+    const serializedExplanation = serializeQuestionMediaContent({
+      text: explanationText.trim(),
+      image: explanationImage,
+      mediaId: explanationImageMediaId,
     });
 
     const mediaIds: string[] = [];
-    if (questionImageMediaId) mediaIds.push(questionImageMediaId);
+    if (activeStatementMediaId) mediaIds.push(activeStatementMediaId);
     if (explanationImageMediaId) mediaIds.push(explanationImageMediaId);
-    options.forEach(opt => {
-      if (opt.media_id) mediaIds.push(opt.media_id);
-    });
+    if (statementHasImage) {
+      options.forEach(opt => {
+        if (opt.media_id && !mediaIds.includes(opt.media_id)) mediaIds.push(opt.media_id);
+      });
+    }
 
     const payload = {
       question_type: "single_choice" as QuestionType,
@@ -489,16 +519,21 @@ export default function QuestionModal({
       options: options.map(opt => ({
         option_key: opt.option_key,
         option_text: (contentMode === "text" || contentMode === "mixed") ? opt.option_text.trim() : "",
-        option_image_url: (contentMode === "image" || contentMode === "mixed") ? opt.option_image_url : null,
-        media_id: opt.media_id || null,
+        option_image_url: statementHasImage ? opt.option_image_url : null,
+        media_id: statementHasImage ? (opt.media_id || null) : null,
         is_correct: opt.is_correct,
         sort_order: opt.sort_order
       })),
+      statement_image_media_id: activeStatementMediaId || null,
+      explanation_image_media_id: explanationImageMediaId || null,
       media_ids: mediaIds,
+      sync_media: true,
+      audience,
       subject_id: audience === "student" ? subjectId : examSubjectId,
-      topic_id: null,
-      exam_id: audience === "aspirant" ? examCategoryId : null,
-      class_id: audience === "student" ? classId : null
+      topic_id: topicId || null,
+      exam_category_id: audience === "aspirant" ? (examCategoryId || null) : null,
+      exam_id: audience === "aspirant" ? (examCategoryId || null) : null,
+      class_id: audience === "student" ? (classId || null) : null
     };
 
     await onSubmit(payload);
@@ -676,14 +711,16 @@ export default function QuestionModal({
 
       let serializedStatement: string;
       if (format === "image") {
-        serializedStatement = JSON.stringify({
+        serializedStatement = serializeQuestionMediaContent({
           text: "",
-          image: q.image_url || ""
+          image: q.image_url || null,
+          mediaId: q.image_media_id || null,
         });
       } else if (format === "mixed") {
-        serializedStatement = JSON.stringify({
+        serializedStatement = serializeQuestionMediaContent({
           text: q.statement.trim(),
-          image: q.image_url || ""
+          image: q.image_url || null,
+          mediaId: q.image_media_id || null,
         });
       } else {
         serializedStatement = q.statement.trim();
@@ -710,16 +747,20 @@ export default function QuestionModal({
         session_type: sessionType,
         mock_id: sessionType === "mock" ? (mockId || undefined) : undefined,
         statement: serializedStatement,
-        image_url: q.image_url || undefined,
+        image_url: q.image_media_id ? undefined : (q.image_url || undefined),
+        image_media_id: q.image_media_id || undefined,
         media_ids: mediaIds.length > 0 ? mediaIds : undefined,
         explanation: q.explanation.trim() || undefined,
         language_id: languageId,
         difficulty_id: difficultyId,
         marks,
         negative_marks: negativeMarks,
+        audience,
         subject_id: targetSubjectId,
-        class_id: audience === "student" ? classId : null,
-        exam_id: audience === "aspirant" ? examCategoryId : null,
+        topic_id: topicId || null,
+        class_id: audience === "student" ? (classId || null) : null,
+        exam_category_id: audience === "aspirant" ? (examCategoryId || null) : null,
+        exam_id: audience === "aspirant" ? (examCategoryId || null) : null,
         options: mappedOptions
       };
     });
@@ -739,7 +780,7 @@ export default function QuestionModal({
 
       const importedCount = res.imported ?? payloadQuestions.length;
       toast.success(`Successfully created ${importedCount} question${importedCount === 1 ? "" : "s"}!`);
-      
+
       if (onBulkCreateSuccess) {
         onBulkCreateSuccess();
       }
@@ -814,82 +855,67 @@ export default function QuestionModal({
         <div className="h-full flex flex-col flex-1 min-h-0 overflow-hidden">
           {/* Header Bar */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between px-4 sm:px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-[#0a1020] shrink-0 gap-3">
-            <div className="flex items-start sm:items-center justify-between gap-3 min-w-0">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="p-2 bg-violet-500/10 border border-violet-500/20 rounded-xl text-violet-600 dark:text-violet-400 shrink-0">
-                  <Sparkles size={18} />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h3
-                      id="question-studio-modal-title"
-                      className="text-sm sm:text-base font-bold text-slate-900 dark:text-white tracking-tight"
-                    >
-                      {mode === "create" ? "Question Authoring Studio" : "Edit Question"}
-                    </h3>
-                    {mode === "create" ? (
-                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-500/10 text-violet-700 dark:text-violet-300 border border-violet-500/20 capitalize">
-                        {sessionType === "mock" ? "Mock Test" : "Quiz"}
-                      </span>
-                    ) : question?.question_code ? (
-                      <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/25">
-                        {question.question_code}
-                      </span>
-                    ) : null}
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                    {mode === "create"
-                      ? "Configure taxonomy parameters, then draft or import questions."
-                      : "Modify question parameters, statement, options, or explanation."}
-                  </p>
-                </div>
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="p-2 bg-violet-500/10 border border-violet-500/20 rounded-xl text-violet-600 dark:text-violet-400 shrink-0">
+                <Sparkles size={18} />
               </div>
-
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close authoring studio"
-                className="sm:hidden p-1.5 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer shrink-0"
-                title="Close (Esc)"
-              >
-                <X size={18} />
-              </button>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3
+                    id="question-studio-modal-title"
+                    className="text-sm sm:text-base font-bold text-slate-900 dark:text-white tracking-tight"
+                  >
+                    {mode === "create" ? "Question Authoring Studio" : "Edit Question"}
+                  </h3>
+                  {mode === "create" ? (
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-500/10 text-violet-700 dark:text-violet-300 border border-violet-500/20 capitalize">
+                      {sessionType === "mock" ? "Mock Test" : "Quiz"}
+                    </span>
+                  ) : question?.question_code ? (
+                    <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/25">
+                      {question.question_code}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  {mode === "create"
+                    ? "Configure taxonomy parameters, then draft or import questions."
+                    : "Modify question parameters, statement, options, or explanation."}
+                </p>
+              </div>
             </div>
 
-            <div className="flex items-center gap-2 sm:gap-3 w-full sm:w-auto justify-between sm:justify-end">
+            <div className="flex items-center gap-2 sm:gap-3 self-end sm:self-auto">
               {mode === "create" && (
-                <div className="flex items-center p-1 bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-full sm:w-auto justify-between sm:justify-start">
+                <div className="flex items-center p-1 bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
                   <button
                     type="button"
                     onClick={() => setWorkflowMode("single")}
-                    className={`flex-1 sm:flex-initial justify-center px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
-                      workflowMode === "single"
-                        ? "bg-violet-600 text-white"
-                        : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                    }`}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${workflowMode === "single"
+                      ? "bg-violet-600 text-white"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                      }`}
                   >
-                    <Pencil size={12} />
+                    <Pencil size={13} />
                     <span>Single Entry</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setWorkflowMode("bulk")}
-                    className={`flex-1 sm:flex-initial justify-center px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
-                      workflowMode === "bulk"
-                        ? "bg-violet-600 text-white"
-                        : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                    }`}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${workflowMode === "bulk"
+                      ? "bg-violet-600 text-white"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                      }`}
                   >
-                    <Layers size={12} />
+                    <Layers size={13} />
                     <span>Bulk Entry</span>
                     {bulkTotal > 0 && (
                       <span
-                        className={`text-[10px] px-1.5 py-0.2 rounded-full tabular-nums ${
-                          workflowMode === "bulk"
-                            ? "bg-white/20 text-white"
-                            : "bg-violet-500/15 text-violet-700 dark:text-violet-300"
-                        }`}
+                        className={`text-[10px] px-1.5 py-0.2 rounded-full tabular-nums ${workflowMode === "bulk"
+                          ? "bg-white/20 text-white"
+                          : "bg-violet-500/15 text-violet-700 dark:text-violet-300"
+                          }`}
                       >
                         {bulkTotal}
                       </span>
@@ -899,13 +925,12 @@ export default function QuestionModal({
                   <button
                     type="button"
                     onClick={handleTriggerImportFile}
-                    className={`flex-1 sm:flex-initial justify-center px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
-                      workflowMode === "import"
-                        ? "bg-violet-600 text-white"
-                        : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                    }`}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${workflowMode === "import"
+                      ? "bg-violet-600 text-white"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                      }`}
                   >
-                    <UploadCloud size={12} />
+                    <UploadCloud size={13} />
                     <span>Import File</span>
                   </button>
                 </div>
@@ -914,8 +939,8 @@ export default function QuestionModal({
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="Close authoring studio desktop"
-                className="hidden sm:inline-flex p-1.5 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+                aria-label="Close authoring studio"
+                className="p-1.5 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
                 title="Close (Esc)"
               >
                 <X size={18} />
@@ -964,6 +989,8 @@ export default function QuestionModal({
                   setExamCategoryId={setExamCategoryId}
                   examSubjectId={examSubjectId}
                   setExamSubjectId={setExamSubjectId}
+                  topicId={topicId}
+                  setTopicId={setTopicId}
                   metadata={metadata}
                   errors={errors}
                   hasAttemptedSubmit={hasAttemptedSubmit || bulkAttemptedSubmit}
@@ -985,6 +1012,7 @@ export default function QuestionModal({
                     questionText={questionText}
                     setQuestionText={setQuestionText}
                     questionImage={questionImage}
+                    questionImageMediaId={questionImageMediaId}
                     setQuestionImage={handleQuestionImageChange}
                     options={options}
                     handleOptionTextChange={handleOptionTextChange}
@@ -993,7 +1021,10 @@ export default function QuestionModal({
                     explanationText={explanationText}
                     setExplanationText={setExplanationText}
                     explanationImage={explanationImage}
+                    explanationImageMediaId={explanationImageMediaId}
                     setExplanationImage={handleExplanationImageChange}
+                    questionId={mode === "edit" ? question?.id : undefined}
+                    onUploadingChange={setIsImageUploading}
                     errors={errors}
                     hasAttemptedSubmit={hasAttemptedSubmit}
                     onClose={onClose}
@@ -1032,11 +1063,10 @@ export default function QuestionModal({
                         <button
                           type="button"
                           onClick={() => setBulkViewMode("editor")}
-                          className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
-                            bulkViewMode === "editor"
-                              ? "bg-violet-600 text-white"
-                              : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                          }`}
+                          className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${bulkViewMode === "editor"
+                            ? "bg-violet-600 text-white"
+                            : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                            }`}
                         >
                           <Pencil size={12} />
                           Editor
@@ -1044,11 +1074,10 @@ export default function QuestionModal({
                         <button
                           type="button"
                           onClick={() => setBulkViewMode("preview")}
-                          className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
-                            bulkViewMode === "preview"
-                              ? "bg-violet-600 text-white"
-                              : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                          }`}
+                          className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${bulkViewMode === "preview"
+                            ? "bg-violet-600 text-white"
+                            : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                            }`}
                         >
                           <Eye size={12} />
                           Live Preview
@@ -1109,15 +1138,13 @@ export default function QuestionModal({
                             key={q.id}
                             id={`bulk-card-${q.id}`}
                             onClick={() => setActiveBulkIndex(qIdx)}
-                            className={`rounded-2xl border transition-colors overflow-hidden ${
-                              isCardActive ? "ring-2 ring-violet-500/30 border-violet-500/60" : ""
-                            } ${
-                              bulkAttemptedSubmit && !isReady
+                            className={`rounded-2xl border transition-colors overflow-hidden ${isCardActive ? "ring-2 ring-violet-500/30 border-violet-500/60" : ""
+                              } ${bulkAttemptedSubmit && !isReady
                                 ? "border-rose-400 bg-rose-50/40 dark:bg-rose-500/[0.03]"
                                 : isReady
-                                ? "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/40"
-                                : "border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/20"
-                            }`}
+                                  ? "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/40"
+                                  : "border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/20"
+                              }`}
                           >
                             {/* Card Header */}
                             <div
@@ -1126,11 +1153,10 @@ export default function QuestionModal({
                             >
                               <div className="flex items-center gap-3">
                                 <span
-                                  className={`w-7 h-7 rounded-lg font-mono font-bold text-xs flex items-center justify-center border transition-colors ${
-                                    isCardActive
-                                      ? "bg-violet-600 text-white border-violet-500"
-                                      : "bg-violet-500/10 text-violet-700 dark:text-violet-300 border-violet-500/25"
-                                  }`}
+                                  className={`w-7 h-7 rounded-lg font-mono font-bold text-xs flex items-center justify-center border transition-colors ${isCardActive
+                                    ? "bg-violet-600 text-white border-violet-500"
+                                    : "bg-violet-500/10 text-violet-700 dark:text-violet-300 border-violet-500/25"
+                                    }`}
                                 >
                                   {qIdx + 1}
                                 </span>
@@ -1149,8 +1175,8 @@ export default function QuestionModal({
                                         {format === "text"
                                           ? "Text Only"
                                           : format === "image"
-                                          ? "Image Only"
-                                          : "Text + Image"}
+                                            ? "Image Only"
+                                            : "Text + Image"}
                                       </span>
                                     </span>
                                   </div>
@@ -1239,11 +1265,10 @@ export default function QuestionModal({
                                             key={fmt}
                                             type="button"
                                             onClick={() => handleUpdateBulkContentFormat(qIdx, fmt)}
-                                            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
-                                              isSelected
-                                                ? "bg-violet-600 text-white"
-                                                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                                            }`}
+                                            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${isSelected
+                                              ? "bg-violet-600 text-white"
+                                              : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                                              }`}
                                           >
                                             {fmt === "text" && <FileText className="w-3 h-3" />}
                                             {fmt === "image" && <ImageIcon className="w-3 h-3" />}
@@ -1252,8 +1277,8 @@ export default function QuestionModal({
                                               {fmt === "text"
                                                 ? "Text Only"
                                                 : fmt === "image"
-                                                ? "Image Only"
-                                                : "Text + Image"}
+                                                  ? "Image Only"
+                                                  : "Text + Image"}
                                             </span>
                                           </button>
                                         );
@@ -1288,8 +1313,8 @@ export default function QuestionModal({
                                             handleUpdateBulkStatement(
                                               qIdx,
                                               current +
-                                                (current ? " " : "") +
-                                                `${prefix}${defaultText}${suffix}`
+                                              (current ? " " : "") +
+                                              `${prefix}${defaultText}${suffix}`
                                             );
                                           }}
                                         />
@@ -1354,11 +1379,10 @@ export default function QuestionModal({
                                               onClick={() =>
                                                 handleSelectBulkCorrectOption(qIdx, opt.option_key)
                                               }
-                                              className={`w-5 h-5 rounded-md font-mono font-bold text-[10px] flex items-center justify-center transition-colors cursor-pointer ${
-                                                isCorrect
-                                                  ? "bg-emerald-600 text-white"
-                                                  : "bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400"
-                                              }`}
+                                              className={`w-5 h-5 rounded-md font-mono font-bold text-[10px] flex items-center justify-center transition-colors cursor-pointer ${isCorrect
+                                                ? "bg-emerald-600 text-white"
+                                                : "bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400"
+                                                }`}
                                             >
                                               {opt.option_key}
                                             </button>
@@ -1377,11 +1401,10 @@ export default function QuestionModal({
                                             onClick={() =>
                                               handleSelectBulkCorrectOption(qIdx, opt.option_key)
                                             }
-                                            className={`flex items-start gap-2.5 p-3 rounded-2xl border transition-colors cursor-pointer ${
-                                              isCorrect
-                                                ? "border-emerald-400 dark:border-emerald-500/60 bg-emerald-50 dark:bg-emerald-500/[0.08]"
-                                                : "border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 hover:border-slate-300 dark:hover:border-slate-700"
-                                            }`}
+                                            className={`flex items-start gap-2.5 p-3 rounded-2xl border transition-colors cursor-pointer ${isCorrect
+                                              ? "border-emerald-400 dark:border-emerald-500/60 bg-emerald-50 dark:bg-emerald-500/[0.08]"
+                                              : "border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 hover:border-slate-300 dark:hover:border-slate-700"
+                                              }`}
                                           >
                                             <button
                                               type="button"
@@ -1394,11 +1417,10 @@ export default function QuestionModal({
                                                   ? "Correct answer selected"
                                                   : "Click to select as correct"
                                               }
-                                              className={`w-7 h-7 rounded-xl text-xs font-bold font-mono flex items-center justify-center shrink-0 border select-none mt-0.5 ${
-                                                isCorrect
-                                                  ? "bg-emerald-600 text-white border-emerald-500"
-                                                  : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700"
-                                              }`}
+                                              className={`w-7 h-7 rounded-xl text-xs font-bold font-mono flex items-center justify-center shrink-0 border select-none mt-0.5 ${isCorrect
+                                                ? "bg-emerald-600 text-white border-emerald-500"
+                                                : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700"
+                                                }`}
                                             >
                                               {opt.option_key}
                                             </button>
@@ -1460,11 +1482,10 @@ export default function QuestionModal({
                                                   ? "Correct answer selected"
                                                   : "Click to mark as correct"
                                               }
-                                              className={`shrink-0 w-6 h-6 rounded-lg flex items-center justify-center transition-colors cursor-pointer mt-0.5 ${
-                                                isCorrect
-                                                  ? "bg-emerald-600 text-white"
-                                                  : "bg-slate-200 dark:bg-slate-800 text-slate-500 border border-slate-300 dark:border-slate-700"
-                                              }`}
+                                              className={`shrink-0 w-6 h-6 rounded-lg flex items-center justify-center transition-colors cursor-pointer mt-0.5 ${isCorrect
+                                                ? "bg-emerald-600 text-white"
+                                                : "bg-slate-200 dark:bg-slate-800 text-slate-500 border border-slate-300 dark:border-slate-700"
+                                                }`}
                                             >
                                               <Check
                                                 size={13}
@@ -1592,10 +1613,12 @@ export default function QuestionModal({
                       sessionType,
                       languageId,
                       difficultyId,
+                      audience,
                       classId: audience === "student" ? classId : undefined,
                       subjectId: audience === "student" ? subjectId : undefined,
                       examCategoryId: audience === "aspirant" ? examCategoryId : undefined,
                       examSubjectId: audience === "aspirant" ? examSubjectId : undefined,
+                      topicId: topicId || undefined,
                       marks,
                       negativeMarks,
                     }}

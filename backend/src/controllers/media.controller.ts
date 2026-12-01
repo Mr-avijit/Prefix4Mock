@@ -8,8 +8,279 @@ import { logger } from "../utils/logger";
 import crypto from "crypto";
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
+const UPLOAD_IDEMPOTENCY_TTL_MS = 60_000;
+
+interface CachedUploadResult {
+  expiresAt: number;
+  promise: Promise<Record<string, any>>;
+}
+
+const directUploadIdempotencyCache = new Map<string, CachedUploadResult>();
+
+const MIME_TO_DEFAULT_EXT: Record<string, string> = {
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+  "image/webp": ".webp",
+  "image/gif": ".gif",
+};
+
+function readRequestBufferBounded(req: AuthenticatedRequest, maxBytes: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const declaredLength = Number(req.headers["content-length"] || "0");
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      const err: any = new Error("File size exceeds the 5 MB limit.");
+      err.statusCode = 413;
+      reject(err);
+      return;
+    }
+
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let settled = false;
+
+    const cleanup = () => {
+      req.off("data", onData);
+      req.off("end", onEnd);
+      req.off("error", onError);
+      req.off("aborted", onAborted);
+    };
+
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
+    const onData = (chunk: Buffer | string) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (totalBytes > maxBytes) {
+        const err: any = new Error("File size exceeds the 5 MB limit.");
+        err.statusCode = 413;
+        fail(err);
+        return;
+      }
+      chunks.push(buf);
+    };
+
+    const onEnd = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(Buffer.concat(chunks));
+    };
+
+    const onError = (err: Error) => {
+      fail(err);
+    };
+
+    const onAborted = () => {
+      const err: any = new Error("Upload connection was interrupted before completion.");
+      err.statusCode = 499;
+      fail(err);
+    };
+
+    req.on("data", onData);
+    req.on("end", onEnd);
+    req.on("error", onError);
+    req.on("aborted", onAborted);
+  });
+}
 
 export class MediaController {
+  /**
+   * Authenticated same-origin binary image upload directly through Express -> R2.
+   * Eliminates browser R2 CORS preflight failures while enforcing RBAC, magic-byte validation,
+   * server-generated keys, 5 MB limit, Sharp optimization, and retry idempotency.
+   */
+  static async uploadDirect(req: AuthenticatedRequest, res: Response): Promise<void> {
+    const user = req.user;
+    const requestId = (req.headers["x-request-id"] as string) || crypto.randomUUID();
+
+    try {
+      if (!user) {
+        sendError(res, "Unauthorized. Authentication required.", 401);
+        return;
+      }
+
+      if (user.role !== "admin" && user.role !== "expert") {
+        sendError(res, "Forbidden. Only admins and experts can upload question media.", 403);
+        return;
+      }
+
+      const rawContentType = (req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+      if (!rawContentType || !MIME_TO_DEFAULT_EXT[rawContentType]) {
+        sendError(
+          res,
+          `Unsupported MIME type (${rawContentType || "unknown"}). Allowed: image/jpeg, image/png, image/webp, image/gif`,
+          400
+        );
+        return;
+      }
+
+      const rawContext = String(req.query.context || req.headers["x-media-context"] || "general");
+      const validContexts: MediaContext[] = ["statement", "option", "explanation", "general"];
+      const validatedContext: MediaContext = validContexts.includes(rawContext as MediaContext)
+        ? (rawContext as MediaContext)
+        : "general";
+
+      const defaultExt = MIME_TO_DEFAULT_EXT[rawContentType] || ".png";
+      const rawFilename = String(
+        req.query.filename || req.headers["x-file-name"] || `upload${defaultExt}`
+      );
+      const safeFilename = decodeURIComponent(rawFilename).replace(/[\r\n]/g, "").slice(0, 180) || `upload${defaultExt}`;
+      const questionIdParam = req.query.questionId || req.headers["x-question-id"];
+      const questionId = typeof questionIdParam === "string" && questionIdParam.trim() ? questionIdParam.trim() : undefined;
+
+      const validation = StorageService.validateMimeAndExtension(rawContentType, safeFilename);
+      if (!validation.valid) {
+        sendError(res, validation.error || "Invalid file format.", 400);
+        return;
+      }
+
+      let question: any = null;
+      if (questionId) {
+        question = await prisma.questions.findUnique({
+          where: { id: questionId },
+          select: { id: true, created_by: true, status: true },
+        });
+        if (!question) {
+          sendError(res, "Question not found.", 404);
+          return;
+        }
+        if (user.role !== "admin" && question.created_by !== user.id) {
+          sendError(res, "Forbidden. You can only attach media to your own questions.", 403);
+          return;
+        }
+        if (user.role !== "admin" && question.status === "approved") {
+          sendError(res, "Forbidden. Approved questions cannot have new media attached by experts.", 403);
+          return;
+        }
+      }
+
+      const idempotencyHeader = String(req.headers["x-upload-idempotency-key"] || "").trim();
+      const cacheKey = idempotencyHeader ? `${user.id}::${idempotencyHeader}` : "";
+      if (cacheKey) {
+        const now = Date.now();
+        for (const [k, v] of directUploadIdempotencyCache.entries()) {
+          if (v.expiresAt <= now) directUploadIdempotencyCache.delete(k);
+        }
+        const existingEntry = directUploadIdempotencyCache.get(cacheKey);
+        if (existingEntry && existingEntry.expiresAt > now) {
+          const cachedPayload = await existingEntry.promise;
+          sendSuccess(res, cachedPayload, "Image uploaded and verified successfully.");
+          return;
+        }
+      }
+
+      const rawBuffer = await readRequestBufferBounded(req, MAX_FILE_SIZE);
+      if (rawBuffer.length === 0) {
+        sendError(res, "Uploaded image file is empty.", 400);
+        return;
+      }
+
+      const executeUpload = async (): Promise<Record<string, any>> => {
+        const verified = await StorageService.verifyAndOptimizeBuffer(rawBuffer);
+        const storageKey = StorageService.generateStorageKey(
+          validatedContext,
+          validation.ext,
+          user.id
+        );
+
+        await StorageService.uploadVerifiedImageBuffer({
+          key: storageKey,
+          buffer: verified.buffer,
+          format: verified.format,
+        });
+
+        const isApproved = question?.status === "approved";
+        const downloadInfo = await StorageService.generateDownloadUrl({
+          key: storageKey,
+          isApproved,
+          expiresInSeconds: 1800,
+        });
+
+        const durablePublicUrl =
+          isApproved && StorageService.isDurablePublicUrl(downloadInfo.downloadUrl)
+            ? downloadInfo.downloadUrl
+            : null;
+
+        let media: any;
+        try {
+          media = await prisma.question_media.create({
+            data: {
+              question_id: questionId || null,
+              media_type: "image",
+              storage_key: storageKey,
+              public_url: durablePublicUrl,
+              mime_type: `image/${verified.format}`,
+              file_size: BigInt(verified.size),
+              width: verified.width,
+              height: verified.height,
+              alt_text: safeFilename || null,
+              created_by: user.id,
+            },
+          });
+        } catch (dbErr) {
+          await StorageService.deleteObjectSafely(storageKey).catch(() => {});
+          throw dbErr;
+        }
+
+        logger.info("[AUDIT] Same-Origin Media Upload Completed", {
+          event: "R2_PROXY_IMAGE_UPLOADED",
+          timestamp: new Date().toISOString(),
+          requestId,
+          userId: user.id,
+          role: user.role,
+          context: validatedContext,
+          objectKey: storageKey,
+          mediaId: media.id,
+          mimeType: `image/${verified.format}`,
+          fileSize: verified.size,
+          bucket: R2_BUCKET,
+          status: "success",
+        });
+
+        return {
+          id: media.id,
+          storageKey,
+          url: downloadInfo.downloadUrl,
+          downloadUrl: downloadInfo.downloadUrl,
+          publicUrl: durablePublicUrl || downloadInfo.downloadUrl,
+          width: verified.width,
+          height: verified.height,
+          fileSize: verified.size,
+          mimeType: `image/${verified.format}`,
+        };
+      };
+
+      const uploadPromise = executeUpload();
+      if (cacheKey) {
+        directUploadIdempotencyCache.set(cacheKey, {
+          expiresAt: Date.now() + UPLOAD_IDEMPOTENCY_TTL_MS,
+          promise: uploadPromise,
+        });
+      }
+
+      try {
+        const resultPayload = await uploadPromise;
+        sendSuccess(res, resultPayload, "Image uploaded and verified successfully.");
+      } catch (err) {
+        if (cacheKey) directUploadIdempotencyCache.delete(cacheKey);
+        throw err;
+      }
+    } catch (err: any) {
+      const statusCode =
+        typeof err?.statusCode === "number" && err.statusCode >= 400 && err.statusCode < 500
+          ? err.statusCode
+          : err?.message?.includes("Invalid image binary") || err?.message?.includes("empty")
+            ? 400
+            : 500;
+      logger.error("[MediaController.uploadDirect] Error:", err?.message || err);
+      sendError(res, err?.message || "Failed to upload image.", statusCode);
+    }
+  }
   /**
    * Request a presigned PUT URL for direct client-side upload to Cloudflare R2
    */
@@ -184,28 +455,50 @@ export class MediaController {
         expiresInSeconds: 1800,
       });
 
-      // Save to question_media
-      const media = await prisma.question_media.create({
-        data: {
-          question_id: questionId || null,
-          media_type: "image",
-          storage_key: key,
-          public_url: isApproved ? downloadInfo.downloadUrl : null,
-          mime_type: `image/${verified.format}`,
-          file_size: BigInt(verified.size),
-          width: verified.width,
-          height: verified.height,
-          alt_text: altText || originalFilename || null,
-          created_by: user.id,
-        },
+      const durablePublicUrl =
+        isApproved && StorageService.isDurablePublicUrl(downloadInfo.downloadUrl)
+          ? downloadInfo.downloadUrl
+          : null;
+
+      // Prevent duplicate question_media records if finalize is retried for the same storage key
+      const existingMedia = await prisma.question_media.findFirst({
+        where: { storage_key: key },
       });
+
+      const media = existingMedia
+        ? await prisma.question_media.update({
+            where: { id: existingMedia.id },
+            data: {
+              question_id: questionId || existingMedia.question_id,
+              public_url: durablePublicUrl ?? existingMedia.public_url,
+              mime_type: `image/${verified.format}`,
+              file_size: BigInt(verified.size),
+              width: verified.width,
+              height: verified.height,
+            },
+          })
+        : await prisma.question_media.create({
+            data: {
+              question_id: questionId || null,
+              media_type: "image",
+              storage_key: key,
+              public_url: durablePublicUrl,
+              mime_type: `image/${verified.format}`,
+              file_size: BigInt(verified.size),
+              width: verified.width,
+              height: verified.height,
+              alt_text: altText || originalFilename || null,
+              created_by: user.id,
+            },
+          });
 
       sendSuccess(
         res,
         {
           id: media.id,
           storageKey: key,
-          publicUrl: downloadInfo.downloadUrl,
+          url: downloadInfo.downloadUrl,
+          publicUrl: durablePublicUrl || downloadInfo.downloadUrl,
           downloadUrl: downloadInfo.downloadUrl,
           width: verified.width,
           height: verified.height,
@@ -272,6 +565,17 @@ export class MediaController {
           sendError(res, "Forbidden. You do not have permission to view private media assets created by another user.", 403);
           return;
         }
+      }
+
+      if (isApproved && StorageService.isDurablePublicUrl(mediaRecord.public_url)) {
+        sendSuccess(res, {
+          url: mediaRecord.public_url,
+          downloadUrl: mediaRecord.public_url,
+          key: mediaRecord.storage_key,
+          expiresIn: 86400,
+          isPrivate: false,
+        });
+        return;
       }
 
       const downloadInfo = await StorageService.generateDownloadUrl({

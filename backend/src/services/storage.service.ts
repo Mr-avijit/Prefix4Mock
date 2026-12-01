@@ -204,6 +204,18 @@ export class StorageService {
   }
 
   /**
+   * Returns true only if the URL is a permanent public CDN URL (never a time-limited presigned URL).
+   */
+  static isDurablePublicUrl(url: string | null | undefined): boolean {
+    if (!url || typeof url !== "string") return false;
+    if (url.includes("X-Amz-Signature=") || url.includes("X-Amz-Expires=")) {
+      return false;
+    }
+    if (!R2_PUBLIC_URL) return false;
+    return url.startsWith(`${R2_PUBLIC_URL}/`);
+  }
+
+  /**
    * Validate MIME type and file extension
    */
   static validateMimeAndExtension(mimeType: string, filename: string): { valid: boolean; error?: string; ext: string } {
@@ -446,12 +458,96 @@ export class StorageService {
   }
 
   /**
+   * Verify binary integrity, strip EXIF, resize oversized edges, and optimize image buffer with Sharp.
+   */
+  static async verifyAndOptimizeBuffer(
+    buffer: Buffer
+  ): Promise<VerifiedImageResult & { buffer: Buffer }> {
+    if (buffer.length === 0) {
+      throw new Error("Uploaded image payload is empty.");
+    }
+
+    if (buffer.length > MAX_FILE_SIZE) {
+      throw new Error(`File size (${(buffer.length / (1024 * 1024)).toFixed(2)} MB) exceeds 5 MB limit.`);
+    }
+
+    // Process with Sharp - fails if corrupted or invalid magic bytes
+    const image = sharp(buffer);
+    const metadata = await image.metadata();
+
+    if (!metadata.format || !["jpeg", "png", "webp", "gif"].includes(metadata.format)) {
+      throw new Error(`Invalid image binary format: ${metadata.format || "unknown"}`);
+    }
+
+    let width = metadata.width || 0;
+    let height = metadata.height || 0;
+
+    // Normalize and auto-rotate
+    let transformer = image.rotate();
+
+    const MAX_DIMENSION = 2560;
+    if (width > MAX_DIMENSION || height > MAX_DIMENSION) {
+      transformer = transformer.resize({
+        width: width > height ? MAX_DIMENSION : undefined,
+        height: height >= width ? MAX_DIMENSION : undefined,
+        fit: "inside",
+        withoutEnlargement: true,
+      });
+    }
+
+    if (metadata.format === "jpeg") {
+      transformer = transformer.jpeg({ quality: 85, mozjpeg: true });
+    } else if (metadata.format === "png") {
+      transformer = transformer.png({ compressionLevel: 8 });
+    } else if (metadata.format === "webp") {
+      transformer = transformer.webp({ quality: 85 });
+    }
+
+    const processedBuffer = await transformer.toBuffer();
+    const processedMeta = await sharp(processedBuffer).metadata();
+
+    return {
+      buffer: processedBuffer,
+      width: processedMeta.width || width,
+      height: processedMeta.height || height,
+      format: metadata.format,
+      size: processedBuffer.length,
+    };
+  }
+
+  /**
+   * Upload a verified image buffer directly to Cloudflare R2 and confirm persistence via HEAD.
+   */
+  static async uploadVerifiedImageBuffer(params: {
+    key: string;
+    buffer: Buffer;
+    format: string;
+  }): Promise<void> {
+    if (!this.isConfigured()) {
+      throw new Error("Cloudflare R2 is not configured on this server.");
+    }
+
+    const putCmd = new PutObjectCommand({
+      Bucket: R2_BUCKET,
+      Key: params.key,
+      Body: params.buffer,
+      ContentType: `image/${params.format}`,
+    });
+    await r2Client.send(putCmd);
+
+    const confirmed = await this.headObject(params.key);
+    if (!confirmed.exists) {
+      throw new Error(`Failed to confirm persistence of uploaded object for key: ${params.key}`);
+    }
+  }
+
+  /**
    * Inspect and verify image integrity using Sharp:
    * 1. Fetches binary data from R2
    * 2. Inspects magic bytes and image dimensions
    * 3. Sanitizes EXIF and auto-rotates
    * 4. Enforces maximum resolution (max 2560px on longest edge)
-   * 5. Re-uploads optimized image buffer if transformed
+   * 5. Re-uploads optimized image buffer
    */
   static async verifyAndOptimizeImage(key: string): Promise<VerifiedImageResult> {
     if (!this.isConfigured()) {
@@ -468,7 +564,6 @@ export class StorageService {
       throw new Error(`Failed to retrieve object body for key: ${key}`);
     }
 
-    // Convert stream to Buffer
     let buffer: Buffer;
     if (typeof (res.Body as any).transformToByteArray === "function") {
       const bytes = await (res.Body as any).transformToByteArray();
@@ -482,76 +577,18 @@ export class StorageService {
       buffer = Buffer.concat(chunks);
     }
 
-    if (buffer.length > MAX_FILE_SIZE) {
-      throw new Error(`File size (${(buffer.length / (1024 * 1024)).toFixed(2)} MB) exceeds 5 MB limit.`);
-    }
-
-    // Process with Sharp - fails if corrupted or invalid magic bytes
-    let image = sharp(buffer);
-    const metadata = await image.metadata();
-
-    if (!metadata.format || !["jpeg", "png", "webp", "gif"].includes(metadata.format)) {
-      throw new Error(`Invalid image binary format: ${metadata.format || "unknown"}`);
-    }
-
-    let width = metadata.width || 0;
-    let height = metadata.height || 0;
-
-    // Normalize and auto-rotate
-    let transformer = image.rotate(); // auto-rotate based on EXIF
-
-    // Resize if unreasonably huge (e.g. > 2560px) while maintaining aspect ratio
-    const MAX_DIMENSION = 2560;
-    let needsOptimization = false;
-
-    if (width > MAX_DIMENSION || height > MAX_DIMENSION) {
-      transformer = transformer.resize({
-        width: width > height ? MAX_DIMENSION : undefined,
-        height: height >= width ? MAX_DIMENSION : undefined,
-        fit: "inside",
-        withoutEnlargement: true,
-      });
-      needsOptimization = true;
-    }
-
-    // Optimization settings per format
-    if (metadata.format === "jpeg") {
-      transformer = transformer.jpeg({ quality: 85, mozjpeg: true });
-      needsOptimization = true;
-    } else if (metadata.format === "png") {
-      transformer = transformer.png({ compressionLevel: 8 });
-      needsOptimization = true;
-    } else if (metadata.format === "webp") {
-      transformer = transformer.webp({ quality: 85 });
-      needsOptimization = true;
-    }
-
-    const processedBuffer = await transformer.toBuffer();
-    const processedMeta = await sharp(processedBuffer).metadata();
-
-    width = processedMeta.width || width;
-    height = processedMeta.height || height;
-
-    // Re-upload sanitized and optimized buffer back to R2
-    const putCmd = new PutObjectCommand({
-      Bucket: R2_BUCKET,
-      Key: key,
-      Body: processedBuffer,
-      ContentType: `image/${metadata.format}`,
+    const verified = await this.verifyAndOptimizeBuffer(buffer);
+    await this.uploadVerifiedImageBuffer({
+      key,
+      buffer: verified.buffer,
+      format: verified.format,
     });
-    await r2Client.send(putCmd);
-
-    // Confirm that the optimized object is safely persisted in R2
-    const confirmed = await this.headObject(key);
-    if (!confirmed.exists) {
-      throw new Error(`Failed to confirm persistence of optimized object for key: ${key}`);
-    }
 
     return {
-      width,
-      height,
-      format: metadata.format,
-      size: processedBuffer.length,
+      width: verified.width,
+      height: verified.height,
+      format: verified.format,
+      size: verified.size,
     };
   }
 

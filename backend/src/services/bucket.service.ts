@@ -1,5 +1,12 @@
 import { prisma } from "../config/prisma";
 import { logger } from "../utils/logger";
+import { hydrateQuestionMediaPayload } from "./question-media-resolver";
+import {
+  buildQuestionAuthorContract,
+  cleanNonEmptyString,
+  extractUserProfileObject,
+  resolveProfileDisplayName,
+} from "../utils/questionAuthor";
 
 export interface BucketStats {
   totalCount: number;
@@ -165,7 +172,6 @@ export class BucketService {
           expert: {
             select: {
               id: true,
-              email: true,
               user_profiles: {
                 select: { display_name: true, first_name: true, last_name: true, avatar_url: true },
               },
@@ -203,19 +209,16 @@ export class BucketService {
         rejectedCount: qList.filter((q) => q.status === "rejected").length,
       };
 
-      const profile = b.expert?.user_profiles?.[0];
-      const expertName =
-        profile?.display_name ||
-        `${profile?.first_name || ""} ${profile?.last_name || ""}`.trim() ||
-        b.expert?.email ||
-        "Expert";
+      const profile = extractUserProfileObject(b.expert?.user_profiles);
+      const expertName = resolveProfileDisplayName(profile, "Unknown Author");
+      const expertAvatar = cleanNonEmptyString(profile?.avatar_url);
 
       return {
         id: b.id,
         bucket_code: b.bucket_code,
         expert_id: b.expert_id,
         expert_name: expertName,
-        expert_avatar: profile?.avatar_url,
+        expert_avatar: expertAvatar,
         mock_id: b.mock_id,
         mock_code: b.mocks?.mock_code,
         session_name: b.session_name,
@@ -252,7 +255,6 @@ export class BucketService {
         expert: {
           select: {
             id: true,
-            email: true,
             user_profiles: {
               select: { display_name: true, first_name: true, last_name: true, avatar_url: true },
             },
@@ -273,6 +275,18 @@ export class BucketService {
             question_options: { orderBy: { sort_order: "asc" } },
             question_media: true,
             question_reviews: { orderBy: { created_at: "desc" }, take: 5 },
+            users: {
+              select: {
+                id: true,
+                user_profiles: {
+                  select: { display_name: true, first_name: true, last_name: true, avatar_url: true },
+                },
+                user_roles: {
+                  orderBy: { is_primary: "desc" },
+                  include: { roles: { select: { code: true } } },
+                },
+              },
+            },
           },
         },
       },
@@ -300,12 +314,9 @@ export class BucketService {
       rejectedCount: qList.filter((q) => q.status === "rejected").length,
     };
 
-    const profile = bucket.expert?.user_profiles?.[0];
-    const expertName =
-      profile?.display_name ||
-      `${profile?.first_name || ""} ${profile?.last_name || ""}`.trim() ||
-      bucket.expert?.email ||
-      "Expert";
+    const profile = extractUserProfileObject(bucket.expert?.user_profiles);
+    const expertName = resolveProfileDisplayName(profile, "Unknown Author");
+    const expertAvatar = cleanNonEmptyString(profile?.avatar_url);
 
     return {
       success: true,
@@ -314,7 +325,7 @@ export class BucketService {
         bucket_code: bucket.bucket_code,
         expert_id: bucket.expert_id,
         expert_name: expertName,
-        expert_avatar: profile?.avatar_url,
+        expert_avatar: expertAvatar,
         mock_id: bucket.mock_id,
         mock_code: bucket.mocks?.mock_code,
         session_name: bucket.session_name,
@@ -327,43 +338,65 @@ export class BucketService {
         created_at: bucket.created_at.toISOString(),
         updated_at: bucket.updated_at.toISOString(),
         stats,
-        questions: qList.map((q, idx) => ({
-          questionNumber: idx + 1,
-          id: q.id,
-          question_code: q.question_code,
-          statement: q.statement,
-          explanation: q.explanation,
-          question_type: q.question_type,
-          difficulty_id: q.difficulty_id,
-          difficulty_name: q.difficulties?.name || "Medium",
-          difficulty_code: q.difficulties?.code || "medium",
-          language_name: q.languages?.name || "English",
-          marks: Number(q.marks),
-          negative_marks: Number(q.negative_marks),
-          status: q.status,
-          rejection_reason: q.rejection_reason,
-          created_at: q.created_at.toISOString(),
-          options: q.question_options.map((o) => ({
-            id: o.id,
-            option_key: o.option_key,
-            option_text: o.option_text,
-            is_correct: o.is_correct,
-            sort_order: o.sort_order,
-          })),
-          media: q.question_media.map((m) => ({
-            id: m.id,
-            storage_key: m.storage_key,
-            public_url: m.public_url,
-            media_type: m.media_type,
-          })),
-          latest_review: q.question_reviews[0]
-            ? {
-                action: q.question_reviews[0].action,
-                comment: q.question_reviews[0].comment,
-                created_at: q.question_reviews[0].created_at.toISOString(),
-              }
-            : null,
-        })),
+        questions: await Promise.all(
+          qList.map(async (q, idx) => {
+            const hydrated = await hydrateQuestionMediaPayload({
+              statement: q.statement,
+              explanation: q.explanation,
+              options: q.question_options.map((o) => ({
+                id: o.id,
+                question_id: o.question_id,
+                option_key: o.option_key,
+                option_text: o.option_text,
+                media_id: o.media_id,
+                is_correct: o.is_correct,
+                sort_order: o.sort_order,
+              })),
+              mediaRows: q.question_media,
+              isApproved: q.status === "approved",
+              isAuthorizedForPrivate: role === "admin" || q.created_by === userId,
+            });
+            const authorFields = buildQuestionAuthorContract({
+              createdBy: q.created_by,
+              profile: (q as any).users?.user_profiles,
+              userRoles: (q as any).users?.user_roles,
+              viewerUserId: userId,
+              viewerRole: role,
+            });
+            return {
+              questionNumber: idx + 1,
+              id: q.id,
+              question_code: q.question_code,
+              created_by: q.created_by,
+              ...authorFields,
+              statement: hydrated.statement,
+              explanation: hydrated.explanation,
+              statement_image_url: hydrated.statementImageUrl,
+              statement_image_media_id: hydrated.statementImageMediaId,
+              explanation_image_url: hydrated.explanationImageUrl,
+              explanation_image_media_id: hydrated.explanationImageMediaId,
+              question_type: q.question_type,
+              difficulty_id: q.difficulty_id,
+              difficulty_name: q.difficulties?.name || "Medium",
+              difficulty_code: q.difficulties?.code || "medium",
+              language_name: q.languages?.name || "English",
+              marks: Number(q.marks),
+              negative_marks: Number(q.negative_marks),
+              status: q.status,
+              rejection_reason: q.rejection_reason,
+              created_at: q.created_at.toISOString(),
+              options: hydrated.options,
+              media: hydrated.media,
+              latest_review: q.question_reviews[0]
+                ? {
+                    action: q.question_reviews[0].action,
+                    comment: q.question_reviews[0].comment,
+                    created_at: q.question_reviews[0].created_at.toISOString(),
+                  }
+                : null,
+            };
+          })
+        ),
       },
     };
   }

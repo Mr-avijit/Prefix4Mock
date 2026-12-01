@@ -92,18 +92,42 @@ class ApiClient {
       }
     }
 
-    const contentType = res.headers.get("content-type") || "";
+    if (res.status === 204 || res.headers.get("content-length") === "0") {
+      return null as T;
+    }
+
+    const contentType = (res.headers.get("content-type") || "").toLowerCase();
     let data: any;
 
     if (contentType.includes("application/json")) {
-      data = await res.json();
+      try {
+        data = await res.json();
+      } catch {
+        throw new Error("Invalid JSON response received from API.");
+      }
     } else {
       data = await res.text();
     }
 
+    const looksLikeHtml =
+      contentType.includes("text/html") ||
+      (typeof data === "string" && /^\s*</.test(data));
+
+    if (looksLikeHtml || res.redirected) {
+      throw new Error(
+        `Unexpected HTML/redirect response received from API (status ${res.status}).`
+      );
+    }
+
     if (!res.ok) {
-      const errorMessage = data?.error || data?.message || `Request failed with status ${res.status}`;
+      const errorMessage =
+        (data && typeof data === "object" && (data.error || data.message)) ||
+        `Request failed with status ${res.status}`;
       throw new Error(errorMessage);
+    }
+
+    if (data && typeof data === "object" && data.success === false) {
+      throw new Error(data.error || data.message || "API request reported failure.");
     }
 
     return (data?.data !== undefined ? data.data : data) as T;
@@ -146,4 +170,11 @@ export const apiClient = new ApiClient();
 
 export async function apiFetch<T = any>(endpoint: string, options?: RequestOptions): Promise<T> {
   return apiClient.request<T>(endpoint, options);
+}
+
+export async function refreshAuthSession(): Promise<boolean> {
+  const baseUrl = (PUBLIC_ENV.BACKEND_URL || PUBLIC_ENV.API_BASE_URL)
+    .replace(/\/+$/, "")
+    .replace(/\/api\/?$/, "");
+  return (ApiClient as any).executeRefresh(baseUrl);
 }

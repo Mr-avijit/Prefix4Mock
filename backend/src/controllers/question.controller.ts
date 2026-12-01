@@ -26,6 +26,7 @@ export class QuestionController {
           language_id: req.query.language_id as string,
           class_id: req.query.class_id as string,
           subject_id: req.query.subject_id as string,
+          topic_id: req.query.topic_id as string,
           exam_id: req.query.exam_id as string,
           exam_category_id: req.query.exam_category_id as string,
           question_type: req.query.question_type as string,
@@ -281,8 +282,14 @@ export class QuestionController {
   static async createSubject(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       if (!req.user) return;
-      const { name, code } = req.body;
-      const result = await QuestionService.createSubject({ userId: req.user.id, role: req.user.role }, name, code);
+      const { name, code, description, classIds, examCategoryIds } = req.body;
+      const result = await QuestionService.createSubject(
+        { userId: req.user.id, role: req.user.role },
+        name,
+        code,
+        description || "",
+        { classIds, examCategoryIds }
+      );
       if (!result.success) {
         const statusCode = result.error?.includes("Unauthorized") ? 403 : 400;
         sendError(res, result.error || "Failed to create subject", statusCode);
@@ -294,11 +301,59 @@ export class QuestionController {
     }
   }
 
+  static async updateSubject(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) return;
+      const { id } = req.params;
+      const { name, code, description, classIds, examCategoryIds } = req.body;
+      const result = await QuestionService.updateSubject(
+        { userId: req.user.id, role: req.user.role },
+        id,
+        name,
+        code,
+        description,
+        { classIds, examCategoryIds }
+      );
+      if (!result.success) {
+        const statusCode = result.error?.includes("Unauthorized") ? 403 : 400;
+        sendError(res, result.error || "Failed to update subject", statusCode);
+        return;
+      }
+      sendSuccess(res, result);
+    } catch (err: any) {
+      sendError(res, err.message || "Failed to update subject", 500);
+    }
+  }
+
+  static async deleteSubject(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) return;
+      const { id } = req.params;
+      const result = await QuestionService.deleteSubject(
+        { userId: req.user.id, role: req.user.role },
+        id
+      );
+      if (!result.success) {
+        const statusCode = result.error?.includes("Unauthorized") ? 403 : 400;
+        sendError(res, result.error || "Failed to delete subject", statusCode);
+        return;
+      }
+      sendSuccess(res, result);
+    } catch (err: any) {
+      sendError(res, err.message || "Failed to delete subject", 500);
+    }
+  }
+
   static async createTopic(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       if (!req.user) return;
-      const { name, subjectId } = req.body;
-      const result = await QuestionService.createTopic({ userId: req.user.id, role: req.user.role }, name, subjectId);
+      const { name, subjectId, description } = req.body;
+      const result = await QuestionService.createTopic(
+        { userId: req.user.id, role: req.user.role },
+        name,
+        subjectId,
+        description || ""
+      );
       if (!result.success) {
         const statusCode = result.error?.includes("Unauthorized") ? 403 : 400;
         sendError(res, result.error || "Failed to create topic", statusCode);
@@ -307,6 +362,48 @@ export class QuestionController {
       sendSuccess(res, result);
     } catch (err: any) {
       sendError(res, err.message || "Failed to create topic", 500);
+    }
+  }
+
+  static async updateTopic(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) return;
+      const { id } = req.params;
+      const { name, subjectId, description } = req.body;
+      const result = await QuestionService.updateTopic(
+        { userId: req.user.id, role: req.user.role },
+        id,
+        name,
+        subjectId,
+        description
+      );
+      if (!result.success) {
+        const statusCode = result.error?.includes("Unauthorized") ? 403 : 400;
+        sendError(res, result.error || "Failed to update topic", statusCode);
+        return;
+      }
+      sendSuccess(res, result);
+    } catch (err: any) {
+      sendError(res, err.message || "Failed to update topic", 500);
+    }
+  }
+
+  static async deleteTopic(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) return;
+      const { id } = req.params;
+      const result = await QuestionService.deleteTopic(
+        { userId: req.user.id, role: req.user.role },
+        id
+      );
+      if (!result.success) {
+        const statusCode = result.error?.includes("Unauthorized") ? 403 : 400;
+        sendError(res, result.error || "Failed to delete topic", statusCode);
+        return;
+      }
+      sendSuccess(res, result);
+    } catch (err: any) {
+      sendError(res, err.message || "Failed to delete topic", 500);
     }
   }
 

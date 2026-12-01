@@ -4,12 +4,15 @@ import React from "react";
 import { Eye, Edit2, Trash2, ImageIcon } from "lucide-react";
 import { Question } from "@/types/question";
 import QuestionRichText from "./QuestionRichText";
+import QuestionImage from "./QuestionImage";
+import UserAvatar from "@/components/shared/profile/UserAvatar";
+import { resolveQuestionSlotMedia } from "@/lib/utils/questionMedia";
+import { resolveQuestionAuthor } from "@/lib/utils/questionAuthor";
 import {
   formatQuestionDate,
   getDifficultyBadge,
   getQuestionStatusBadge,
   getQuestionTypeBadge,
-  parseQuestionContent,
 } from "./questionBankHelpers";
 
 interface QuestionBankListTableProps {
@@ -73,12 +76,9 @@ export default function QuestionBankListTable({
             const serialNo = "#" + String((currentPage - 1) * pageSize + idx + 1).padStart(3, "0");
             const isOwner = q.created_by === "system" || q.author_role === "You";
             const canModify = role === "admin" || (isOwner && q.status !== "approved");
-            const parsedStmt = parseQuestionContent(q.statement);
-            const mediaFallback =
-              !parsedStmt.image && Array.isArray(q.media) && q.media.length > 0
-                ? q.media[0]?.public_url || ""
-                : "";
-            const previewImage = parsedStmt.image || mediaFallback;
+            const stmtMedia = resolveQuestionSlotMedia(q, "statement");
+            const previewImage = stmtMedia.url || "";
+            const authorInfo = resolveQuestionAuthor(q);
 
             return (
               <tr
@@ -88,14 +88,15 @@ export default function QuestionBankListTable({
                 {/* Question */}
                 <td className="py-3 px-3 align-middle max-w-[240px]">
                   <div className="flex items-center gap-3 min-w-0">
-                    {previewImage && (
+                    {(previewImage || stmtMedia.mediaId) && (
                       <div className="shrink-0 w-10 h-8 rounded border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 overflow-hidden flex items-center justify-center">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
+                        <QuestionImage
                           src={previewImage}
+                          mediaId={stmtMedia.mediaId}
                           alt=""
-                          className="w-full h-full object-contain"
+                          compact
                           loading="lazy"
+                          className="w-full h-full object-contain"
                         />
                       </div>
                     )}
@@ -105,9 +106,9 @@ export default function QuestionBankListTable({
                       className="text-left min-w-0 flex-1 cursor-pointer group-hover:text-violet-700 dark:group-hover:text-violet-300 transition-colors"
                     >
                       <p className="text-[13px] font-medium text-slate-900 dark:text-slate-100 truncate">
-                        {parsedStmt.text ? (
-                          <QuestionRichText text={parsedStmt.text} />
-                        ) : previewImage ? (
+                        {stmtMedia.text ? (
+                          <QuestionRichText text={stmtMedia.text} />
+                        ) : previewImage || stmtMedia.mediaId ? (
                           <span className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400">
                             <ImageIcon className="w-3.5 h-3.5" /> Diagram-only question
                           </span>
@@ -115,8 +116,24 @@ export default function QuestionBankListTable({
                           "(Empty statement)"
                         )}
                       </p>
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5">
-                        {q.author_name || "System"} · {q.language_name || "English"}
+                      <span className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 min-w-0">
+                        <UserAvatar
+                          name={authorInfo.name}
+                          avatarUrl={authorInfo.avatarUrl}
+                          size="xs"
+                        />
+                        <span
+                          title={authorInfo.name}
+                          className="truncate max-w-[130px] font-medium text-slate-600 dark:text-slate-300"
+                        >
+                          {authorInfo.name}
+                        </span>
+                        {authorInfo.roleLabel && (
+                          <span className="px-1 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-[9px] font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 shrink-0">
+                            {authorInfo.roleLabel}
+                          </span>
+                        )}
+                        <span className="shrink-0">· {q.language_name || "English"}</span>
                       </span>
                     </button>
                   </div>

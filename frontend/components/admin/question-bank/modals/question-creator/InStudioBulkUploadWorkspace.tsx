@@ -40,10 +40,12 @@ interface InStudioBulkUploadWorkspaceProps {
     sessionType?: "quiz" | "mock";
     languageId?: string;
     difficultyId?: string;
+    audience?: "student" | "aspirant";
     classId?: string;
     subjectId?: string;
     examCategoryId?: string;
     examSubjectId?: string;
+    topicId?: string;
     marks?: number;
     negativeMarks?: number;
   };
@@ -67,6 +69,11 @@ export interface EditableImportQuestion {
   explanation?: string;
   difficulty?: string;
   language?: string;
+  audience?: string;
+  class_name?: string;
+  exam_category_name?: string;
+  subject_name?: string;
+  topic_name?: string;
   marks?: number;
   negative_marks?: number;
   session_type?: string;
@@ -290,6 +297,15 @@ export default function InStudioBulkUploadWorkspace({
             explanation: String(item.explanation || "").trim(),
             difficulty: String(item.difficulty || "Medium").trim(),
             language: String(item.language || "English").trim(),
+            audience: item.audience ? String(item.audience).trim().toLowerCase() : undefined,
+            class_name: item.class_name || item.class ? String(item.class_name || item.class).trim() : undefined,
+            exam_category_name:
+              item.exam_category_name || item.exam_category
+                ? String(item.exam_category_name || item.exam_category).trim()
+                : undefined,
+            subject_name:
+              item.subject_name || item.subject ? String(item.subject_name || item.subject).trim() : undefined,
+            topic_name: item.topic_name || item.topic ? String(item.topic_name || item.topic).trim() : undefined,
             marks: Number(item.marks) > 0 ? Number(item.marks) : (commonParameters?.marks ?? 1.0),
             negative_marks: Number(item.negative_marks) >= 0 ? Number(item.negative_marks) : (commonParameters?.negativeMarks ?? 0.25),
             session_type: commonParameters?.sessionType || "quiz",
@@ -341,6 +357,12 @@ export default function InStudioBulkUploadWorkspace({
             explanation: getCol(row, "explanation"),
             difficulty: getCol(row, "difficulty") || "Medium",
             language: getCol(row, "language") || "English",
+            audience: getCol(row, "audience")?.toLowerCase() || undefined,
+            class_name: getCol(row, "class_name") || getCol(row, "class") || undefined,
+            exam_category_name:
+              getCol(row, "exam_category_name") || getCol(row, "exam_category") || undefined,
+            subject_name: getCol(row, "subject_name") || getCol(row, "subject") || undefined,
+            topic_name: getCol(row, "topic_name") || getCol(row, "topic") || undefined,
             marks: Number(getCol(row, "marks")) || (commonParameters?.marks ?? 1.0),
             negative_marks: Number(getCol(row, "negative_marks")) || (commonParameters?.negativeMarks ?? 0.25),
             session_type: commonParameters?.sessionType || "quiz",
@@ -469,11 +491,30 @@ export default function InStudioBulkUploadWorkspace({
           metadata?.languages?.find(l => l.name.toLowerCase() === (q.language || "english").toLowerCase())?.id ||
           metadata?.languages?.[0]?.id || "";
 
-        const subjectId = commonParameters?.subjectId || commonParameters?.examSubjectId ||
-          metadata?.subjects?.[0]?.id || "";
+        const effectiveAudience: "student" | "aspirant" =
+          q.audience === "aspirant" || q.audience === "student"
+            ? (q.audience as "student" | "aspirant")
+            : q.exam_category_name
+              ? "aspirant"
+              : q.class_name
+                ? "student"
+                : commonParameters?.audience ||
+                  (commonParameters?.examCategoryId ? "aspirant" : "student");
 
-        const classId = commonParameters?.classId || metadata?.classes?.[0]?.id || null;
-        const examId = commonParameters?.examCategoryId || null;
+        const subjectId =
+          effectiveAudience === "student"
+            ? commonParameters?.subjectId || undefined
+            : commonParameters?.examSubjectId || undefined;
+
+        const classId =
+          effectiveAudience === "student"
+            ? commonParameters?.classId || null
+            : null;
+        const examCategoryId =
+          effectiveAudience === "aspirant"
+            ? commonParameters?.examCategoryId || null
+            : null;
+        const topicId = commonParameters?.topicId || null;
 
         return {
           statement: q.content_format === "image" && q.image_url
@@ -482,11 +523,16 @@ export default function InStudioBulkUploadWorkspace({
             ? JSON.stringify({ text: q.statement, image: q.image_url })
             : q.statement,
           question_type: "single_choice",
+          audience: effectiveAudience,
           difficulty_id: difficultyId,
           language_id: languageId,
-          subject_id: subjectId,
-          class_id: classId,
-          exam_id: examId,
+          ...(subjectId && !q.subject_name ? { subject_id: subjectId } : {}),
+          ...(q.subject_name ? { subject_name: q.subject_name } : {}),
+          ...(q.class_name ? { class_name: q.class_name } : { class_id: classId }),
+          ...(q.exam_category_name
+            ? { exam_category_name: q.exam_category_name }
+            : { exam_category_id: examCategoryId, exam_id: examCategoryId }),
+          ...(q.topic_name ? { topic_name: q.topic_name } : { topic_id: topicId }),
           session_type: commonParameters?.sessionType || "quiz",
           marks: q.marks || 1.0,
           negative_marks: q.negative_marks || 0.25,

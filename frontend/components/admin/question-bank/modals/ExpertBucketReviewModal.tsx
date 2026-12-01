@@ -37,6 +37,9 @@ import {
   approveEntireMockBucket,
 } from "@/lib/actions/question";
 import QuestionRichText from "../QuestionRichText";
+import UserAvatar from "@/components/shared/profile/UserAvatar";
+import { resolveQuestionAuthor } from "@/lib/utils/questionAuthor";
+import { QuestionAuthor } from "@/types/question";
 
 interface BucketStats {
   totalCount: number;
@@ -53,6 +56,11 @@ interface BucketQuestion {
   questionNumber: number;
   id: string;
   question_code: string;
+  created_by?: string | null;
+  author?: QuestionAuthor;
+  author_name?: string;
+  author_avatar?: string | null;
+  author_role?: string;
   statement: string | null;
   explanation: string | null;
   question_type: string;
@@ -533,11 +541,20 @@ export default function ExpertBucketReviewModal({
                         {b.session_name}
                       </h4>
 
-                      <div className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400 mb-2 tabular-nums">
-                        <User size={11} />
-                        <span className="truncate max-w-[120px] font-medium">{b.expert_name}</span>
+                      <div className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400 mb-2 tabular-nums min-w-0">
+                        <UserAvatar
+                          name={b.expert_name || "Unknown Author"}
+                          avatarUrl={b.expert_avatar}
+                          size="xs"
+                        />
+                        <span
+                          title={b.expert_name || "Unknown Author"}
+                          className="truncate max-w-[140px] font-medium text-slate-700 dark:text-slate-300"
+                        >
+                          {b.expert_name || "Unknown Author"}
+                        </span>
                         <span>•</span>
-                        <span>{b.stats.totalCount} Qs</span>
+                        <span className="shrink-0">{b.stats.totalCount} Qs</span>
                       </div>
 
                       <div className="grid grid-cols-3 gap-1 text-[10px] font-mono text-center pt-1.5 border-t border-slate-200/80 dark:border-slate-800 tabular-nums">
@@ -579,7 +596,7 @@ export default function ExpertBucketReviewModal({
             ) : (
               <>
                 <div className="px-6 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0a1020] shrink-0 flex items-center justify-between gap-4">
-                  <div className="flex items-center gap-3 flex-wrap">
+                  <div className="flex items-center gap-3 flex-wrap min-w-0">
                     <span className="text-xs font-bold text-slate-900 dark:text-white tabular-nums">
                       Question {activeQuestionIndex + 1} of {currentQuestions.length}
                     </span>
@@ -591,6 +608,27 @@ export default function ExpertBucketReviewModal({
                       currentQuestion.difficulty_name
                     )}
                     {getStatusBadge(currentQuestion.status)}
+                    {(() => {
+                      const qAuthor = resolveQuestionAuthor(currentQuestion);
+                      return (
+                        <span
+                          title={qAuthor.name}
+                          className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 min-w-0"
+                        >
+                          <UserAvatar
+                            name={qAuthor.name}
+                            avatarUrl={qAuthor.avatarUrl}
+                            size="xs"
+                          />
+                          <span className="truncate max-w-[130px] font-medium">{qAuthor.name}</span>
+                          {qAuthor.roleLabel && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-medium border border-slate-200 dark:border-slate-700 shrink-0">
+                              {qAuthor.roleLabel}
+                            </span>
+                          )}
+                        </span>
+                      );
+                    })()}
                   </div>
 
                   <div className="flex items-center gap-1.5 tabular-nums">

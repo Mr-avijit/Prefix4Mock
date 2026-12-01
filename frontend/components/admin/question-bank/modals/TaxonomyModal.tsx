@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   X,
   Edit2,
@@ -19,21 +19,29 @@ import {
   SearchX,
   BookOpen,
   Layers,
+  RefreshCw,
+  Check,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import toast from "react-hot-toast";
 
 import {
-  createClass,
-  updateClass,
-  deleteClass,
-  createExamCategory,
-  updateExamCategory,
-  deleteExamCategory,
-  createSubject,
-  createTopic,
-  getQuestionMetadata,
-} from "@/lib/actions/question";
+  fetchTaxonomyMetadata,
+  createTaxonomyClass,
+  updateTaxonomyClass,
+  deleteTaxonomyClass,
+  createTaxonomyExamCategory,
+  updateTaxonomyExamCategory,
+  deleteTaxonomyExamCategory,
+  createTaxonomySubject,
+  updateTaxonomySubject,
+  deleteTaxonomySubject,
+  createTaxonomyTopic,
+  updateTaxonomyTopic,
+  deleteTaxonomyTopic,
+  type ClassSubjectMappingDto,
+  type ExamCategorySubjectMappingDto,
+} from "@/lib/api/taxonomy";
 
 interface TaxonomyModalProps {
   isOpen: boolean;
@@ -41,8 +49,16 @@ interface TaxonomyModalProps {
   onRefreshMetadata: () => Promise<void>;
   metadata: {
     exams: Array<{ id: string; name: string; code: string }>;
-    subjects: Array<{ id: string; name: string; code: string }>;
+    subjects: Array<{
+      id: string;
+      name: string;
+      code: string;
+      class_ids?: string[];
+      exam_category_ids?: string[];
+    }>;
     topics?: Array<{ id: string; name: string; parent_id: string | null; subject_id: string }>;
+    classSubjects?: ClassSubjectMappingDto[];
+    examCategorySubjects?: ExamCategorySubjectMappingDto[];
   };
 }
 
@@ -57,6 +73,9 @@ interface TaxonomyItem {
   created_at?: string;
   exam_id?: string;
   subject_id?: string;
+  subject_name?: string;
+  class_ids?: string[];
+  exam_category_ids?: string[];
   exams?: { id: string; name: string; code: string } | null;
 }
 
@@ -72,11 +91,17 @@ export default function TaxonomyModal({
   const [description, setDescription] = useState("");
   const [examId, setExamId] = useState("");
   const [subjectId, setSubjectId] = useState("");
+  const [selectedClassIds, setSelectedClassIds] = useState<string[]>([]);
+  const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>([]);
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [subjectParentFilter, setSubjectParentFilter] = useState<string>("all");
+  const [topicSubjectFilter, setTopicSubjectFilter] = useState<string>("");
   const [editId, setEditId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isListLoading, setIsListLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const loadSeqRef = useRef(0);
 
   // View modal state
   const [viewItem, setViewItem] = useState<{
@@ -84,12 +109,12 @@ export default function TaxonomyModal({
     type: TaxonomyMode;
   } | null>(null);
 
-  // Delete confirmation dialog state (for Class & Category)
+  // Delete confirmation dialog state (for all 4 taxonomy types)
   const [deleteConfirmItem, setDeleteConfirmItem] = useState<{
     id: string;
     name: string;
     code: string;
-    type: "class" | "category";
+    type: TaxonomyMode;
   } | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -98,24 +123,38 @@ export default function TaxonomyModal({
   const [dbExamCategories, setDbExamCategories] = useState<TaxonomyItem[]>([]);
   const [dbSubjects, setDbSubjects] = useState<TaxonomyItem[]>(metadata.subjects || []);
   const [dbTopics, setDbTopics] = useState<TaxonomyItem[]>(metadata.topics || []);
+  const [dbClassSubjects, setDbClassSubjects] = useState<ClassSubjectMappingDto[]>(
+    metadata.classSubjects || []
+  );
+  const [dbExamCategorySubjects, setDbExamCategorySubjects] = useState<
+    ExamCategorySubjectMappingDto[]
+  >(metadata.examCategorySubjects || []);
 
   // Session tracking for "Recently Added" items
   const [recentItems, setRecentItems] = useState<Array<{ id: string; label: string; type: TaxonomyMode }>>([]);
 
   const loadTaxonomyLists = async () => {
+    const seq = ++loadSeqRef.current;
     setIsListLoading(true);
+    setLoadError(null);
     try {
-      const res = await getQuestionMetadata();
-      if (res.success) {
-        setDbClasses(res.classes || []);
-        setDbExamCategories((res as any).examCategories || []);
-        setDbSubjects((res as any).subjects || metadata.subjects || []);
-        setDbTopics((res as any).topics || metadata.topics || []);
-      }
-    } catch (err) {
+      const res = await fetchTaxonomyMetadata();
+      if (seq !== loadSeqRef.current) return;
+      setDbClasses(res.classes || []);
+      setDbExamCategories(res.examCategories || []);
+      setDbSubjects(res.subjects.length > 0 ? res.subjects : metadata.subjects || []);
+      setDbTopics(res.topics.length > 0 ? res.topics : metadata.topics || []);
+      setDbClassSubjects(res.classSubjects || []);
+      setDbExamCategorySubjects(res.examCategorySubjects || []);
+    } catch (err: any) {
+      if (seq !== loadSeqRef.current) return;
+      const message = err?.message || "Failed to load taxonomy metadata.";
+      setLoadError(message);
       console.error("[TaxonomyModal] Failed to load taxonomy:", err);
     } finally {
-      setIsListLoading(false);
+      if (seq === loadSeqRef.current) {
+        setIsListLoading(false);
+      }
     }
   };
 
@@ -162,6 +201,28 @@ export default function TaxonomyModal({
     setDescription("");
     setExamId("");
     setSubjectId("");
+    setSelectedClassIds([]);
+    setSelectedCategoryIds([]);
+  };
+
+  const toggleSelection = (list: string[], id: string, setter: (next: string[]) => void) => {
+    setter(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+  };
+
+  const getSubjectMappedClassIds = (sub: TaxonomyItem): string[] => {
+    const fromMappings = dbClassSubjects
+      .filter((m) => m.subject_id === sub.id)
+      .map((m) => m.class_id);
+    if (fromMappings.length > 0) return Array.from(new Set(fromMappings));
+    return sub.class_ids || [];
+  };
+
+  const getSubjectMappedCategoryIds = (sub: TaxonomyItem): string[] => {
+    const fromMappings = dbExamCategorySubjects
+      .filter((m) => m.subject_id === sub.id)
+      .map((m) => m.exam_category_id);
+    if (fromMappings.length > 0) return Array.from(new Set(fromMappings));
+    return sub.exam_category_ids || [];
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -187,69 +248,76 @@ export default function TaxonomyModal({
     try {
       if (itemType === "class") {
         if (editId) {
-          const res = await updateClass(editId, name.trim(), code.trim());
-          if (res.success) {
-            toast.success("Class updated successfully.");
-            resetForm();
-          } else {
-            toast.error(res.error || "Failed to update Class.");
-          }
+          await updateTaxonomyClass(editId, name.trim(), code.trim());
+          toast.success("Class updated successfully.");
+          resetForm();
         } else {
-          const res = await createClass(name.trim(), code.trim());
-          const created = res.class || (res as any).data?.class;
-          if (res.success && created) {
-            toast.success("Class created successfully.");
-            setRecentItems((prev) => [
-              { id: created.id, label: `${created.name} (${created.code})`, type: "class" },
-              ...prev.filter((p) => p.id !== created.id),
-            ]);
-            resetForm();
-          } else {
-            toast.error(res.error || "Failed to create Class.");
-          }
+          const created = await createTaxonomyClass(name.trim(), code.trim());
+          toast.success("Class created successfully.");
+          setRecentItems((prev) => [
+            { id: created.id, label: `${created.name} (${created.code || code.trim()})`, type: "class" },
+            ...prev.filter((p) => p.id !== created.id),
+          ]);
+          resetForm();
         }
       } else if (itemType === "category") {
         if (editId) {
-          const res = await updateExamCategory(editId, name.trim(), code.trim(), examId);
-          if (res.success) {
-            toast.success("Category updated successfully.");
-            resetForm();
-          } else {
-            toast.error(res.error || "Failed to update Category.");
-          }
+          await updateTaxonomyExamCategory(editId, name.trim(), code.trim(), examId);
+          toast.success("Category updated successfully.");
+          resetForm();
         } else {
-          const res = await createExamCategory(name.trim(), code.trim(), examId);
-          const created = res.examCategory || (res as any).data?.examCategory;
-          if (res.success && created) {
-            toast.success("Exam Category created successfully.");
-            setRecentItems((prev) => [
-              { id: created.id, label: `${created.name} (${created.code})`, type: "category" },
-              ...prev.filter((p) => p.id !== created.id),
-            ]);
-            resetForm();
-          } else {
-            toast.error(res.error || "Failed to create Category.");
-          }
+          const created = await createTaxonomyExamCategory(name.trim(), code.trim(), examId);
+          toast.success("Exam Category created successfully.");
+          setRecentItems((prev) => [
+            { id: created.id, label: `${created.name} (${created.code || code.trim()})`, type: "category" },
+            ...prev.filter((p) => p.id !== created.id),
+          ]);
+          resetForm();
         }
       } else if (itemType === "subject") {
-        const res = await createSubject(name.trim(), code.trim(), description.trim() || undefined);
-        const created = (res as any).subject || (res as any).data?.subject;
-        if (res.success) {
+        if (editId) {
+          await updateTaxonomySubject(
+            editId,
+            name.trim(),
+            code.trim(),
+            description.trim(),
+            {
+              classIds: selectedClassIds,
+              examCategoryIds: selectedCategoryIds,
+            }
+          );
+          toast.success("Subject updated successfully.");
+          resetForm();
+        } else {
+          const created = await createTaxonomySubject(
+            name.trim(),
+            code.trim(),
+            description.trim() || undefined,
+            {
+              classIds: selectedClassIds,
+              examCategoryIds: selectedCategoryIds,
+            }
+          );
           toast.success("Subject created successfully.");
           if (created?.id) {
             setRecentItems((prev) => [
-              { id: created.id, label: `${created.name} (${created.code})`, type: "subject" },
+              { id: created.id, label: `${created.name} (${created.code || code.trim()})`, type: "subject" },
               ...prev.filter((p) => p.id !== created.id),
             ]);
           }
           resetForm();
-        } else {
-          toast.error(res.error || "Failed to create Subject.");
         }
       } else if (itemType === "topic") {
-        const res = await createTopic(name.trim(), subjectId, description.trim() || undefined);
-        const created = (res as any).topic || (res as any).data?.topic;
-        if (res.success) {
+        if (editId) {
+          await updateTaxonomyTopic(editId, name.trim(), subjectId, description.trim());
+          toast.success("Topic updated successfully.");
+          resetForm();
+        } else {
+          const created = await createTaxonomyTopic(
+            name.trim(),
+            subjectId,
+            description.trim() || undefined
+          );
           toast.success("Topic created successfully.");
           if (created?.id) {
             setRecentItems((prev) => [
@@ -258,15 +326,13 @@ export default function TaxonomyModal({
             ]);
           }
           resetForm();
-        } else {
-          toast.error(res.error || "Failed to create Topic.");
         }
       }
 
       await loadTaxonomyLists();
       await onRefreshMetadata();
     } catch (err: any) {
-      toast.error(err.message || "An unexpected error occurred.");
+      toast.error(err?.message || "An unexpected error occurred.");
     } finally {
       setIsSubmitting(false);
     }
@@ -276,8 +342,14 @@ export default function TaxonomyModal({
     setEditId(item.id);
     setName(item.name);
     setCode((item.code || "").toUpperCase());
+    setDescription(item.description || "");
     if (itemType === "category") {
       setExamId(item.exam_id || "");
+    } else if (itemType === "subject") {
+      setSelectedClassIds(getSubjectMappedClassIds(item));
+      setSelectedCategoryIds(getSubjectMappedCategoryIds(item));
+    } else if (itemType === "topic") {
+      setSubjectId(item.subject_id || "");
     }
   };
 
@@ -286,26 +358,25 @@ export default function TaxonomyModal({
     setIsDeleting(true);
     try {
       if (deleteConfirmItem.type === "class") {
-        const res = await deleteClass(deleteConfirmItem.id);
-        if (res.success) {
-          toast.success(res.message || "Class successfully processed.");
-          await loadTaxonomyLists();
-          await onRefreshMetadata();
-        } else {
-          toast.error(res.error || "Failed to delete class.");
-        }
+        const res = await deleteTaxonomyClass(deleteConfirmItem.id);
+        toast.success(res.message || "Class successfully processed.");
+      } else if (deleteConfirmItem.type === "category") {
+        const res = await deleteTaxonomyExamCategory(deleteConfirmItem.id);
+        toast.success(res.message || "Category successfully processed.");
+      } else if (deleteConfirmItem.type === "subject") {
+        const res = await deleteTaxonomySubject(deleteConfirmItem.id);
+        toast.success(res.message || "Subject successfully processed.");
       } else {
-        const res = await deleteExamCategory(deleteConfirmItem.id);
-        if (res.success) {
-          toast.success(res.message || "Category successfully processed.");
-          await loadTaxonomyLists();
-          await onRefreshMetadata();
-        } else {
-          toast.error(res.error || "Failed to delete Category.");
-        }
+        const res = await deleteTaxonomyTopic(deleteConfirmItem.id);
+        toast.success(res.message || "Topic successfully processed.");
       }
+      if (editId === deleteConfirmItem.id) {
+        resetForm();
+      }
+      await loadTaxonomyLists();
+      await onRefreshMetadata();
     } catch (err: any) {
-      toast.error(err.message || "Failed to delete item.");
+      toast.error(err?.message || "Failed to delete item.");
     } finally {
       setIsDeleting(false);
       setDeleteConfirmItem(null);
@@ -320,8 +391,24 @@ export default function TaxonomyModal({
       : itemType === "category"
       ? dbExamCategories
       : itemType === "subject"
-      ? availableSubjects
-      : dbTopics;
+      ? availableSubjects.filter((sub) => {
+          if (subjectParentFilter === "all") return true;
+          const clsIds = getSubjectMappedClassIds(sub);
+          const catIds = getSubjectMappedCategoryIds(sub);
+          if (subjectParentFilter === "unmapped") {
+            return clsIds.length === 0 && catIds.length === 0;
+          }
+          if (subjectParentFilter.startsWith("class:")) {
+            const targetId = subjectParentFilter.slice("class:".length);
+            return clsIds.includes(targetId);
+          }
+          if (subjectParentFilter.startsWith("category:")) {
+            const targetId = subjectParentFilter.slice("category:".length);
+            return catIds.includes(targetId);
+          }
+          return true;
+        })
+      : dbTopics.filter((t) => !topicSubjectFilter || t.subject_id === topicSubjectFilter);
 
   const filteredList = currentList.filter(
     (item) =>
@@ -561,6 +648,110 @@ export default function TaxonomyModal({
                 </div>
               )}
 
+              {/* Parent Context Mappings (Subject Only) */}
+              {itemType === "subject" && (
+                <div className="space-y-3 pt-1">
+                  {/* Student Academic Classes mapping */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
+                        Student Classes ({selectedClassIds.length})
+                      </label>
+                      {selectedClassIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedClassIds([])}
+                          className="text-[10px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1527] max-h-28 overflow-y-auto">
+                      {dbClasses.length === 0 ? (
+                        <span className="text-[11px] text-slate-400 italic px-1">
+                          No active Classes created yet.
+                        </span>
+                      ) : (
+                        dbClasses.map((cls) => {
+                          const checked = selectedClassIds.includes(cls.id);
+                          return (
+                            <button
+                              key={cls.id}
+                              type="button"
+                              onClick={() =>
+                                toggleSelection(selectedClassIds, cls.id, setSelectedClassIds)
+                              }
+                              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                                checked
+                                  ? "bg-cyan-500/15 text-cyan-800 dark:text-cyan-300 border-cyan-500/40 font-semibold"
+                                  : "bg-slate-50 dark:bg-slate-900/50 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700"
+                              }`}
+                            >
+                              {checked && <Check size={11} className="shrink-0" />}
+                              <span>{cls.name}</span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Aspirant Exam Categories mapping */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
+                        Exam Categories ({selectedCategoryIds.length})
+                      </label>
+                      {selectedCategoryIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCategoryIds([])}
+                          className="text-[10px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1527] max-h-28 overflow-y-auto">
+                      {dbExamCategories.length === 0 ? (
+                        <span className="text-[11px] text-slate-400 italic px-1">
+                          No active Exam Categories created yet.
+                        </span>
+                      ) : (
+                        dbExamCategories.map((cat) => {
+                          const checked = selectedCategoryIds.includes(cat.id);
+                          return (
+                            <button
+                              key={cat.id}
+                              type="button"
+                              onClick={() =>
+                                toggleSelection(
+                                  selectedCategoryIds,
+                                  cat.id,
+                                  setSelectedCategoryIds
+                                )
+                              }
+                              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                                checked
+                                  ? "bg-violet-500/15 text-violet-800 dark:text-violet-300 border-violet-500/40 font-semibold"
+                                  : "bg-slate-50 dark:bg-slate-900/50 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700"
+                              }`}
+                            >
+                              {checked && <Check size={11} className="shrink-0" />}
+                              <span>{cat.name}</span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+                      Link this subject to the specific Student Classes or Aspirant Exam Categories where it applies.
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {/* Parent Subject (Topic Only) */}
               {itemType === "topic" && (
                 <div className="space-y-1.5">
@@ -569,18 +760,31 @@ export default function TaxonomyModal({
                   </label>
                   <select
                     value={subjectId}
-                    onChange={(e) => setSubjectId(e.target.value)}
+                    onChange={(e) => {
+                      setSubjectId(e.target.value);
+                      if (e.target.value) setTopicSubjectFilter(e.target.value);
+                    }}
                     required
                     className="w-full h-10 px-3.5 text-xs bg-white dark:bg-[#0d1527] border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 cursor-pointer font-medium"
                   >
                     <option value="" disabled>
                       Select Subject...
                     </option>
-                    {availableSubjects.map((sub) => (
-                      <option key={sub.id} value={sub.id}>
-                        {sub.name} {sub.code ? `(${sub.code})` : ""}
-                      </option>
-                    ))}
+                    {availableSubjects.map((sub) => {
+                      const clsNames = getSubjectMappedClassIds(sub)
+                        .map((id) => dbClasses.find((c) => c.id === id)?.name)
+                        .filter(Boolean);
+                      const catNames = getSubjectMappedCategoryIds(sub)
+                        .map((id) => dbExamCategories.find((c) => c.id === id)?.name)
+                        .filter(Boolean);
+                      const scopeHint = [...clsNames, ...catNames].slice(0, 2).join(", ");
+                      return (
+                        <option key={sub.id} value={sub.id}>
+                          {sub.name} {sub.code ? `(${sub.code.toUpperCase()})` : ""}
+                          {scopeHint ? ` — ${scopeHint}` : ""}
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
               )}
@@ -694,26 +898,74 @@ export default function TaxonomyModal({
                   </span>
                 </div>
 
-                {/* Search */}
-                <div className="relative w-full sm:w-64">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-3.5 h-3.5 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder={`Search ${modeMeta[itemType].plural.toLowerCase()}...`}
-                    className="w-full bg-slate-50 dark:bg-[#0a1020] border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-8 py-2 text-xs font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 transition-all"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery("")}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-white"
-                      title="Clear search"
+                {/* Parent Context Filter + Search */}
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+                  {itemType === "subject" && (
+                    <select
+                      aria-label="Filter subjects by parent class or category"
+                      value={subjectParentFilter}
+                      onChange={(e) => setSubjectParentFilter(e.target.value)}
+                      className="h-9 px-3 text-xs bg-slate-50 dark:bg-[#0a1020] border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-violet-500 cursor-pointer"
                     >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
+                      <option value="all">All Subjects</option>
+                      <option value="unmapped">Unmapped (Legacy)</option>
+                      {dbClasses.length > 0 && (
+                        <optgroup label="Student Classes">
+                          {dbClasses.map((cls) => (
+                            <option key={`cls-${cls.id}`} value={`class:${cls.id}`}>
+                              Class: {cls.name}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {dbExamCategories.length > 0 && (
+                        <optgroup label="Exam Categories">
+                          {dbExamCategories.map((cat) => (
+                            <option key={`cat-${cat.id}`} value={`category:${cat.id}`}>
+                              Category: {cat.name}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
                   )}
+
+                  {itemType === "topic" && (
+                    <select
+                      aria-label="Filter topics by parent subject"
+                      value={topicSubjectFilter}
+                      onChange={(e) => setTopicSubjectFilter(e.target.value)}
+                      className="h-9 px-3 text-xs bg-slate-50 dark:bg-[#0a1020] border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-violet-500 cursor-pointer"
+                    >
+                      <option value="">All Subjects</option>
+                      {availableSubjects.map((sub) => (
+                        <option key={sub.id} value={sub.id}>
+                          {sub.name} {sub.code ? `(${sub.code.toUpperCase()})` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  <div className="relative w-full sm:w-56">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-3.5 h-3.5 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder={`Search ${modeMeta[itemType].plural.toLowerCase()}...`}
+                      className="w-full bg-slate-50 dark:bg-[#0a1020] border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-8 py-2 text-xs font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 transition-all"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery("")}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                        title="Clear search"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -729,6 +981,27 @@ export default function TaxonomyModal({
                       <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded w-1/3" />
                     </div>
                   ))
+                ) : loadError ? (
+                  <div
+                    role="alert"
+                    className="col-span-full py-12 px-6 flex flex-col items-center justify-center text-center gap-2.5 border border-rose-200 dark:border-rose-500/30 rounded-2xl bg-rose-50/70 dark:bg-rose-500/[0.06]"
+                  >
+                    <AlertTriangle className="w-8 h-8 text-rose-500 dark:text-rose-400" />
+                    <span className="font-semibold text-sm text-rose-800 dark:text-rose-200">
+                      Failed to load taxonomy
+                    </span>
+                    <span className="text-xs text-rose-700 dark:text-rose-300 max-w-md break-words">
+                      {loadError}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void loadTaxonomyLists()}
+                      className="mt-1 inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-lg shadow-sm transition-colors cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Retry
+                    </button>
+                  </div>
                 ) : filteredList.length === 0 ? (
                   <div className="col-span-full py-14 flex flex-col items-center justify-center text-slate-500 dark:text-slate-400 text-xs gap-2 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl bg-slate-50/70 dark:bg-[#0a1020]/50 p-6">
                     {searchQuery ? (
@@ -764,11 +1037,29 @@ export default function TaxonomyModal({
                   filteredList.map((item) => {
                     const isEditing = editId === item.id;
                     const isRecent = recentItems.some((r) => r.id === item.id);
-                    const supportsCrud = itemType === "class" || itemType === "category";
+                    const supportsCrud = true;
                     const parentSubjectName =
                       itemType === "topic" && item.subject_id
-                        ? availableSubjects.find((s) => s.id === item.subject_id)?.name
+                        ? availableSubjects.find((s) => s.id === item.subject_id)?.name || item.subject_name
                         : undefined;
+                    const subjectClassNames =
+                      itemType === "subject"
+                        ? getSubjectMappedClassIds(item)
+                            .map((id) => dbClasses.find((c) => c.id === id)?.name)
+                            .filter(Boolean)
+                        : [];
+                    const subjectCatNames =
+                      itemType === "subject"
+                        ? getSubjectMappedCategoryIds(item)
+                            .map((id) => dbExamCategories.find((c) => c.id === id)?.name)
+                            .filter(Boolean)
+                        : [];
+                    const mappedSubjectCount =
+                      itemType === "class"
+                        ? dbClassSubjects.filter((m) => m.class_id === item.id).length
+                        : itemType === "category"
+                          ? dbExamCategorySubjects.filter((m) => m.exam_category_id === item.id).length
+                          : 0;
 
                     return (
                       <div
@@ -810,10 +1101,46 @@ export default function TaxonomyModal({
                                 • {item.exams.name}
                               </span>
                             )}
+                            {(itemType === "class" || itemType === "category") && (
+                              <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">
+                                • {mappedSubjectCount} subject{mappedSubjectCount === 1 ? "" : "s"}
+                              </span>
+                            )}
                             {itemType === "topic" && parentSubjectName && (
-                              <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[140px]">
+                              <span className="text-[11px] text-cyan-700 dark:text-cyan-300 font-medium truncate max-w-[160px]">
                                 • {parentSubjectName}
                               </span>
+                            )}
+                            {itemType === "subject" && (
+                              subjectClassNames.length > 0 || subjectCatNames.length > 0 ? (
+                                <>
+                                  {subjectClassNames.slice(0, 2).map((cName, idx) => (
+                                    <span
+                                      key={`sc-${idx}`}
+                                      className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20 truncate max-w-[110px]"
+                                    >
+                                      {cName}
+                                    </span>
+                                  ))}
+                                  {subjectCatNames.slice(0, 2).map((catName, idx) => (
+                                    <span
+                                      key={`ec-${idx}`}
+                                      className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20 truncate max-w-[110px]"
+                                    >
+                                      {catName}
+                                    </span>
+                                  ))}
+                                  {subjectClassNames.length + subjectCatNames.length > 4 && (
+                                    <span className="text-[10px] text-slate-400">
+                                      +{subjectClassNames.length + subjectCatNames.length - 4}
+                                    </span>
+                                  )}
+                                </>
+                              ) : (
+                                <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+                                  Unmapped (Legacy)
+                                </span>
+                              )
                             )}
                           </div>
                         </div>
@@ -845,7 +1172,7 @@ export default function TaxonomyModal({
                                     id: item.id,
                                     name: item.name,
                                     code: item.code || "",
-                                    type: itemType as "class" | "category",
+                                    type: itemType,
                                   })
                                 }
                                 title="Delete Item"
@@ -951,18 +1278,16 @@ export default function TaxonomyModal({
               </div>
 
               <div className="pt-2 flex gap-2">
-                {(viewItem.type === "class" || viewItem.type === "category") && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleEditInit(viewItem.item);
-                      setViewItem(null);
-                    }}
-                    className="flex-1 h-9 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-                  >
-                    <Edit2 size={13} /> Edit Item
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleEditInit(viewItem.item);
+                    setViewItem(null);
+                  }}
+                  className="flex-1 h-9 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Edit2 size={13} /> Edit Item
+                </button>
                 <button
                   type="button"
                   onClick={() => setViewItem(null)}
@@ -1000,14 +1325,14 @@ export default function TaxonomyModal({
 
               <div className="space-y-1.5">
                 <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Delete {deleteConfirmItem.type === "class" ? "Class" : "Category"}?
+                  Delete {modeMeta[deleteConfirmItem.type].label}?
                 </h4>
                 <p className="text-xs text-slate-700 dark:text-slate-300 font-semibold">
-                  &ldquo;{deleteConfirmItem.name}&rdquo; ({deleteConfirmItem.code})
+                  &ldquo;{deleteConfirmItem.name}&rdquo;{deleteConfirmItem.code ? ` (${deleteConfirmItem.code})` : ""}
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed pt-1">
-                  If questions or student profiles are linked to this item, it will be safely
-                  deactivated to preserve database integrity.
+                  If questions, topics, mocks, or student profiles are linked to this item, it will be safely
+                  deactivated to preserve historical integrity.
                 </p>
               </div>
 

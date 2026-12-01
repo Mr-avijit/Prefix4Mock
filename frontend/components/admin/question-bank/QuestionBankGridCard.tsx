@@ -1,15 +1,18 @@
 "use client";
 
 import React from "react";
-import { Eye, Edit2, Trash2, User, Calendar, ImageIcon } from "lucide-react";
+import { Eye, Edit2, Trash2, Calendar, ImageIcon } from "lucide-react";
 import { Question } from "@/types/question";
 import QuestionRichText from "./QuestionRichText";
+import QuestionImage from "./QuestionImage";
+import UserAvatar from "@/components/shared/profile/UserAvatar";
+import { resolveQuestionSlotMedia } from "@/lib/utils/questionMedia";
+import { resolveQuestionAuthor } from "@/lib/utils/questionAuthor";
 import {
   formatQuestionDate,
   getDifficultyBadge,
   getQuestionStatusBadge,
   getQuestionTypeBadge,
-  parseQuestionContent,
 } from "./questionBankHelpers";
 
 interface QuestionBankGridCardProps {
@@ -31,12 +34,9 @@ export default function QuestionBankGridCard({
 }: QuestionBankGridCardProps) {
   const isOwner = q.created_by === "system" || q.author_role === "You";
   const canModify = role === "admin" || (isOwner && q.status !== "approved");
-  const parsedStmt = parseQuestionContent(q.statement);
-  const mediaFallback =
-    !parsedStmt.image && Array.isArray(q.media) && q.media.length > 0
-      ? q.media[0]?.public_url || ""
-      : "";
-  const previewImage = parsedStmt.image || mediaFallback;
+  const stmtMedia = resolveQuestionSlotMedia(q, "statement");
+  const previewImage = stmtMedia.url || "";
+  const authorInfo = resolveQuestionAuthor(q);
   const taxonomyLabel = q.class_name || q.exam_category_name || q.exam_name || "";
 
   return (
@@ -136,9 +136,9 @@ export default function QuestionBankGridCard({
           className="text-left flex-1 min-w-0 cursor-pointer group/text focus-visible:outline-none focus-visible:underline"
         >
           <p className="text-sm font-medium leading-relaxed text-slate-900 dark:text-slate-100 group-hover/text:text-violet-700 dark:group-hover/text:text-violet-300 transition-colors line-clamp-2 break-words">
-            {parsedStmt.text ? (
-              <QuestionRichText text={parsedStmt.text} />
-            ) : previewImage ? (
+            {stmtMedia.text ? (
+              <QuestionRichText text={stmtMedia.text} />
+            ) : previewImage || stmtMedia.mediaId ? (
               <span className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
                 <ImageIcon className="w-3.5 h-3.5" /> Diagram-only question (click to inspect)
               </span>
@@ -148,19 +148,20 @@ export default function QuestionBankGridCard({
           </p>
         </button>
 
-        {previewImage && (
+        {(previewImage || stmtMedia.mediaId) && (
           <button
             type="button"
             onClick={() => onView(q)}
             title="Preview diagram"
             className="shrink-0 w-20 h-14 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-100 dark:bg-slate-900 overflow-hidden flex items-center justify-center cursor-pointer hover:border-violet-500 transition-colors"
           >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
+            <QuestionImage
               src={previewImage}
+              mediaId={stmtMedia.mediaId}
               alt="Question diagram preview"
-              className="w-full h-full object-contain"
+              compact
               loading="lazy"
+              className="w-full h-full object-contain"
             />
           </button>
         )}
@@ -174,9 +175,17 @@ export default function QuestionBankGridCard({
         </div>
 
         <div className="flex items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400 min-w-0">
-          <span className="inline-flex items-center gap-1 font-medium text-slate-700 dark:text-slate-300 truncate max-w-[110px]">
-            <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span className="truncate">{q.author_name || "System"}</span>
+          <span
+            title={authorInfo.name}
+            className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300 min-w-0"
+          >
+            <UserAvatar name={authorInfo.name} avatarUrl={authorInfo.avatarUrl} size="xs" />
+            <span className="truncate max-w-[120px]">{authorInfo.name}</span>
+            {authorInfo.roleLabel && (
+              <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 shrink-0">
+                {authorInfo.roleLabel}
+              </span>
+            )}
           </span>
           <span className="inline-flex items-center gap-1 tabular-nums shrink-0">
             <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />

@@ -27,7 +27,12 @@ import QuestionParametersPanel from "@/components/admin/question-bank/modals/que
 import QuestionContentWorkspace from "@/components/admin/question-bank/modals/question-creator/QuestionContentWorkspace";
 
 // ─── Reuse the same actions as QuestionBankClient ────────────────────
-import { getQuestionMetadata, bulkCreateQuestions } from "@/lib/actions/question";
+import { bulkCreateQuestions } from "@/lib/actions/question";
+import {
+  fetchTaxonomyMetadata,
+  type ClassSubjectMappingDto,
+  type ExamCategorySubjectMappingDto,
+} from "@/lib/api/taxonomy";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type ContentMode = "text" | "image" | "mixed";
@@ -50,6 +55,7 @@ interface DraftQuestion {
   subjectId: string;
   examCategoryId: string;
   examSubjectId: string;
+  topicId?: string;
   marks: number;
   negativeMarks: number;
   // Content
@@ -161,6 +167,7 @@ export default function BulkEntryClient({ role: initialRole }: BulkEntryClientPr
   const [subjectId, setSubjectId] = useState("");
   const [examCategoryId, setExamCategoryId] = useState("");
   const [examSubjectId, setExamSubjectId] = useState("");
+  const [topicId, setTopicId] = useState("");
   const [marks, setMarks] = useState(1.00);
   const [negativeMarks, setNegativeMarks] = useState(0.25);
   const [contentMode, setContentMode] = useState<ContentMode>("text");
@@ -200,8 +207,16 @@ export default function BulkEntryClient({ role: initialRole }: BulkEntryClientPr
     classes: Array<{ id: string; name: string; code: string }>;
     exams: Array<{ id: string; name: string; code: string }>;
     examCategories: Array<{ id: string; name: string; code: string; exam_id: string }>;
-    subjects: Array<{ id: string; name: string; code: string }>;
+    subjects: Array<{
+      id: string;
+      name: string;
+      code: string;
+      class_ids?: string[];
+      exam_category_ids?: string[];
+    }>;
     topics: Array<{ id: string; name: string; parent_id: string | null; subject_id: string }>;
+    classSubjects: ClassSubjectMappingDto[];
+    examCategorySubjects: ExamCategorySubjectMappingDto[];
   }>({
     languages: [],
     difficulties: [],
@@ -211,24 +226,35 @@ export default function BulkEntryClient({ role: initialRole }: BulkEntryClientPr
     examCategories: [],
     subjects: [],
     topics: [],
+    classSubjects: [],
+    examCategorySubjects: [],
   });
 
   // ── Load metadata on mount ────────────────────────────────────────────────
   useEffect(() => {
-    getQuestionMetadata().then(res => {
-      if (res.success) {
+    let active = true;
+    fetchTaxonomyMetadata()
+      .then((res) => {
+        if (!active) return;
         setMetadata({
-          languages:      res.languages      || [],
-          difficulties:   res.difficulties   || [],
-          boards:         res.boards         || [],
-          classes:        res.classes        || [],
-          exams:          res.exams          || [],
-          examCategories: (res as any).examCategories || [],
-          subjects:       res.subjects       || [],
-          topics:         res.topics         || [],
+          languages:            res.languages            || [],
+          difficulties:         res.difficulties         || [],
+          boards:               res.boards               || [],
+          classes:              res.classes              || [],
+          exams:                res.exams                || [],
+          examCategories:       res.examCategories       || [],
+          subjects:             res.subjects             || [],
+          topics:               res.topics               || [],
+          classSubjects:        res.classSubjects        || [],
+          examCategorySubjects: res.examCategorySubjects || [],
         });
-      }
-    });
+      })
+      .catch((err) => {
+        console.error("[BulkEntryClient] Failed to load taxonomy metadata:", err);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   // ── Auto-adjust marks for JEE/NEET ───────────────────────────────────────
@@ -308,6 +334,7 @@ export default function BulkEntryClient({ role: initialRole }: BulkEntryClientPr
     setLanguageId(""); setAudience("student");
     setClassId(""); setSubjectId("");
     setExamCategoryId(""); setExamSubjectId("");
+    setTopicId("");
     setMarks(1.00); setNegativeMarks(0.25);
     setContentMode("text");
     setQuestionText(""); setQuestionImage(null);
@@ -328,8 +355,8 @@ export default function BulkEntryClient({ role: initialRole }: BulkEntryClientPr
       // Update existing draft question
       setQueue(prev => prev.map(q => q.id === editingId ? {
         ...q,
-        languageId, audience, classId, subjectId,
-        examCategoryId, examSubjectId, marks, negativeMarks,
+        languageId, difficultyId, audience, classId, subjectId,
+        examCategoryId, examSubjectId, topicId, marks, negativeMarks,
         contentMode,
         questionText, questionImage,
         options: options.map(o => ({ ...o })),
@@ -342,8 +369,8 @@ export default function BulkEntryClient({ role: initialRole }: BulkEntryClientPr
       // Add new draft question
       const draft: DraftQuestion = {
         id: crypto.randomUUID(),
-        languageId, audience, classId, subjectId,
-        examCategoryId, examSubjectId, marks, negativeMarks,
+        languageId, difficultyId, audience, classId, subjectId,
+        examCategoryId, examSubjectId, topicId, marks, negativeMarks,
         contentMode,
         questionText, questionImage,
         options: options.map(o => ({ ...o })),
@@ -353,17 +380,19 @@ export default function BulkEntryClient({ role: initialRole }: BulkEntryClientPr
       resetForm();
       toast.success("Question added to queue!", { icon: "✅" });
     }
-  }, [editingId, hasErrors, languageId, audience, classId, subjectId, examCategoryId, examSubjectId, marks, negativeMarks, contentMode, questionText, questionImage, options, explanationText, explanationImage]);
+  }, [editingId, hasErrors, languageId, difficultyId, audience, classId, subjectId, examCategoryId, examSubjectId, topicId, marks, negativeMarks, contentMode, questionText, questionImage, options, explanationText, explanationImage]);
 
   // ── Load draft for editing ────────────────────────────────────────────────
   const handleEditDraft = (d: DraftQuestion) => {
     setEditingId(d.id);
     setLanguageId(d.languageId);
+    setDifficultyId(d.difficultyId || "");
     setAudience(d.audience);
     setClassId(d.classId);
     setSubjectId(d.subjectId);
     setExamCategoryId(d.examCategoryId);
     setExamSubjectId(d.examSubjectId);
+    setTopicId(d.topicId || "");
     setMarks(d.marks);
     setNegativeMarks(d.negativeMarks);
     setContentMode(d.contentMode);
@@ -440,7 +469,9 @@ export default function BulkEntryClient({ role: initialRole }: BulkEntryClientPr
           audience: q.audience,
           class_id: q.audience === "student" ? q.classId : null,
           subject_id: q.audience === "student" ? q.subjectId : q.examSubjectId,
+          topic_id: q.topicId || null,
           exam_category_id: q.audience === "aspirant" ? q.examCategoryId : null,
+          exam_id: q.audience === "aspirant" ? q.examCategoryId : null,
           options: q.options.map(o => ({
             option_key: o.option_key,
             option_text: (q.contentMode === "text" || q.contentMode === "mixed") ? o.option_text.trim() : "",
@@ -528,6 +559,8 @@ export default function BulkEntryClient({ role: initialRole }: BulkEntryClientPr
             setExamCategoryId={setExamCategoryId}
             examSubjectId={examSubjectId}
             setExamSubjectId={setExamSubjectId}
+            topicId={topicId}
+            setTopicId={setTopicId}
             metadata={metadata}
             errors={errors}
             hasAttemptedSubmit={hasAttemptedSubmit}

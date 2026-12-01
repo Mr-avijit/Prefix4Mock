@@ -37,6 +37,13 @@ export interface QuestionReview {
   created_at: string;
 }
 
+export interface QuestionAuthor {
+  id: string | null;
+  name: string;
+  avatarUrl: string | null;
+  role: string | null;
+}
+
 export interface Question {
   id: string;
   question_code: string; // e.g. "EN-STU-10-PHY-12345"
@@ -59,7 +66,8 @@ export interface Question {
   options?: QuestionOption[];
   reviews?: QuestionReview[];
 
-  // Joined Metadata Strings
+  // Joined Metadata Strings & Structured Creator Identity
+  author?: QuestionAuthor;
   author_name?: string;
   author_avatar?: string | null;
   author_role?: string;
@@ -82,6 +90,10 @@ export interface Question {
   exam_category_id?: string | null;
   exam_category_name?: string | null;
   media?: any[];
+  statement_image_url?: string | null;
+  statement_image_media_id?: string | null;
+  explanation_image_url?: string | null;
+  explanation_image_media_id?: string | null;
 
   // Statistics
   times_used?: number;
@@ -117,6 +129,7 @@ export interface QuestionFilter {
   availability?: string; // 'all' | 'available' | 'in_review' | 'scheduled' | 'archived'
   status?: string;
   subject_id?: string;
+  topic_id?: string;
   class_id?: string;
   board_id?: string;
   exam_id?: string;

@@ -5,12 +5,177 @@ import { Question, QuestionOption, QuestionReview, QuestionFilter, QuestionType,
 import { logger } from "../utils/logger";
 import { StorageService } from "./storage.service";
 import { BucketService } from "./bucket.service";
+import { hydrateQuestionMediaPayload } from "./question-media-resolver";
+import {
+  extractMediaIdsFromSerializedQuestion,
+  sanitizeOptionTextForStorage,
+  sanitizeSerializedContentForStorage,
+} from "../utils/questionMedia";
+import {
+  buildQuestionAuthorContract,
+  resolveProfileDisplayName,
+} from "../utils/questionAuthor";
+import { invalidateTaxonomyCache } from "../routes/taxonomy.routes";
+import {
+  buildScopedSubjectLookup,
+  normalizeTaxonomyCode,
+  sanitizeIdList,
+  validateQuestionTaxonomyHierarchy,
+  type ClassSubjectMapping,
+  type ExamCategorySubjectMapping,
+} from "../utils/questionTaxonomy";
+
+function isMissingRelationError(err: any): boolean {
+  const code = err?.code || err?.meta?.code;
+  const msg = String(err?.message || "");
+  return code === "42P01" || code === "P2021" || msg.includes("does not exist");
+}
 
 export class QuestionService {
   private static metadataCache: { data: any; expiresAt: number } | null = null;
 
   static invalidateMetadataCache() {
     QuestionService.metadataCache = null;
+    invalidateTaxonomyCache();
+  }
+
+  private static async loadTaxonomyHierarchyMappingsSafe(): Promise<{
+    classSubjects: ClassSubjectMapping[];
+    examCategorySubjects: ExamCategorySubjectMapping[];
+    mappingsAvailable: boolean;
+  }> {
+    try {
+      const [classSubjects, examCategorySubjects] = await Promise.all([
+        prisma.class_subjects.findMany({
+          select: { id: true, class_id: true, subject_id: true, sort_order: true },
+          orderBy: [{ sort_order: "asc" }, { created_at: "asc" }],
+        }),
+        prisma.exam_category_subjects.findMany({
+          select: { id: true, exam_category_id: true, subject_id: true, sort_order: true },
+          orderBy: [{ sort_order: "asc" }, { created_at: "asc" }],
+        }),
+      ]);
+      return {
+        classSubjects: classSubjects || [],
+        examCategorySubjects: examCategorySubjects || [],
+        mappingsAvailable: true,
+      };
+    } catch (err: any) {
+      if (isMissingRelationError(err)) {
+        logger.warn(
+          "[QuestionService] class_subjects / exam_category_subjects tables not found; degrading to flat legacy metadata until migration 0076 is applied."
+        );
+        return { classSubjects: [], examCategorySubjects: [], mappingsAvailable: false };
+      }
+      throw err;
+    }
+  }
+
+  private static async validateTaxonomySelection(input: {
+    audience?: string | null;
+    classId?: string | null;
+    examCategoryId?: string | null;
+    examId?: string | null;
+    subjectId?: string | null;
+    topicId?: string | null;
+    isUpdate?: boolean;
+    unchangedLegacySubjectPair?: boolean;
+  }) {
+    const classId = input.classId ? String(input.classId).trim() : "";
+    const categoryCandidateId = input.examCategoryId
+      ? String(input.examCategoryId).trim()
+      : input.examId
+        ? String(input.examId).trim()
+        : "";
+    const subjectId = input.subjectId ? String(input.subjectId).trim() : "";
+    const topicId = input.topicId ? String(input.topicId).trim() : "";
+
+    const [
+      classRow,
+      catRow,
+      examRow,
+      subjectRow,
+      topicRow,
+      mappings,
+    ] = await Promise.all([
+      classId
+        ? prisma.classes.findFirst({ where: { id: classId, status: "active" as any }, select: { id: true } })
+        : null,
+      categoryCandidateId
+        ? prisma.exam_categories.findFirst({
+            where: { id: categoryCandidateId, status: "active" as any },
+            select: { id: true, exam_id: true },
+          })
+        : null,
+      categoryCandidateId
+        ? prisma.exams.findFirst({ where: { id: categoryCandidateId, status: "active" as any }, select: { id: true } })
+        : null,
+      subjectId
+        ? prisma.subjects.findFirst({ where: { id: subjectId, status: "active" as any }, select: { id: true, code: true } })
+        : null,
+      topicId
+        ? prisma.topics.findFirst({
+            where: { id: topicId, status: "active" as any },
+            select: { id: true, subject_id: true },
+          })
+        : null,
+      QuestionService.loadTaxonomyHierarchyMappingsSafe(),
+    ]);
+
+    const resolvedExamCategoryId = catRow ? catRow.id : null;
+    const resolvedExamId = catRow ? catRow.exam_id : examRow ? examRow.id : null;
+
+    const lookup = buildScopedSubjectLookup(mappings.classSubjects, mappings.examCategorySubjects);
+    const activeAudience = input.audience
+      ? String(input.audience).trim().toLowerCase()
+      : categoryCandidateId
+        ? "aspirant"
+        : "student";
+
+    const mappedSubjectIdsForParent =
+      activeAudience === "student"
+        ? classId
+          ? Array.from(lookup.subjectIdsByClass.get(classId) || [])
+          : []
+        : resolvedExamCategoryId
+          ? Array.from(lookup.subjectIdsByCategory.get(resolvedExamCategoryId) || [])
+          : [];
+
+    const subjectHasAnyMappings = Boolean(
+      subjectId &&
+        mappings.mappingsAvailable &&
+        ((lookup.classIdsBySubject.get(subjectId)?.length || 0) > 0 ||
+          (lookup.categoryIdsBySubject.get(subjectId)?.length || 0) > 0)
+    );
+
+    const validation = validateQuestionTaxonomyHierarchy(
+      {
+        audience: input.audience,
+        classId,
+        examCategoryId: resolvedExamCategoryId,
+        examId: resolvedExamId,
+        subjectId,
+        topicId,
+        isUpdate: input.isUpdate,
+        unchangedLegacySubjectPair: input.unchangedLegacySubjectPair,
+      },
+      {
+        classExists: Boolean(classRow),
+        examCategoryExists: Boolean(catRow),
+        examExists: Boolean(examRow),
+        subjectExists: Boolean(subjectRow),
+        topicRecord: topicRow,
+        mappedSubjectIdsForParent,
+        subjectHasAnyMappings,
+      }
+    );
+
+    return {
+      ...validation,
+      resolvedExamId,
+      resolvedExamCategoryId,
+      subjectCode: subjectRow?.code || null,
+    };
   }
   /**
    * Fetch paginated list of questions with filtering, search, and taxonomy relations
@@ -45,11 +210,39 @@ export class QuestionService {
           whereClauses.push(`(q.created_by = $${sqlParams.length} OR (q.session_type = 'mock' AND q.status = 'approved'))`);
         }
 
-        // Search term (matches statement text, question_code, or ID)
+        // Search term (matches statement text, question_code, ID, or author name/email)
         if (params.filters?.search && params.filters.search.trim()) {
           const term = `%${params.filters.search.trim()}%`;
           sqlParams.push(term);
-          whereClauses.push(`(q.statement ILIKE $${sqlParams.length} OR q.question_code ILIKE $${sqlParams.length} OR q.id::text ILIKE $${sqlParams.length})`);
+          whereClauses.push(`(
+            q.statement ILIKE $${sqlParams.length}
+            OR q.question_code ILIKE $${sqlParams.length}
+            OR q.id::text ILIKE $${sqlParams.length}
+            OR EXISTS (
+              SELECT 1 FROM public.users su
+              LEFT JOIN public.user_profiles sup ON sup.user_id = su.id
+              WHERE su.id = q.created_by
+                AND (
+                  su.email ILIKE $${sqlParams.length}
+                  OR sup.display_name ILIKE $${sqlParams.length}
+                  OR TRIM(CONCAT(sup.first_name, ' ', sup.last_name)) ILIKE $${sqlParams.length}
+                )
+            )
+          )`);
+        }
+
+        // Content format filter (text | image | mixed)
+        const formatFilter = (params.filters as any)?.format;
+        if (formatFilter && formatFilter !== "all") {
+          const hasImageExpr = `(COALESCE(q.statement, '') ~* '"image"\\s*:\\s*"[^"]+"' OR COALESCE(q.statement, '') ~* '!\\[[^\\]]*\\]\\([^)]+\\)')`;
+          const hasTextExpr = `((LEFT(TRIM(COALESCE(q.statement, '')), 1) <> '{' AND TRIM(COALESCE(q.statement, '')) <> '') OR COALESCE(q.statement, '') ~* '"text"\\s*:\\s*"[^"]+"')`;
+          if (formatFilter === "text") {
+            whereClauses.push(`NOT ${hasImageExpr}`);
+          } else if (formatFilter === "image") {
+            whereClauses.push(`${hasImageExpr} AND NOT ${hasTextExpr}`);
+          } else if (formatFilter === "mixed") {
+            whereClauses.push(`${hasImageExpr} AND ${hasTextExpr}`);
+          }
         }
 
         // Availability / Status filter
@@ -114,6 +307,10 @@ export class QuestionService {
         if (params.filters?.subject_id) {
           sqlParams.push(params.filters.subject_id);
           whereClauses.push(`EXISTS (SELECT 1 FROM public.question_subjects qs WHERE qs.question_id = q.id AND qs.subject_id = $${sqlParams.length})`);
+        }
+        if ((params.filters as any)?.topic_id) {
+          sqlParams.push((params.filters as any).topic_id);
+          whereClauses.push(`EXISTS (SELECT 1 FROM public.question_topics qt WHERE qt.question_id = q.id AND qt.topic_id = $${sqlParams.length})`);
         }
         if (params.filters?.exam_id) {
           sqlParams.push(params.filters.exam_id);
@@ -183,10 +380,13 @@ export class QuestionService {
             d.name AS difficulty_name,
             c.name AS class_name,
             ec.name AS exam_category_name,
-            u.email AS author_email,
-            COALESCE(up.display_name, TRIM(CONCAT(up.first_name, ' ', up.last_name)), u.email, 'System') AS author_name,
-            up.avatar_url AS author_avatar,
-            COALESCE(ur_role.code, 'expert') AS author_role,
+            COALESCE(
+              NULLIF(BTRIM(up.display_name), ''),
+              NULLIF(BTRIM(CONCAT_WS(' ', NULLIF(BTRIM(up.first_name), ''), NULLIF(BTRIM(up.last_name), ''))), ''),
+              'Unknown Author'
+            ) AS author_name,
+            NULLIF(BTRIM(up.avatar_url), '') AS author_avatar,
+            ur_role.code AS author_role,
             b.bucket_code,
             b.status AS bucket_status,
             COALESCE(sub.name, '') AS subject_name,
@@ -235,7 +435,11 @@ export class QuestionService {
                 'action', qr.action,
                 'comment', qr.comment,
                 'created_at', qr.created_at,
-                'reviewer_name', COALESCE(rup.display_name, TRIM(CONCAT(rup.first_name, ' ', rup.last_name)), ru.email, 'Moderator')
+                'reviewer_name', COALESCE(
+                  NULLIF(BTRIM(rup.display_name), ''),
+                  NULLIF(BTRIM(CONCAT_WS(' ', NULLIF(BTRIM(rup.first_name), ''), NULLIF(BTRIM(rup.last_name), ''))), ''),
+                  'Moderator'
+                )
               ) ORDER BY qr.created_at DESC), '[]'::json)
               FROM public.question_reviews qr
               LEFT JOIN public.users ru ON ru.id = qr.reviewer_id
@@ -263,7 +467,12 @@ export class QuestionService {
           LEFT JOIN public.users u ON u.id = q.created_by
           LEFT JOIN public.user_profiles up ON up.user_id = u.id
           LEFT JOIN LATERAL (
-            SELECT r.code FROM public.user_roles ur JOIN public.roles r ON r.id = ur.role_id WHERE ur.user_id = q.created_by LIMIT 1
+            SELECT r.code
+            FROM public.user_roles ur
+            JOIN public.roles r ON r.id = ur.role_id
+            WHERE ur.user_id = q.created_by
+            ORDER BY ur.is_primary DESC, CASE WHEN r.code = 'admin' THEN 0 WHEN r.code = 'expert' THEN 1 ELSE 2 END
+            LIMIT 1
           ) ur_role ON TRUE
           LEFT JOIN public.mock_submission_buckets b ON b.id = q.bucket_id
           LEFT JOIN LATERAL (
@@ -300,59 +509,27 @@ export class QuestionService {
           rawRows.map(async (row: any) => {
             const isAuthorizedForPrivate = role === "admin" || row.created_by === userId;
             const isApproved = row.status === "approved";
-
-            const mediaMap = new Map<string, string>();
             const mediaList = Array.isArray(row.media) ? row.media : [];
 
-            // Batch presign any private media concurrently
-            const presignPromises: Promise<void>[] = [];
-            for (const m of mediaList) {
-              if (m.id) {
-                if (isApproved && m.public_url) {
-                  mediaMap.set(m.id, m.public_url);
-                } else if (isAuthorizedForPrivate && m.storage_key) {
-                  presignPromises.push(
-                    StorageService.generateDownloadUrl({
-                      key: m.storage_key,
-                      isApproved: false,
-                      expiresInSeconds: 1800,
-                    })
-                      .then((signed) => {
-                        mediaMap.set(m.id, signed.downloadUrl);
-                      })
-                      .catch(() => { })
-                  );
-                }
-              }
-            }
-            if (presignPromises.length > 0) {
-              await Promise.all(presignPromises);
-            }
-
-            const mappedOptions: QuestionOption[] = (row.options || []).map((o: any) => {
-              let optText = o.option_text;
-              let optImg = o.media_id ? (mediaMap.get(o.media_id) || null) : null;
-              if (optText && typeof optText === "string" && optText.trim().startsWith("{") && optText.trim().endsWith("}")) {
-                try {
-                  const parsed = JSON.parse(optText.trim());
-                  if (parsed.image) {
-                    optImg = optImg || parsed.image;
-                    optText = parsed.text || "";
-                  }
-                } catch { }
-              }
-              return {
+            const hydrated = await hydrateQuestionMediaPayload({
+              statement: row.statement,
+              explanation: row.explanation,
+              options: (row.options || []).map((o: any) => ({
                 id: o.id,
                 question_id: o.question_id,
                 option_key: o.option_key,
-                option_text: optText,
+                option_text: o.option_text,
                 option_html: o.option_html,
                 media_id: o.media_id,
                 is_correct: Boolean(o.is_correct),
                 sort_order: o.sort_order || 1,
-                option_image_url: optImg
-              };
+              })),
+              mediaRows: mediaList,
+              isApproved,
+              isAuthorizedForPrivate,
             });
+
+            const mappedOptions: QuestionOption[] = hydrated.options;
 
             const mappedReviews: QuestionReview[] = (row.reviews || []).map((r: any) => ({
               id: r.id,
@@ -364,14 +541,23 @@ export class QuestionService {
               created_at: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString()
             }));
 
+            const authorFields = buildQuestionAuthorContract({
+              createdBy: row.created_by,
+              rawName: row.author_name,
+              rawAvatar: row.author_avatar,
+              rawRole: row.author_role,
+              viewerUserId: userId,
+              viewerRole: role,
+            });
+
             const mappedQuestion: Question = {
               id: row.id,
               question_code: row.question_code,
               created_by: row.created_by,
               question_type: row.question_type,
-              statement: row.statement,
+              statement: hydrated.statement,
               statement_html: row.statement_html,
-              explanation: row.explanation,
+              explanation: hydrated.explanation,
               language_id: row.language_id,
               difficulty_id: row.difficulty_id,
               marks: Number(row.marks) || 1,
@@ -383,9 +569,7 @@ export class QuestionService {
               options: mappedOptions,
               reviews: mappedReviews,
 
-              author_name: row.author_name || "System",
-              author_avatar: row.author_avatar || null,
-              author_role: role === "expert" && row.created_by === userId ? "You" : (row.author_role === "admin" ? "Admin" : "Expert"),
+              ...authorFields,
 
               language_name: row.language_name || "English",
               difficulty_name: row.difficulty_name || "Medium",
@@ -403,11 +587,11 @@ export class QuestionService {
               class_name: row.class_name,
               exam_category_id: row.exam_category_id,
               exam_category_name: row.exam_category_name,
-              media: mediaList.map((m: any) => ({
-                ...m,
-                file_size: m.file_size !== null && m.file_size !== undefined ? Number(m.file_size) : null,
-                public_url: mediaMap.get(m.id) || (isApproved ? m.public_url : null),
-              })),
+              media: hydrated.media,
+              statement_image_url: hydrated.statementImageUrl,
+              statement_image_media_id: hydrated.statementImageMediaId,
+              explanation_image_url: hydrated.explanationImageUrl,
+              explanation_image_media_id: hydrated.explanationImageMediaId,
               rejection_reason: row.rejection_reason || null,
               bucket_id: row.bucket_id || null,
               bucket_status: row.bucket_status || null,
@@ -522,6 +706,11 @@ export class QuestionService {
           some: { subject_id: params.filters.subject_id }
         };
       }
+      if ((params.filters as any)?.topic_id) {
+        where.question_topics = {
+          some: { topic_id: (params.filters as any).topic_id }
+        };
+      }
       if (params.filters?.exam_id) {
         where.question_exams = {
           some: { exam_id: params.filters.exam_id }
@@ -603,7 +792,6 @@ export class QuestionService {
                 users: {
                   select: {
                     id: true,
-                    email: true,
                     user_profiles: {
                       select: { display_name: true, first_name: true, last_name: true }
                     }
@@ -614,9 +802,12 @@ export class QuestionService {
             users: {
               select: {
                 id: true,
-                email: true,
                 user_profiles: {
                   select: { display_name: true, first_name: true, last_name: true, avatar_url: true }
+                },
+                user_roles: {
+                  orderBy: { is_primary: "desc" },
+                  include: { roles: { select: { code: true } } }
                 }
               }
             },
@@ -636,70 +827,28 @@ export class QuestionService {
           const subObj = q.question_subjects?.[0]?.subjects;
           const topicObj = q.question_topics?.[0]?.topics;
           const examObj = q.question_exams?.[0]?.exams;
-          const profile = Array.isArray(q.users?.user_profiles) ? q.users.user_profiles[0] : q.users?.user_profiles;
-          const authorName =
-            profile?.display_name ||
-            `${profile?.first_name || ""} ${profile?.last_name || ""}`.trim() ||
-            q.users?.email ||
-            "System";
+          const authorFields = buildQuestionAuthorContract({
+            createdBy: q.created_by,
+            profile: q.users?.user_profiles,
+            userRoles: q.users?.user_roles,
+            viewerUserId: userId,
+            viewerRole: role,
+          });
 
           const isAuthorizedForPrivate = role === "admin" || q.created_by === userId;
           const isApproved = q.status === "approved";
-
-          const mediaMap = new Map<string, string>();
-          if (Array.isArray(q.question_media)) {
-            for (const m of q.question_media) {
-              if (m.id) {
-                if (isApproved && m.public_url) {
-                  mediaMap.set(m.id, m.public_url);
-                } else if (isAuthorizedForPrivate && m.storage_key) {
-                  try {
-                    const signed = await StorageService.generateDownloadUrl({
-                      key: m.storage_key,
-                      isApproved: false,
-                      expiresInSeconds: 1800,
-                    });
-                    mediaMap.set(m.id, signed.downloadUrl);
-                  } catch {
-                    // Ignore signing errors
-                  }
-                }
-              }
-            }
-          }
-
-          const mappedOptions: QuestionOption[] = (q.question_options || []).map((o: any) => {
-            let optText = o.option_text;
-            let optImg = o.media_id ? (mediaMap.get(o.media_id) || null) : null;
-            if (optText && typeof optText === "string" && optText.trim().startsWith("{") && optText.trim().endsWith("}")) {
-              try {
-                const parsed = JSON.parse(optText.trim());
-                if (parsed.image) {
-                  optImg = optImg || parsed.image;
-                  optText = parsed.text || "";
-                }
-              } catch { }
-            }
-            return {
-              id: o.id,
-              question_id: o.question_id,
-              option_key: o.option_key,
-              option_text: optText,
-              option_html: o.option_html,
-              media_id: o.media_id,
-              is_correct: o.is_correct,
-              sort_order: o.sort_order,
-              option_image_url: optImg
-            };
+          const hydrated = await hydrateQuestionMediaPayload({
+            statement: q.statement,
+            explanation: q.explanation,
+            options: q.question_options || [],
+            mediaRows: q.question_media || [],
+            isApproved,
+            isAuthorizedForPrivate,
           });
+          const mappedOptions: QuestionOption[] = hydrated.options;
 
           const mappedReviews: QuestionReview[] = (q.question_reviews || []).map((r: any) => {
-            const revProf = Array.isArray(r.users?.user_profiles) ? r.users.user_profiles[0] : r.users?.user_profiles;
-            const revName =
-              revProf?.display_name ||
-              `${revProf?.first_name || ""} ${revProf?.last_name || ""}`.trim() ||
-              r.users?.email ||
-              "Moderator";
+            const revName = resolveProfileDisplayName(r.users?.user_profiles, "Moderator");
             return {
               id: r.id,
               question_id: r.question_id,
@@ -716,9 +865,9 @@ export class QuestionService {
             question_code: q.question_code,
             created_by: q.created_by,
             question_type: q.question_type,
-            statement: q.statement,
+            statement: hydrated.statement,
             statement_html: q.statement_html,
-            explanation: q.explanation,
+            explanation: hydrated.explanation,
             language_id: q.language_id,
             difficulty_id: q.difficulty_id,
             marks: Number(q.marks) || 1,
@@ -730,9 +879,7 @@ export class QuestionService {
             options: mappedOptions,
             reviews: mappedReviews,
 
-            author_name: authorName,
-            author_avatar: profile?.avatar_url,
-            author_role: role === "expert" && q.created_by === userId ? "You" : "Expert",
+            ...authorFields,
 
             language_name: q.languages?.name || "English",
             difficulty_name: q.difficulties?.name || "Medium",
@@ -750,11 +897,11 @@ export class QuestionService {
             class_name: q.classes?.name,
             exam_category_id: q.exam_category_id,
             exam_category_name: q.exam_categories?.name,
-            media: (q.question_media || []).map((m: any) => ({
-              ...m,
-              file_size: m.file_size !== null && m.file_size !== undefined ? Number(m.file_size) : null,
-              public_url: mediaMap.get(m.id) || (isApproved ? m.public_url : null),
-            })),
+            media: hydrated.media,
+            statement_image_url: hydrated.statementImageUrl,
+            statement_image_media_id: hydrated.statementImageMediaId,
+            explanation_image_url: hydrated.explanationImageUrl,
+            explanation_image_media_id: hydrated.explanationImageMediaId,
             rejection_reason: q.rejection_reason || null,
             bucket_id: q.bucket_id || null,
             bucket_status: q.mock_submission_buckets?.status || null,
@@ -830,7 +977,7 @@ export class QuestionService {
             include: {
               users: {
                 select: {
-                  email: true,
+                  id: true,
                   user_profiles: {
                     select: { display_name: true, first_name: true, last_name: true }
                   }
@@ -849,9 +996,13 @@ export class QuestionService {
           },
           users: {
             select: {
-              email: true,
+              id: true,
               user_profiles: {
                 select: { display_name: true, first_name: true, last_name: true, avatar_url: true }
+              },
+              user_roles: {
+                orderBy: { is_primary: "desc" },
+                include: { roles: { select: { code: true } } }
               }
             }
           }
@@ -891,46 +1042,34 @@ export class QuestionService {
       const isAuthorizedForPrivate = role === "admin" || q.created_by === userId;
       const isApproved = q.status === "approved";
 
-      const mediaMap = new Map<string, string>();
-      if (Array.isArray(q.question_media)) {
-        for (const m of q.question_media) {
-          if (m.id) {
-            if (isApproved && m.public_url) {
-              mediaMap.set(m.id, m.public_url);
-            } else if (isAuthorizedForPrivate && m.storage_key) {
-              try {
-                const signed = await StorageService.generateDownloadUrl({
-                  key: m.storage_key,
-                  isApproved: false,
-                  expiresInSeconds: 1800,
-                });
-                mediaMap.set(m.id, signed.downloadUrl);
-              } catch {
-                // Ignore signing errors
-              }
-            }
-          }
-        }
-      }
+      const hydrated = await hydrateQuestionMediaPayload({
+        statement: q.statement,
+        explanation: q.explanation,
+        options: q.question_options || [],
+        mediaRows: q.question_media || [],
+        isApproved,
+        isAuthorizedForPrivate,
+      });
 
       const subObj = q.question_subjects?.[0]?.subjects;
       const topicObj = q.question_topics?.[0]?.topics;
       const examObj = q.question_exams?.[0]?.exams;
-      const profile = Array.isArray(q.users?.user_profiles) ? q.users.user_profiles[0] : q.users?.user_profiles;
-      const authorName =
-        profile?.display_name ||
-        `${profile?.first_name || ""} ${profile?.last_name || ""}`.trim() ||
-        q.users?.email ||
-        "System";
+      const authorFields = buildQuestionAuthorContract({
+        createdBy: q.created_by,
+        profile: q.users?.user_profiles,
+        userRoles: q.users?.user_roles,
+        viewerUserId: userId,
+        viewerRole: role,
+      });
 
       const question: Question = {
         id: q.id,
         question_code: q.question_code,
         created_by: q.created_by,
         question_type: q.question_type,
-        statement: q.statement,
+        statement: hydrated.statement,
         statement_html: q.statement_html,
-        explanation: q.explanation,
+        explanation: hydrated.explanation,
         language_id: q.language_id,
         difficulty_id: q.difficulty_id,
         marks: Number(q.marks) || 1,
@@ -938,37 +1077,9 @@ export class QuestionService {
         status: q.status,
         created_at: q.created_at ? (typeof q.created_at.toISOString === "function" ? q.created_at.toISOString() : String(q.created_at)) : new Date().toISOString(),
         updated_at: q.updated_at ? (typeof q.updated_at.toISOString === "function" ? q.updated_at.toISOString() : String(q.updated_at)) : new Date().toISOString(),
-        options: (q.question_options || []).map((o: any) => {
-          let optText = o.option_text;
-          let optImg = o.media_id ? (mediaMap.get(o.media_id) || null) : null;
-          if (optText && typeof optText === "string" && optText.trim().startsWith("{") && optText.trim().endsWith("}")) {
-            try {
-              const parsed = JSON.parse(optText.trim());
-              if (parsed.image) {
-                optImg = optImg || parsed.image;
-                optText = parsed.text || "";
-              }
-            } catch { }
-          }
-          return {
-            id: o.id,
-            question_id: o.question_id,
-            option_key: o.option_key,
-            option_text: optText,
-            option_html: o.option_html,
-            media_id: o.media_id,
-            is_correct: o.is_correct,
-            sort_order: o.sort_order,
-            option_image_url: optImg
-          };
-        }),
+        options: hydrated.options,
         reviews: (q.question_reviews || []).map((r: any) => {
-          const revProf = Array.isArray(r.users?.user_profiles) ? r.users.user_profiles[0] : r.users?.user_profiles;
-          const revName =
-            revProf?.display_name ||
-            `${revProf?.first_name || ""} ${revProf?.last_name || ""}`.trim() ||
-            r.users?.email ||
-            "Moderator";
+          const revName = resolveProfileDisplayName(r.users?.user_profiles, "Moderator");
           return {
             id: r.id,
             question_id: r.question_id,
@@ -979,9 +1090,7 @@ export class QuestionService {
             created_at: r.created_at ? (typeof r.created_at.toISOString === "function" ? r.created_at.toISOString() : String(r.created_at)) : new Date().toISOString()
           };
         }),
-        author_name: authorName,
-        author_avatar: profile?.avatar_url,
-        author_role: role === "expert" && q.created_by === userId ? "You" : "Expert",
+        ...authorFields,
         language_name: q.languages?.name || "English",
         difficulty_name: q.difficulties?.name || "Medium",
         subject_id: subObj?.id,
@@ -996,12 +1105,11 @@ export class QuestionService {
         class_name: q.classes?.name,
         exam_category_id: q.exam_category_id,
         exam_category_name: q.exam_categories?.name,
-        media: (q.question_media || []).map((m: any) => ({
-          ...m,
-          file_size: m.file_size !== null && m.file_size !== undefined ? Number(m.file_size) : null,
-          created_at: m.created_at ? (typeof m.created_at.toISOString === "function" ? m.created_at.toISOString() : String(m.created_at)) : null,
-          public_url: mediaMap.get(m.id) || (isApproved ? m.public_url : null),
-        })),
+        media: hydrated.media,
+        statement_image_url: hydrated.statementImageUrl,
+        statement_image_media_id: hydrated.statementImageMediaId,
+        explanation_image_url: hydrated.explanationImageUrl,
+        explanation_image_media_id: hydrated.explanationImageMediaId,
         rejection_reason: q.rejection_reason || null,
         bucket_id: q.bucket_id || null,
         bucket_status: q.mock_submission_buckets?.status || null,
@@ -1040,7 +1148,7 @@ export class QuestionService {
         return QuestionService.metadataCache.data;
       }
 
-      const [boards, classes, exams, examCategories, subjects, topics, languages, difficulties, mocks] =
+      const [boards, classes, exams, examCategories, subjects, topics, languages, difficulties, mocks, mappings] =
         await Promise.all([
           prisma.boards.findMany({ where: { status: "active" as any }, orderBy: { name: "asc" } }),
           prisma.classes.findMany({ where: { status: "active" as any }, orderBy: { sort_order: "asc" } }),
@@ -1065,8 +1173,28 @@ export class QuestionService {
             },
             orderBy: { created_at: "desc" },
             take: 50
-          })
+          }),
+          QuestionService.loadTaxonomyHierarchyMappingsSafe(),
         ]);
+
+      const scopedLookup = buildScopedSubjectLookup(
+        mappings.classSubjects,
+        mappings.examCategorySubjects
+      );
+      const subjectNameById = new Map<string, string>(
+        (subjects || []).map((s: any) => [s.id, s.name])
+      );
+
+      const enrichedSubjects = (subjects || []).map((s: any) => ({
+        ...s,
+        class_ids: scopedLookup.classIdsBySubject.get(s.id) || [],
+        exam_category_ids: scopedLookup.categoryIdsBySubject.get(s.id) || [],
+      }));
+
+      const enrichedTopics = (topics || []).map((t: any) => ({
+        ...t,
+        subject_name: subjectNameById.get(t.subject_id) || undefined,
+      }));
 
       const result = {
         success: true,
@@ -1074,8 +1202,10 @@ export class QuestionService {
         classes: classes || [],
         exams: exams || [],
         examCategories: examCategories || [],
-        subjects: subjects || [],
-        topics: topics || [],
+        subjects: enrichedSubjects,
+        topics: enrichedTopics,
+        classSubjects: mappings.classSubjects,
+        examCategorySubjects: mappings.examCategorySubjects,
         languages: languages || [],
         difficulties: difficulties || [],
         mocks: mocks || []
@@ -1113,7 +1243,26 @@ export class QuestionService {
         : [];
       const expertUserIds = expertUserRoles.map(u => u.user_id);
 
-      const [total, approved, pending, draft, rejected, revisionRequested, suspended, expertPending] = await Promise.all([
+      const expertScopeWhere: any = isExpert
+        ? { is_active: true, created_by: userId }
+        : expertUserIds.length > 0
+          ? { is_active: true, created_by: { in: expertUserIds } }
+          : null;
+
+      const [
+        total,
+        approved,
+        pending,
+        draft,
+        rejected,
+        revisionRequested,
+        suspended,
+        expertPending,
+        expertTotal,
+        expertApproved,
+        expertRevisionRequested,
+        expertRejected,
+      ] = await Promise.all([
         prisma.questions.count({ where: whereBase }),
         prisma.questions.count({ where: { ...whereBase, status: "approved" as any } }),
         prisma.questions.count({ where: { ...whereBase, status: "pending_review" as any } }),
@@ -1126,13 +1275,21 @@ export class QuestionService {
             status: { in: ["suspended", "archived"] as any }
           }
         }),
-        prisma.questions.count({
-          where: {
-            is_active: true,
-            status: "pending_review" as any,
-            created_by: isExpert ? userId : { in: expertUserIds }
-          }
-        })
+        expertScopeWhere
+          ? prisma.questions.count({ where: { ...expertScopeWhere, status: "pending_review" as any } })
+          : Promise.resolve(0),
+        expertScopeWhere
+          ? prisma.questions.count({ where: expertScopeWhere })
+          : Promise.resolve(0),
+        expertScopeWhere
+          ? prisma.questions.count({ where: { ...expertScopeWhere, status: "approved" as any } })
+          : Promise.resolve(0),
+        expertScopeWhere
+          ? prisma.questions.count({ where: { ...expertScopeWhere, status: "revision_requested" as any } })
+          : Promise.resolve(0),
+        expertScopeWhere
+          ? prisma.questions.count({ where: { ...expertScopeWhere, status: "rejected" as any } })
+          : Promise.resolve(0),
       ]);
 
       return {
@@ -1146,6 +1303,13 @@ export class QuestionService {
           revision_requested: revisionRequested || 0,
           suspended: suspended || 0,
           expert_pending: expertPending || 0
+        },
+        expert_stats: {
+          total: expertTotal || 0,
+          pending_review: expertPending || 0,
+          approved: expertApproved || 0,
+          revision_requested: expertRevisionRequested || 0,
+          rejected: expertRejected || 0,
         }
       };
     } catch (err: any) {
@@ -1187,6 +1351,8 @@ export class QuestionService {
       session_datetime?: string | Date;
       question_image?: { url: string; storageKey: string; mimeType?: string; fileSize?: number } | string;
       explanation_image?: { url: string; storageKey: string; mimeType?: string; fileSize?: number } | string;
+      statement_image_media_id?: string | null;
+      explanation_image_media_id?: string | null;
       media_ids?: string[];
     }
   ) {
@@ -1205,23 +1371,27 @@ export class QuestionService {
         return { success: false, error: "Invalid difficulty level provided." };
       }
 
-      // Resolve exam and category relations safely
-      let resolvedExamId: string | null = null;
-      let resolvedExamCategoryId: string | null = null;
-
-      const categoryCandidateId = formData.exam_category_id || formData.exam_id;
-      if (categoryCandidateId) {
-        const cat = await prisma.exam_categories.findUnique({ where: { id: categoryCandidateId } });
-        if (cat) {
-          resolvedExamCategoryId = cat.id;
-          resolvedExamId = cat.exam_id;
-        } else {
-          const ex = await prisma.exams.findUnique({ where: { id: categoryCandidateId } });
-          if (ex) {
-            resolvedExamId = ex.id;
-          }
-        }
+      // Enforce Student (Class -> Subject -> Topic) & Aspirant (Exam Category -> Subject -> Topic) hierarchy
+      const taxonomyCheck = await QuestionService.validateTaxonomySelection({
+        audience: formData.audience,
+        classId: formData.class_id,
+        examCategoryId: formData.exam_category_id,
+        examId: formData.exam_id,
+        subjectId: formData.subject_id,
+        topicId: formData.topic_id,
+        isUpdate: false,
+      });
+      if (!taxonomyCheck.valid) {
+        return { success: false, error: taxonomyCheck.error || "Invalid taxonomy selection." };
       }
+
+      const validatedAudience = taxonomyCheck.audience;
+      const resolvedExamId: string | null =
+        validatedAudience === "aspirant" ? taxonomyCheck.resolvedExamId : null;
+      const resolvedExamCategoryId: string | null =
+        validatedAudience === "aspirant" ? taxonomyCheck.resolvedExamCategoryId : null;
+      const resolvedClassId: string | null =
+        validatedAudience === "student" ? (formData.class_id || null) : null;
 
       // Unified Expert Question Submission Workflow:
       // All Expert-authored questions (Quiz or Mock) strictly enter 'pending_review' in the centralized Expert Queue.
@@ -1239,13 +1409,25 @@ export class QuestionService {
       ]);
 
       const langCode = (lang?.code || "EN").toUpperCase();
-      const targetCode = formData.audience === "aspirant" ? "ASP" : "STU";
-      const catCode = resolvedExamId ? "EXM" : formData.class_id ? "CLS" : "GEN";
+      const targetCode = validatedAudience === "aspirant" ? "ASP" : "STU";
+      const catCode = resolvedExamId ? "EXM" : resolvedClassId ? "CLS" : "GEN";
       const subCode = (sub?.code || "GEN").toUpperCase().slice(0, 3);
       const rand5 = Math.floor(10000 + Math.random() * 90000);
       const questionCode = `${langCode}-${targetCode}-${catCode}-${subCode}-${rand5}`;
 
       // 2. Execute transaction via Prisma
+      const sanitizedStatement =
+        sanitizeSerializedContentForStorage(
+          formData.statement,
+          formData.statement_image_media_id
+        ) ?? formData.statement;
+      const sanitizedExplanation =
+        sanitizeSerializedContentForStorage(
+          formData.explanation || null,
+          formData.explanation_image_media_id
+        ) || null;
+      const mediaIdsToLink = extractMediaIdsFromSerializedQuestion(formData);
+
       const result = await prisma.$transaction(async (tx) => {
         // Insert question record
         const question = await tx.questions.create({
@@ -1253,18 +1435,18 @@ export class QuestionService {
             question_code: questionCode,
             created_by: userId,
             question_type: formData.question_type as any,
-            statement: formData.statement,
-            explanation: formData.explanation || null,
+            statement: sanitizedStatement,
+            explanation: sanitizedExplanation,
             language_id: formData.language_id,
             difficulty_id: formData.difficulty_id,
             marks: formData.marks || 1.0,
             negative_marks: formData.negative_marks || 0.0,
             status: initialStatus as any,
             is_active: true,
-            question_target: formData.audience || (formData.class_id ? "student" : "aspirant"),
+            question_target: validatedAudience,
             session_type: formData.session_type || "quiz",
-            class_id: formData.class_id || null,
-            exam_category_id: resolvedExamCategoryId || null,
+            class_id: resolvedClassId,
+            exam_category_id: resolvedExamCategoryId,
             bucket_id: assignedBucketId || null
           }
         });
@@ -1275,7 +1457,11 @@ export class QuestionService {
             data: formData.options.map((opt, idx) => ({
               question_id: question.id,
               option_key: opt.option_key || String.fromCharCode(65 + idx),
-              option_text: opt.option_text ? opt.option_text : (opt.option_image_url ? JSON.stringify({ text: "", image: opt.option_image_url }) : ""),
+              option_text: sanitizeOptionTextForStorage(
+                opt.option_text,
+                opt.option_image_url,
+                opt.media_id
+              ),
               is_correct: opt.is_correct || false,
               sort_order: opt.sort_order || idx + 1,
               media_id: opt.media_id || null,
@@ -1284,20 +1470,12 @@ export class QuestionService {
         }
 
         // Link any uploaded media assets to this newly created question
-        const mediaIdsToLink = new Set<string>();
-        if (Array.isArray(formData.media_ids)) {
-          formData.media_ids.forEach(id => id && mediaIdsToLink.add(id));
-        }
-        formData.options?.forEach(opt => {
-          if (opt.media_id) mediaIdsToLink.add(opt.media_id);
-        });
-
-        if (mediaIdsToLink.size > 0) {
+        if (mediaIdsToLink.length > 0) {
           await tx.question_media.updateMany({
-            where: {
-              id: { in: Array.from(mediaIdsToLink) },
-              created_by: userId,
-            },
+            where:
+              role === "admin"
+                ? { id: { in: mediaIdsToLink } }
+                : { id: { in: mediaIdsToLink }, created_by: userId },
             data: { question_id: question.id },
           });
         }
@@ -1448,7 +1626,10 @@ export class QuestionService {
       session_datetime?: string | Date;
       question_image?: { url: string; storageKey: string; mimeType?: string; fileSize?: number } | string;
       explanation_image?: { url: string; storageKey: string; mimeType?: string; fileSize?: number } | string;
+      statement_image_media_id?: string | null;
+      explanation_image_media_id?: string | null;
       media_ids?: string[];
+      sync_media?: boolean;
     }
   ) {
     try {
@@ -1465,6 +1646,12 @@ export class QuestionService {
           status: true,
           rejection_reason: true,
           bucket_id: true,
+          question_target: true,
+          class_id: true,
+          exam_category_id: true,
+          question_subjects: { select: { subject_id: true }, take: 1 },
+          question_topics: { select: { topic_id: true }, take: 1 },
+          question_exams: { select: { exam_id: true }, take: 1 },
           mock_submission_buckets: { select: { status: true, bucket_code: true } }
         }
       });
@@ -1495,6 +1682,82 @@ export class QuestionService {
         }
       }
 
+      // Enforce taxonomy hierarchy integrity whenever taxonomy fields are supplied or merged
+      const existingSubjectId = existingQ.question_subjects?.[0]?.subject_id || null;
+      const existingTopicId = existingQ.question_topics?.[0]?.topic_id || null;
+      const existingExamId = existingQ.question_exams?.[0]?.exam_id || null;
+
+      const targetAudience: "student" | "aspirant" =
+        formData.audience === "aspirant" || formData.audience === "student"
+          ? formData.audience
+          : (existingQ.question_target as any) === "aspirant"
+            ? "aspirant"
+            : "student";
+
+      const effectiveClassId =
+        targetAudience === "student"
+          ? formData.class_id !== undefined
+            ? formData.class_id || null
+            : existingQ.class_id || null
+          : null;
+
+      const rawExamCatCandidate =
+        formData.exam_category_id !== undefined
+          ? formData.exam_category_id || null
+          : formData.exam_id !== undefined
+            ? formData.exam_id || null
+            : existingQ.exam_category_id || null;
+
+      const effectiveExamIdCandidate =
+        targetAudience === "aspirant"
+          ? formData.exam_id !== undefined
+            ? formData.exam_id || null
+            : existingExamId
+          : null;
+
+      const effectiveSubjectId =
+        formData.subject_id !== undefined ? formData.subject_id || null : existingSubjectId;
+      const effectiveTopicId =
+        formData.topic_id !== undefined ? formData.topic_id || null : existingTopicId;
+
+      const hasTaxonomyTouch =
+        formData.audience !== undefined ||
+        formData.class_id !== undefined ||
+        formData.exam_category_id !== undefined ||
+        formData.exam_id !== undefined ||
+        formData.subject_id !== undefined ||
+        formData.topic_id !== undefined;
+
+      let validatedExamId = effectiveExamIdCandidate;
+      let validatedExamCategoryId = targetAudience === "aspirant" ? rawExamCatCandidate : null;
+
+      if (hasTaxonomyTouch) {
+        const unchangedLegacySubjectPair =
+          targetAudience === (existingQ.question_target || "student") &&
+          (effectiveClassId || "") === (existingQ.class_id || "") &&
+          (rawExamCatCandidate || "") === (existingQ.exam_category_id || "") &&
+          (effectiveSubjectId || "") === (existingSubjectId || "");
+
+        const taxValidation = await QuestionService.validateTaxonomySelection({
+          audience: targetAudience,
+          classId: targetAudience === "student" ? effectiveClassId : null,
+          examCategoryId: targetAudience === "aspirant" ? rawExamCatCandidate : null,
+          examId: targetAudience === "aspirant" ? effectiveExamIdCandidate : null,
+          subjectId: effectiveSubjectId,
+          topicId: effectiveTopicId,
+          isUpdate: true,
+          unchangedLegacySubjectPair,
+        });
+
+        if (!taxValidation.valid) {
+          return { success: false, error: taxValidation.error || "Invalid taxonomy hierarchy." };
+        }
+        validatedExamCategoryId =
+          targetAudience === "aspirant" ? taxValidation.resolvedExamCategoryId : null;
+        validatedExamId =
+          targetAudience === "aspirant" ? taxValidation.resolvedExamId : null;
+      }
+
       // Next status logic:
       // Admins: approved
       // Expert Mock Bucket question: draft (ready for submission)
@@ -1508,15 +1771,38 @@ export class QuestionService {
         nextStatus = "pending_review";
       }
 
-      // Track potential old media keys for safe post-commit cleanup
-      let oldMediaKeys: string[] = [];
-      if (formData.question_image) {
-        const oldMedia = await prisma.question_media.findMany({
-          where: { question_id: questionId },
-          select: { storage_key: true }
-        });
-        oldMediaKeys = oldMedia.map(m => m.storage_key).filter(Boolean);
-      }
+      // Gather current attached media before transaction so replaced/removed items are only
+      // removed inside the commit transaction and R2 cleanup runs strictly post-commit.
+      const existingMedia = await prisma.question_media.findMany({
+        where: { question_id: questionId },
+        select: { id: true, storage_key: true },
+      });
+
+      const shouldSyncMedia =
+        formData.sync_media === true ||
+        Array.isArray(formData.media_ids) ||
+        Boolean(formData.question_image);
+      const mediaIdsToLink = extractMediaIdsFromSerializedQuestion(formData);
+      const keepMediaIdSet = new Set(mediaIdsToLink);
+      const removedMedia = shouldSyncMedia
+        ? existingMedia.filter((m) => !keepMediaIdSet.has(m.id))
+        : [];
+      const oldMediaKeys = removedMedia.map((m) => m.storage_key).filter(Boolean);
+
+      const sanitizedStatement =
+        formData.statement !== undefined
+          ? sanitizeSerializedContentForStorage(
+              formData.statement,
+              formData.statement_image_media_id
+            )
+          : undefined;
+      const sanitizedExplanation =
+        formData.explanation !== undefined
+          ? sanitizeSerializedContentForStorage(
+              formData.explanation,
+              formData.explanation_image_media_id
+            )
+          : undefined;
 
       await prisma.$transaction(async (tx) => {
         // 1. Update questions table
@@ -1524,18 +1810,18 @@ export class QuestionService {
           where: { id: questionId },
           data: {
             question_type: formData.question_type ? (formData.question_type as any) : undefined,
-            statement: formData.statement !== undefined ? formData.statement : undefined,
-            explanation: formData.explanation !== undefined ? formData.explanation : undefined,
+            statement: sanitizedStatement,
+            explanation: sanitizedExplanation,
             language_id: formData.language_id || undefined,
             difficulty_id: formData.difficulty_id || undefined,
             marks: formData.marks !== undefined ? formData.marks : undefined,
             negative_marks: formData.negative_marks !== undefined ? formData.negative_marks : undefined,
             status: nextStatus as any,
             rejection_reason: role === "admin" ? undefined : null, // clear rejection reason on resubmission
-            question_target: formData.audience || undefined,
+            question_target: hasTaxonomyTouch ? targetAudience : undefined,
             session_type: formData.session_type || undefined,
-            class_id: formData.class_id !== undefined ? formData.class_id : undefined,
-            exam_category_id: formData.exam_category_id !== undefined ? formData.exam_category_id : undefined,
+            class_id: hasTaxonomyTouch ? (targetAudience === "student" ? effectiveClassId : null) : undefined,
+            exam_category_id: hasTaxonomyTouch ? (targetAudience === "aspirant" ? validatedExamCategoryId : null) : undefined,
             updated_at: new Date()
           }
         });
@@ -1547,7 +1833,11 @@ export class QuestionService {
             data: formData.options.map((opt, idx) => ({
               question_id: questionId,
               option_key: opt.option_key || String.fromCharCode(65 + idx),
-              option_text: opt.option_text ? opt.option_text : (opt.option_image_url ? JSON.stringify({ text: "", image: opt.option_image_url }) : ""),
+              option_text: sanitizeOptionTextForStorage(
+                opt.option_text,
+                opt.option_image_url,
+                opt.media_id
+              ),
               is_correct: opt.is_correct || false,
               sort_order: opt.sort_order || idx + 1,
               media_id: opt.media_id || null,
@@ -1555,22 +1845,27 @@ export class QuestionService {
           });
         }
 
-        // Link any newly uploaded media assets
-        const mediaIdsToLink = new Set<string>();
-        if (Array.isArray(formData.media_ids)) {
-          formData.media_ids.forEach(id => id && mediaIdsToLink.add(id));
-        }
-        formData.options?.forEach(opt => {
-          if (opt.media_id) mediaIdsToLink.add(opt.media_id);
-        });
-
-        if (mediaIdsToLink.size > 0) {
+        // Link any newly uploaded/kept media assets
+        if (mediaIdsToLink.length > 0) {
           await tx.question_media.updateMany({
-            where: {
-              id: { in: Array.from(mediaIdsToLink) },
-              created_by: userId,
-            },
+            where:
+              role === "admin"
+                ? { id: { in: mediaIdsToLink } }
+                : {
+                    id: { in: mediaIdsToLink },
+                    OR: [{ created_by: userId }, { question_id: questionId }],
+                  },
             data: { question_id: questionId },
+          });
+        }
+
+        // Remove detached/replaced question_media rows inside transaction after new links succeed
+        if (shouldSyncMedia && removedMedia.length > 0) {
+          await tx.question_media.deleteMany({
+            where: {
+              id: { in: removedMedia.map((m) => m.id) },
+              question_id: questionId,
+            },
           });
         }
 
@@ -1593,38 +1888,31 @@ export class QuestionService {
           }
         }
 
-        if (formData.exam_id !== undefined || formData.exam_category_id !== undefined) {
+        if (hasTaxonomyTouch && (targetAudience === "student" || formData.exam_id !== undefined || formData.exam_category_id !== undefined)) {
           await tx.question_exams.deleteMany({ where: { question_id: questionId } });
-          const candidate = formData.exam_category_id || formData.exam_id;
-          if (candidate) {
-            const cat = await prisma.exam_categories.findUnique({ where: { id: candidate } });
-            const targetExamId = cat ? cat.exam_id : candidate;
+          if (targetAudience === "aspirant" && validatedExamId) {
             await tx.question_exams.create({
-              data: { question_id: questionId, exam_id: targetExamId }
+              data: { question_id: questionId, exam_id: validatedExamId }
             });
-            if (cat) {
-              await tx.questions.update({
-                where: { id: questionId },
-                data: { exam_category_id: cat.id }
-              });
-            }
           }
         }
 
-        // 4. Update media if provided
-        if (formData.question_image) {
-          await tx.question_media.deleteMany({ where: { question_id: questionId } });
+        // 4. Legacy fallback: attach direct question_image object if provided without media_ids
+        if (formData.question_image && mediaIdsToLink.length === 0) {
           const imgObj =
             typeof formData.question_image === "string"
-              ? { url: formData.question_image, storageKey: `questions/${questionId}` }
+              ? { url: formData.question_image, storageKey: `questions/statement/${questionId}` }
               : formData.question_image;
 
           await tx.question_media.create({
             data: {
               question_id: questionId,
               media_type: "image",
-              storage_key: imgObj.storageKey || `questions/${questionId}`,
-              public_url: nextStatus === "approved" ? imgObj.url : null,
+              storage_key: imgObj.storageKey || `questions/statement/${questionId}`,
+              public_url:
+                nextStatus === "approved" && StorageService.isDurablePublicUrl(imgObj.url)
+                  ? imgObj.url
+                  : null,
               mime_type: imgObj.mimeType || "image/png",
               file_size: BigInt(imgObj.fileSize || 2048),
               created_by: userId
@@ -1906,7 +2194,8 @@ export class QuestionService {
     user: { userId: string; role: string },
     name: string,
     code: string,
-    description: string = ""
+    description: string = "",
+    options?: { classIds?: string[]; examCategoryIds?: string[] }
   ) {
     try {
       const { userId, role } = user;
@@ -1914,26 +2203,225 @@ export class QuestionService {
         return { success: false, error: "Unauthorized. Admin privileges required." };
       }
 
-      const existing = await prisma.subjects.findUnique({
-        where: { code: code.toLowerCase() }
-      });
-      if (existing) {
-        return { success: false, error: `Subject code '${code}' already exists.` };
+      const cleanName = String(name || "").trim();
+      const cleanCode = normalizeTaxonomyCode(code || "");
+      if (!cleanName || !cleanCode) {
+        return { success: false, error: "Subject name and code are required." };
       }
 
-      const subject = await prisma.subjects.create({
-        data: {
-          name,
-          code: code.toLowerCase(),
-          description,
-          status: "active" as any
+      const classIds = sanitizeIdList(options?.classIds);
+      const examCategoryIds = sanitizeIdList(options?.examCategoryIds);
+
+      const existing = await prisma.subjects.findUnique({
+        where: { code: cleanCode }
+      });
+      if (existing) {
+        return { success: false, error: `Subject code '${cleanCode}' already exists.` };
+      }
+
+      if (classIds.length > 0) {
+        const foundClasses = await prisma.classes.count({
+          where: { id: { in: classIds }, status: "active" as any }
+        });
+        if (foundClasses !== classIds.length) {
+          return { success: false, error: "One or more selected Classes are invalid or inactive." };
         }
+      }
+
+      if (examCategoryIds.length > 0) {
+        const foundCategories = await prisma.exam_categories.count({
+          where: { id: { in: examCategoryIds }, status: "active" as any }
+        });
+        if (foundCategories !== examCategoryIds.length) {
+          return { success: false, error: "One or more selected Exam Categories are invalid or inactive." };
+        }
+      }
+
+      const subject = await prisma.$transaction(async (tx) => {
+        const created = await tx.subjects.create({
+          data: {
+            name: cleanName,
+            code: cleanCode,
+            description: description?.trim() || "",
+            status: "active" as any
+          }
+        });
+
+        if (classIds.length > 0) {
+          await tx.class_subjects.createMany({
+            data: classIds.map((classId, idx) => ({
+              class_id: classId,
+              subject_id: created.id,
+              sort_order: idx,
+            })),
+            skipDuplicates: true,
+          });
+        }
+
+        if (examCategoryIds.length > 0) {
+          await tx.exam_category_subjects.createMany({
+            data: examCategoryIds.map((examCategoryId, idx) => ({
+              exam_category_id: examCategoryId,
+              subject_id: created.id,
+              sort_order: idx,
+            })),
+            skipDuplicates: true,
+          });
+        }
+
+        return created;
       });
 
       QuestionService.invalidateMetadataCache();
-      return { success: true, subject };
+      return {
+        success: true,
+        subject: {
+          ...subject,
+          class_ids: classIds,
+          exam_category_ids: examCategoryIds,
+        }
+      };
     } catch (err: any) {
       return { success: false, error: err.message || "Failed to create subject." };
+    }
+  }
+
+  static async updateSubject(
+    user: { userId: string; role: string },
+    id: string,
+    name: string,
+    code: string,
+    description?: string,
+    options?: { classIds?: string[]; examCategoryIds?: string[] }
+  ) {
+    try {
+      const { userId, role } = user;
+      if (!userId || role !== "admin") {
+        return { success: false, error: "Unauthorized. Admin privileges required." };
+      }
+
+      const existingSubject = await prisma.subjects.findUnique({ where: { id } });
+      if (!existingSubject) {
+        return { success: false, error: "Subject not found." };
+      }
+
+      const cleanName = String(name || "").trim();
+      const cleanCode = normalizeTaxonomyCode(code || "");
+      if (!cleanName || !cleanCode) {
+        return { success: false, error: "Subject name and code are required." };
+      }
+
+      const duplicate = await prisma.subjects.findFirst({
+        where: { code: cleanCode, NOT: { id } }
+      });
+      if (duplicate) {
+        return { success: false, error: `Subject code '${cleanCode}' is already in use by another subject.` };
+      }
+
+      const shouldSyncClasses = options?.classIds !== undefined;
+      const shouldSyncCategories = options?.examCategoryIds !== undefined;
+      const classIds = shouldSyncClasses ? sanitizeIdList(options?.classIds) : undefined;
+      const examCategoryIds = shouldSyncCategories ? sanitizeIdList(options?.examCategoryIds) : undefined;
+
+      if (classIds && classIds.length > 0) {
+        const foundClasses = await prisma.classes.count({
+          where: { id: { in: classIds }, status: "active" as any }
+        });
+        if (foundClasses !== classIds.length) {
+          return { success: false, error: "One or more selected Classes are invalid or inactive." };
+        }
+      }
+
+      if (examCategoryIds && examCategoryIds.length > 0) {
+        const foundCategories = await prisma.exam_categories.count({
+          where: { id: { in: examCategoryIds }, status: "active" as any }
+        });
+        if (foundCategories !== examCategoryIds.length) {
+          return { success: false, error: "One or more selected Exam Categories are invalid or inactive." };
+        }
+      }
+
+      const updated = await prisma.$transaction(async (tx) => {
+        const sub = await tx.subjects.update({
+          where: { id },
+          data: {
+            name: cleanName,
+            code: cleanCode,
+            description: description !== undefined ? description.trim() : existingSubject.description,
+            updated_at: new Date(),
+          }
+        });
+
+        if (shouldSyncClasses && classIds) {
+          await tx.class_subjects.deleteMany({ where: { subject_id: id } });
+          if (classIds.length > 0) {
+            await tx.class_subjects.createMany({
+              data: classIds.map((classId, idx) => ({
+                class_id: classId,
+                subject_id: id,
+                sort_order: idx,
+              })),
+              skipDuplicates: true,
+            });
+          }
+        }
+
+        if (shouldSyncCategories && examCategoryIds) {
+          await tx.exam_category_subjects.deleteMany({ where: { subject_id: id } });
+          if (examCategoryIds.length > 0) {
+            await tx.exam_category_subjects.createMany({
+              data: examCategoryIds.map((examCategoryId, idx) => ({
+                exam_category_id: examCategoryId,
+                subject_id: id,
+                sort_order: idx,
+              })),
+              skipDuplicates: true,
+            });
+          }
+        }
+
+        return sub;
+      });
+
+      QuestionService.invalidateMetadataCache();
+      return { success: true, subject: updated };
+    } catch (err: any) {
+      return { success: false, error: err.message || "Failed to update subject." };
+    }
+  }
+
+  static async deleteSubject(user: { userId: string; role: string }, id: string) {
+    try {
+      const { userId, role } = user;
+      if (!userId || role !== "admin") {
+        return { success: false, error: "Unauthorized. Admin privileges required." };
+      }
+
+      const [qCount, tCount, mCount, libCount, expCount] = await Promise.all([
+        prisma.question_subjects.count({ where: { subject_id: id } }),
+        prisma.topics.count({ where: { subject_id: id, status: "active" as any } }),
+        prisma.mocks.count({ where: { subject_id: id } }),
+        prisma.library_resources.count({ where: { subject_id: id } }),
+        prisma.expert_profiles.count({ where: { specialization_subject_id: id } }),
+      ]);
+
+      if (qCount > 0 || tCount > 0 || mCount > 0 || libCount > 0 || expCount > 0) {
+        await prisma.subjects.update({
+          where: { id },
+          data: { status: "inactive" as any, updated_at: new Date() }
+        });
+        QuestionService.invalidateMetadataCache();
+        return {
+          success: true,
+          message: `Subject deactivated safely. (${qCount} questions, ${tCount} topics, ${mCount} mocks preserved).`
+        };
+      }
+
+      await prisma.subjects.delete({ where: { id } });
+      QuestionService.invalidateMetadataCache();
+      return { success: true, message: "Subject deleted successfully." };
+    } catch (err: any) {
+      return { success: false, error: err.message || "Failed to delete subject." };
     }
   }
 
@@ -1949,19 +2437,147 @@ export class QuestionService {
         return { success: false, error: "Unauthorized. Admin privileges required." };
       }
 
+      const cleanName = String(name || "").trim();
+      const cleanSubjectId = String(subjectId || "").trim();
+      if (!cleanName || !cleanSubjectId) {
+        return { success: false, error: "Topic name and parent Subject are required." };
+      }
+
+      const subjectExists = await prisma.subjects.findFirst({
+        where: { id: cleanSubjectId, status: "active" as any },
+        select: { id: true, name: true }
+      });
+      if (!subjectExists) {
+        return { success: false, error: "Selected parent Subject does not exist or is inactive." };
+      }
+
+      const duplicate = await prisma.topics.findFirst({
+        where: {
+          subject_id: cleanSubjectId,
+          status: "active" as any,
+          name: { equals: cleanName, mode: "insensitive" }
+        }
+      });
+      if (duplicate) {
+        return {
+          success: false,
+          error: `Topic '${cleanName}' already exists under ${subjectExists.name}.`
+        };
+      }
+
       const topic = await prisma.topics.create({
         data: {
-          name,
-          subject_id: subjectId,
-          description,
+          name: cleanName,
+          subject_id: cleanSubjectId,
+          description: description?.trim() || "",
           status: "active" as any
         }
       });
 
       QuestionService.invalidateMetadataCache();
-      return { success: true, topic };
+      return {
+        success: true,
+        topic: { ...topic, subject_name: subjectExists.name }
+      };
     } catch (err: any) {
       return { success: false, error: err.message || "Failed to create topic." };
+    }
+  }
+
+  static async updateTopic(
+    user: { userId: string; role: string },
+    id: string,
+    name: string,
+    subjectId: string,
+    description?: string
+  ) {
+    try {
+      const { userId, role } = user;
+      if (!userId || role !== "admin") {
+        return { success: false, error: "Unauthorized. Admin privileges required." };
+      }
+
+      const existingTopic = await prisma.topics.findUnique({ where: { id } });
+      if (!existingTopic) {
+        return { success: false, error: "Topic not found." };
+      }
+
+      const cleanName = String(name || "").trim();
+      const cleanSubjectId = String(subjectId || existingTopic.subject_id || "").trim();
+      if (!cleanName || !cleanSubjectId) {
+        return { success: false, error: "Topic name and parent Subject are required." };
+      }
+
+      const subjectExists = await prisma.subjects.findFirst({
+        where: { id: cleanSubjectId, status: "active" as any },
+        select: { id: true, name: true }
+      });
+      if (!subjectExists) {
+        return { success: false, error: "Selected parent Subject does not exist or is inactive." };
+      }
+
+      const duplicate = await prisma.topics.findFirst({
+        where: {
+          subject_id: cleanSubjectId,
+          status: "active" as any,
+          name: { equals: cleanName, mode: "insensitive" },
+          NOT: { id }
+        }
+      });
+      if (duplicate) {
+        return {
+          success: false,
+          error: `Topic '${cleanName}' already exists under ${subjectExists.name}.`
+        };
+      }
+
+      const updated = await prisma.topics.update({
+        where: { id },
+        data: {
+          name: cleanName,
+          subject_id: cleanSubjectId,
+          description: description !== undefined ? description.trim() : existingTopic.description,
+          updated_at: new Date(),
+        }
+      });
+
+      QuestionService.invalidateMetadataCache();
+      return { success: true, topic: { ...updated, subject_name: subjectExists.name } };
+    } catch (err: any) {
+      return { success: false, error: err.message || "Failed to update topic." };
+    }
+  }
+
+  static async deleteTopic(user: { userId: string; role: string }, id: string) {
+    try {
+      const { userId, role } = user;
+      if (!userId || role !== "admin") {
+        return { success: false, error: "Unauthorized. Admin privileges required." };
+      }
+
+      const [qCount, childCount, libCount] = await Promise.all([
+        prisma.question_topics.count({ where: { topic_id: id } }),
+        prisma.topics.count({ where: { parent_id: id, status: "active" as any } }),
+        prisma.library_resources.count({ where: { topic_id: id } }),
+      ]);
+
+      if (qCount > 0 || childCount > 0 || libCount > 0) {
+        await prisma.topics.update({
+          where: { id },
+          data: { status: "inactive" as any, updated_at: new Date() }
+        });
+        QuestionService.invalidateMetadataCache();
+        return {
+          success: true,
+          message: `Topic deactivated safely. (${qCount} questions, ${childCount} sub-topics preserved).`
+        };
+      }
+
+      await prisma.topics.delete({ where: { id } });
+      QuestionService.invalidateMetadataCache();
+      return { success: true, message: "Topic deleted successfully." };
+    } catch (err: any) {
+      return { success: false, error: err.message || "Failed to delete topic." };
     }
   }
 
@@ -2033,11 +2649,14 @@ export class QuestionService {
         return { success: false, error: "Unauthorized. Admin privileges required." };
       }
 
-      // Check if questions are linked to this class
-      const qCount = await prisma.questions.count({ where: { class_id: id } });
-      const pCount = await prisma.student_profiles.count({ where: { class_id: id } });
+      // Check if questions, student profiles, or mocks are linked to this class
+      const [qCount, pCount, mCount] = await Promise.all([
+        prisma.questions.count({ where: { class_id: id } }),
+        prisma.student_profiles.count({ where: { class_id: id } }),
+        prisma.mocks.count({ where: { class_id: id } }),
+      ]);
 
-      if (qCount > 0 || pCount > 0) {
+      if (qCount > 0 || pCount > 0 || mCount > 0) {
         // Safe deactivation / archive to prevent destructive deletion of academic history
         await prisma.classes.update({
           where: { id },
@@ -2046,7 +2665,7 @@ export class QuestionService {
         QuestionService.invalidateMetadataCache();
         return {
           success: true,
-          message: `Class deactivated successfully. (${qCount} questions and ${pCount} profiles preserved).`
+          message: `Class deactivated successfully. (${qCount} questions, ${pCount} profiles, ${mCount} mocks preserved).`
         };
       }
 
@@ -2149,8 +2768,11 @@ export class QuestionService {
         return { success: false, error: "Unauthorized. Admin privileges required." };
       }
 
-      const qCount = await prisma.questions.count({ where: { exam_category_id: id } });
-      if (qCount > 0) {
+      const [qCount, mCount] = await Promise.all([
+        prisma.questions.count({ where: { exam_category_id: id } }),
+        prisma.mocks.count({ where: { exam_category_id: id } }),
+      ]);
+      if (qCount > 0 || mCount > 0) {
         // Safe deactivation
         await prisma.exam_categories.update({
           where: { id },
@@ -2159,7 +2781,7 @@ export class QuestionService {
         QuestionService.invalidateMetadataCache();
         return {
           success: true,
-          message: `Category deactivated successfully. (${qCount} questions preserved).`
+          message: `Category deactivated successfully. (${qCount} questions and ${mCount} mocks preserved).`
         };
       }
 
@@ -2199,14 +2821,18 @@ export class QuestionService {
       }
 
       // 1. Fetch lookups for fast in-memory taxonomy resolution
-      const [languages, difficulties, classes, exams, examCategories, subjects] = await Promise.all([
+      const [languages, difficulties, classes, exams, examCategories, subjects, topics, mappings] = await Promise.all([
         prisma.languages.findMany({ select: { id: true, name: true, code: true } }),
         prisma.difficulties.findMany({ select: { id: true, name: true, code: true } }),
-        prisma.classes.findMany({ select: { id: true, name: true, code: true } }),
-        prisma.exams.findMany({ select: { id: true, name: true, code: true } }),
-        prisma.exam_categories.findMany({ select: { id: true, name: true, code: true, exam_id: true } }),
-        prisma.subjects.findMany({ select: { id: true, name: true, code: true } }),
+        prisma.classes.findMany({ where: { status: "active" as any }, select: { id: true, name: true, code: true } }),
+        prisma.exams.findMany({ where: { status: "active" as any }, select: { id: true, name: true, code: true } }),
+        prisma.exam_categories.findMany({ where: { status: "active" as any }, select: { id: true, name: true, code: true, exam_id: true } }),
+        prisma.subjects.findMany({ where: { status: "active" as any }, select: { id: true, name: true, code: true } }),
+        prisma.topics.findMany({ where: { status: "active" as any }, select: { id: true, name: true, subject_id: true } }),
+        QuestionService.loadTaxonomyHierarchyMappingsSafe(),
       ]);
+
+      const scopedLookup = buildScopedSubjectLookup(mappings.classSubjects, mappings.examCategorySubjects);
 
       const defaultLang = languages.find(l => l.code?.toLowerCase() === "en") || languages[0];
       const defaultDiff = difficulties.find(d => d.code?.toLowerCase() === "medium") || difficulties[0];
@@ -2459,19 +3085,95 @@ export class QuestionService {
             const matchedDiff = difficulties.find(d => d.id === diffVal || d.code?.toLowerCase() === diffVal || d.name?.toLowerCase() === diffVal) || defaultDiff;
 
             const classVal = String(item.class_id || item.class_name || item.class || "").toLowerCase().trim();
-            const matchedClass = classes.find(c => c.id === classVal || c.name?.toLowerCase() === classVal || c.code?.toLowerCase() === classVal || c.name?.toLowerCase() === `class ${classVal}`);
+            const matchedClass = classVal
+              ? classes.find(c => c.id.toLowerCase() === classVal || c.name?.toLowerCase() === classVal || c.code?.toLowerCase() === classVal || c.name?.toLowerCase() === `class ${classVal}`)
+              : undefined;
+
+            const catVal = String(item.exam_category_id || item.exam_category_name || item.exam_category || item.exam_id || "").toLowerCase().trim();
+            const matchedCat = catVal
+              ? examCategories.find(ec => ec.id.toLowerCase() === catVal || ec.name?.toLowerCase() === catVal || ec.code?.toLowerCase() === catVal)
+              : undefined;
 
             const examVal = String(item.exam_id || item.exam_name || item.exam || "").toLowerCase().trim();
-            const matchedExam = exams.find(e => e.id === examVal || e.name?.toLowerCase() === examVal || e.code?.toLowerCase() === examVal);
-
-            const catVal = String(item.exam_category_id || item.exam_category_name || item.exam_category || "").toLowerCase().trim();
-            const matchedCat = examCategories.find(ec => ec.id === catVal || ec.name?.toLowerCase() === catVal || ec.code?.toLowerCase() === catVal);
+            const matchedExam = matchedCat
+              ? exams.find(e => e.id === matchedCat.exam_id)
+              : examVal
+                ? exams.find(e => e.id.toLowerCase() === examVal || e.name?.toLowerCase() === examVal || e.code?.toLowerCase() === examVal)
+                : undefined;
 
             const subVal = String(item.subject_id || item.subject_name || item.subject || "").toLowerCase().trim();
-            const matchedSub = subjects.find(s => s.id === subVal || s.name?.toLowerCase() === subVal || s.code?.toLowerCase() === subVal);
+            const matchedSub = subVal
+              ? subjects.find(s => s.id.toLowerCase() === subVal || s.name?.toLowerCase() === subVal || s.code?.toLowerCase() === subVal)
+              : undefined;
+
+            const topVal = String(item.topic_id || item.topic_name || item.topic || "").toLowerCase().trim();
+            const matchedTopic = topVal
+              ? topics.find(t =>
+                  t.id.toLowerCase() === topVal ||
+                  (matchedSub ? t.subject_id === matchedSub.id && t.name?.toLowerCase() === topVal : t.name?.toLowerCase() === topVal)
+                )
+              : undefined;
+
+            // Validate hierarchical relationships before inserting
+            const inferredBulkAudience =
+              item.audience === "aspirant" || item.audience === "student"
+                ? item.audience
+                : (matchedCat || matchedExam)
+                  ? "aspirant"
+                  : "student";
+
+            const mappedSubjectsForParent =
+              inferredBulkAudience === "student"
+                ? matchedClass
+                  ? Array.from(scopedLookup.subjectIdsByClass.get(matchedClass.id) || [])
+                  : []
+                : matchedCat
+                  ? Array.from(scopedLookup.subjectIdsByCategory.get(matchedCat.id) || [])
+                  : [];
+
+            const subjectHasAnyMappings = Boolean(
+              matchedSub &&
+                mappings.mappingsAvailable &&
+                ((scopedLookup.classIdsBySubject.get(matchedSub.id)?.length || 0) > 0 ||
+                  (scopedLookup.categoryIdsBySubject.get(matchedSub.id)?.length || 0) > 0)
+            );
+
+            // Preserve bulk upload convenience when no class/category string was provided in legacy CSV unless audience track conflict exists
+            const bulkHasExplicitTrackParent = Boolean(classVal || catVal || examVal);
+            const bulkValidation = bulkHasExplicitTrackParent || topVal || subVal
+              ? validateQuestionTaxonomyHierarchy(
+                  {
+                    audience: item.audience || (bulkHasExplicitTrackParent ? inferredBulkAudience : undefined),
+                    classId: matchedClass?.id || (classVal ? "__invalid__" : null),
+                    examCategoryId: matchedCat?.id || null,
+                    examId: matchedExam?.id || (!matchedCat && examVal ? "__invalid__" : null),
+                    subjectId: matchedSub?.id || (subVal ? "__invalid__" : null),
+                    topicId: matchedTopic?.id || (topVal ? "__invalid__" : null),
+                    isUpdate: !bulkHasExplicitTrackParent,
+                  },
+                  {
+                    classExists: Boolean(matchedClass),
+                    examCategoryExists: Boolean(matchedCat),
+                    examExists: Boolean(matchedExam),
+                    subjectExists: Boolean(matchedSub),
+                    topicRecord: matchedTopic || null,
+                    mappedSubjectIdsForParent: mappedSubjectsForParent,
+                    subjectHasAnyMappings,
+                  }
+                )
+              : { valid: true as const, audience: inferredBulkAudience, error: undefined };
+
+            if (!bulkValidation.valid) {
+              errors.push({
+                index: originalIndex,
+                statement,
+                error: bulkValidation.error || "Invalid taxonomy mapping for bulk question."
+              });
+              continue;
+            }
 
             const langCode = (matchedLang?.code || "EN").toUpperCase();
-            const targetCode = item.audience === "aspirant" || matchedExam ? "ASP" : "STU";
+            const targetCode = inferredBulkAudience === "aspirant" ? "ASP" : "STU";
             const catCode = matchedExam ? "EXM" : matchedClass ? "CLS" : "GEN";
             const subCode = (matchedSub?.code || "GEN").toUpperCase().slice(0, 3);
             const rand5 = Math.floor(10000 + Math.random() * 90000);
@@ -2492,8 +3194,14 @@ export class QuestionService {
                 question_code: questionCode,
                 created_by: userId,
                 question_type: qType as any,
-                statement,
-                explanation: item.explanation ? String(item.explanation).trim() : null,
+                statement:
+                  sanitizeSerializedContentForStorage(statement, item.image_media_id) ?? statement,
+                explanation: item.explanation
+                  ? sanitizeSerializedContentForStorage(
+                      String(item.explanation).trim(),
+                      item.explanation_image_media_id
+                    ) || null
+                  : null,
                 language_id: matchedLang.id,
                 difficulty_id: matchedDiff.id,
                 marks,
@@ -2511,9 +3219,11 @@ export class QuestionService {
               data: rawOptions.map(opt => ({
                 question_id: q.id,
                 option_key: opt.option_key,
-                option_text: opt.option_text
-                  ? String(opt.option_text).trim()
-                  : (opt.option_image_url ? JSON.stringify({ text: "", image: opt.option_image_url }) : ""),
+                option_text: sanitizeOptionTextForStorage(
+                  opt.option_text ? String(opt.option_text).trim() : "",
+                  opt.option_image_url,
+                  opt.media_id
+                ),
                 is_correct: opt.is_correct,
                 sort_order: opt.sort_order,
                 media_id: opt.media_id || null
@@ -2521,21 +3231,24 @@ export class QuestionService {
             });
 
             // Link any uploaded media assets to this newly created question
-            const mediaIdsToLink = new Set<string>();
-            if (Array.isArray(item.media_ids)) {
-              item.media_ids.forEach((id: string) => id && mediaIdsToLink.add(id));
-            }
-            rawOptions.forEach(opt => {
-              if (opt.media_id) mediaIdsToLink.add(opt.media_id);
+            const mediaIdsToLink = extractMediaIdsFromSerializedQuestion({
+              statement,
+              explanation: item.explanation,
+              media_ids: Array.isArray(item.media_ids) ? item.media_ids : undefined,
+              image_media_id: item.image_media_id,
+              explanation_image_media_id: item.explanation_image_media_id,
+              options: rawOptions,
             });
-            if (item.image_media_id) mediaIdsToLink.add(item.image_media_id);
+            if (item.media_id && !mediaIdsToLink.includes(item.media_id)) {
+              mediaIdsToLink.push(item.media_id);
+            }
 
-            if (mediaIdsToLink.size > 0) {
+            if (mediaIdsToLink.length > 0) {
               await tx.question_media.updateMany({
-                where: {
-                  id: { in: Array.from(mediaIdsToLink) },
-                  created_by: userId,
-                },
+                where:
+                  role === "admin"
+                    ? { id: { in: mediaIdsToLink } }
+                    : { id: { in: mediaIdsToLink }, created_by: userId },
                 data: { question_id: q.id },
               });
             }
@@ -2543,6 +3256,12 @@ export class QuestionService {
             if (matchedSub) {
               await tx.question_subjects.create({
                 data: { question_id: q.id, subject_id: matchedSub.id }
+              });
+            }
+
+            if (matchedTopic) {
+              await tx.question_topics.create({
+                data: { question_id: q.id, topic_id: matchedTopic.id }
               });
             }
 

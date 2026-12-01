@@ -7,6 +7,18 @@ import {
   AccessDecisionParams,
   AccessAction,
 } from "../auth/accessDecision";
+import {
+  classifyAuthRequest,
+  shouldRedirectOnAuthDecision,
+} from "../auth/requestClassification";
+import { executeCoalescedMiddlewareRefresh } from "../auth/middlewareSessionRefresh";
+
+function copyCookiesToResponse(source: NextResponse, target: NextResponse): NextResponse {
+  for (const cookie of source.cookies.getAll()) {
+    target.cookies.set(cookie);
+  }
+  return target;
+}
 
 export { resolveAccountAccess };
 export type { AccessDecisionParams, AccessAction };
@@ -65,81 +77,88 @@ export async function updateSession(request: NextRequest) {
   }
 
   // Transparent Session Renewal in Middleware:
-  // If access token is expired or missing, but valid refresh token is present, perform authoritative renewal
-  // and set fresh cookies on BOTH outgoing response and incoming request before rendering Server Components.
+  // If access token is expired or missing, but valid refresh token is present, perform coalesced authoritative
+  // renewal and set fresh cookies on BOTH outgoing response and incoming request before rendering Server Components.
   if ((isTokenExpired || !appSessionPayload) && refreshToken) {
     try {
       const backendOrigin = getCanonicalBackendOrigin();
-      const refreshRes = await fetch(`${backendOrigin}/api/auth/refresh`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Cookie: request.headers.get("cookie") || "",
-        },
-        body: JSON.stringify({ refreshToken }),
-        cache: "no-store",
+      const refreshOutcome = await executeCoalescedMiddlewareRefresh({
+        backendOrigin,
+        refreshToken,
+        cookieHeader: request.headers.get("cookie") || "",
       });
 
-      if (refreshRes.ok) {
-        const refreshData = await refreshRes.json();
-        const data = refreshData?.data;
-        if (data?.accessToken && data?.user) {
-          appSessionPayload = {
-            sub: data.user.id,
-            email: data.user.email,
-            role: data.user.role,
-            accountStatus: data.user.accountStatus,
-            onboardingCompleted: data.user.onboardingCompleted,
-          };
-          isTokenExpired = false;
-          if (data.refreshToken) {
-            refreshToken = data.refreshToken;
-          }
+      if (refreshOutcome.ok && refreshOutcome.accessToken && refreshOutcome.user) {
+        const refreshedUser = refreshOutcome.user;
+        appSessionPayload = {
+          sub: refreshedUser.id,
+          email: refreshedUser.email,
+          role: refreshedUser.role,
+          accountStatus: refreshedUser.accountStatus,
+          onboardingCompleted: refreshedUser.onboardingCompleted,
+        };
+        isTokenExpired = false;
+        if (refreshOutcome.refreshToken) {
+          refreshToken = refreshOutcome.refreshToken;
+        }
 
-          const isProd = process.env.NODE_ENV === "production";
-          // 1. Set cookies on outgoing response for the browser
-          supabaseResponse.cookies.set("app_access_token", data.accessToken, {
+        const isProd = process.env.NODE_ENV === "production";
+        // 1. Set cookies on outgoing response for the browser
+        supabaseResponse.cookies.set("app_access_token", refreshOutcome.accessToken, {
+          httpOnly: true,
+          secure: isProd,
+          sameSite: "lax",
+          path: "/",
+          maxAge: 15 * 60,
+        });
+        supabaseResponse.cookies.set("app_session", refreshOutcome.accessToken, {
+          httpOnly: true,
+          secure: isProd,
+          sameSite: "lax",
+          path: "/",
+          maxAge: 15 * 60,
+        });
+        if (refreshOutcome.refreshToken) {
+          supabaseResponse.cookies.set("app_refresh_token", refreshOutcome.refreshToken, {
             httpOnly: true,
             secure: isProd,
             sameSite: "lax",
             path: "/",
-            maxAge: 15 * 60,
+            maxAge: 7 * 24 * 60 * 60,
           });
-          supabaseResponse.cookies.set("app_session", data.accessToken, {
-            httpOnly: true,
+        }
+        if (refreshedUser.role) {
+          supabaseResponse.cookies.set("app_user_role", refreshedUser.role, {
+            httpOnly: false,
             secure: isProd,
             sameSite: "lax",
             path: "/",
-            maxAge: 15 * 60,
+            maxAge: 7 * 24 * 60 * 60,
           });
-          if (data.refreshToken) {
-            supabaseResponse.cookies.set("app_refresh_token", data.refreshToken, {
-              httpOnly: true,
-              secure: isProd,
-              sameSite: "lax",
-              path: "/",
-              maxAge: 7 * 24 * 60 * 60,
-            });
-          }
-          if (data.user?.role) {
-            supabaseResponse.cookies.set("app_user_role", data.user.role, {
-              httpOnly: false,
-              secure: isProd,
-              sameSite: "lax",
-              path: "/",
-              maxAge: 7 * 24 * 60 * 60,
-            });
-          }
+        }
 
-          // 2. Propagate cookies into request so downstream Server Components receive fresh token
-          request.cookies.set("app_access_token", data.accessToken);
-          request.cookies.set("app_session", data.accessToken);
-          if (data.refreshToken) {
-            request.cookies.set("app_refresh_token", data.refreshToken);
-          }
-          if (data.user?.role) {
-            request.cookies.set("app_user_role", data.user.role);
-          }
+        // 2. Propagate cookies into request so downstream Server Components receive fresh token
+        request.cookies.set("app_access_token", refreshOutcome.accessToken);
+        request.cookies.set("app_session", refreshOutcome.accessToken);
+        if (refreshOutcome.refreshToken) {
+          request.cookies.set("app_refresh_token", refreshOutcome.refreshToken);
+        }
+        if (refreshedUser.role) {
+          request.cookies.set("app_user_role", refreshedUser.role);
+        }
+      } else if (refreshOutcome.terminalAuthError) {
+        // Refresh token was explicitly rejected (401/403): clear invalid session state & cookies to avoid loops
+        appSessionPayload = null;
+        isTokenExpired = true;
+        refreshToken = undefined;
+        for (const cookieName of [
+          "app_access_token",
+          "app_session",
+          "app_refresh_token",
+          "app_user_role",
+        ]) {
+          supabaseResponse.cookies.delete(cookieName);
+          request.cookies.delete(cookieName);
         }
       }
     } catch (refreshErr) {
@@ -147,24 +166,51 @@ export async function updateSession(request: NextRequest) {
     }
   }
 
-  // User is authenticated if valid access token payload exists or valid refresh token exists
+  const requestKind = classifyAuthRequest({
+    method: request.method,
+    pathname,
+    headers: request.headers,
+  });
+
+  // User is authenticated if valid access token payload exists or non-revoked refresh token exists
   const isAuthenticated = (!!appSessionPayload && !isTokenExpired) || !!refreshToken;
+
+  // Exempt auth callbacks, API proxy routes, and dev endpoints from HTML login/lifecycle redirects
+  if (pathname.startsWith("/auth/callback") || pathname.startsWith("/api") || pathname.startsWith("/dev")) {
+    return supabaseResponse;
+  }
 
   // 1. Unauthenticated decision
   if (!isAuthenticated) {
     const protectedPrefixes = ["/student", "/aspirant", "/expert", "/admin", "/onboarding"];
     const isProtected = protectedPrefixes.some((prefix) => pathname.startsWith(prefix));
     if (isProtected) {
+      if (!shouldRedirectOnAuthDecision(requestKind)) {
+        return copyCookiesToResponse(
+          supabaseResponse,
+          NextResponse.json(
+            {
+              success: false,
+              error: "Authentication required. Please sign in again.",
+              code: "AUTH_REQUIRED",
+              redirectTo: "/?auth=required",
+            },
+            {
+              status: 401,
+              headers: {
+                "Cache-Control": "no-store",
+                "X-Auth-Required": "1",
+                "X-Auth-Redirect": "/?auth=required",
+              },
+            }
+          )
+        );
+      }
       const url = request.nextUrl.clone();
       url.pathname = "/";
       url.searchParams.set("auth", "required");
-      return NextResponse.redirect(url);
+      return copyCookiesToResponse(supabaseResponse, NextResponse.redirect(url));
     }
-    return supabaseResponse;
-  }
-
-  // Exempt auth callbacks, static assets, and dev endpoints from lifecycle redirects
-  if (pathname.startsWith("/auth/callback") || pathname.startsWith("/api") || pathname.startsWith("/dev")) {
     return supabaseResponse;
   }
 
@@ -180,7 +226,7 @@ export async function updateSession(request: NextRequest) {
     onboardingCompleted = appSessionPayload.onboardingCompleted ?? false;
     userRole = appSessionPayload.role || appUserRoleCookie || null;
   } else if (refreshToken) {
-    // Access token expired or missing but valid refresh token present; allow downstream transparent refresh
+    // Access token expired/missing and refresh encountered non-terminal transient issue
     isRegistered = true;
     accountStatus = "active";
     onboardingCompleted = true;
@@ -198,6 +244,27 @@ export async function updateSession(request: NextRequest) {
   });
 
   if (decision.action === "REDIRECT") {
+    if (!shouldRedirectOnAuthDecision(requestKind)) {
+      return copyCookiesToResponse(
+        supabaseResponse,
+        NextResponse.json(
+          {
+            success: false,
+            error: "Access denied for your current role or account status.",
+            code: "ACCESS_DENIED",
+            redirectTo: decision.destination,
+          },
+          {
+            status: 403,
+            headers: {
+              "Cache-Control": "no-store",
+              "X-Auth-Redirect": decision.destination,
+            },
+          }
+        )
+      );
+    }
+
     const url = request.nextUrl.clone();
     url.pathname = decision.destination;
     // Keep or map queries
@@ -207,7 +274,7 @@ export async function updateSession(request: NextRequest) {
         return supabaseResponse;
       }
     }
-    return NextResponse.redirect(url);
+    return copyCookiesToResponse(supabaseResponse, NextResponse.redirect(url));
   }
 
   return supabaseResponse;

@@ -50,7 +50,9 @@ interface ParsedQuestionRow {
   language: string;
   class_name?: string;
   exam_name?: string;
+  exam_category_name?: string;
   subject_name?: string;
+  topic_name?: string;
   marks: number;
   negative_marks: number;
   options: ParsedOption[];
@@ -298,7 +300,9 @@ export default function BulkQuestionUploadModal({
       const language = String(item.language || item.language_name || "English").trim();
       const className = String(item.class_name || item.class || "").trim();
       const examName = String(item.exam_name || item.exam || "").trim();
+      const examCategoryName = String(item.exam_category_name || item.exam_category || "").trim();
       const subjectName = String(item.subject_name || item.subject || "").trim();
+      const topicName = String(item.topic_name || item.topic || "").trim();
 
       if (metadata?.difficulties && metadata.difficulties.length > 0) {
         const match = metadata.difficulties.find(
@@ -329,7 +333,7 @@ export default function BulkQuestionUploadModal({
           (options.filter((o) => o.is_correct).length > 1 ? "multiple_choice" : "single_choice")
       ).trim();
       const sessionType = item.session_type === "mock" ? "mock" : "quiz";
-      const audience = item.audience === "aspirant" || examName ? "aspirant" : "student";
+      const audience = item.audience === "aspirant" || examName || examCategoryName ? "aspirant" : "student";
 
       const status: "valid" | "invalid" | "warning" =
         errors.length > 0 ? "invalid" : warnings.length > 0 ? "warning" : "valid";
@@ -343,7 +347,9 @@ export default function BulkQuestionUploadModal({
         language,
         class_name: className || undefined,
         exam_name: examName || undefined,
+        exam_category_name: examCategoryName || undefined,
         subject_name: subjectName || undefined,
+        topic_name: topicName || undefined,
         marks,
         negative_marks: negativeMarks,
         options,
@@ -682,7 +688,9 @@ export default function BulkQuestionUploadModal({
         language: q.language,
         class_name: q.class_name,
         exam_name: q.exam_name,
+        exam_category_name: q.exam_category_name,
         subject_name: q.subject_name,
+        topic_name: q.topic_name,
         marks: q.marks,
         negative_marks: q.negative_marks,
         session_type: q.session_type,

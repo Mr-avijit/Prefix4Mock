@@ -89,8 +89,16 @@ export default function ExpertMockBucketsPage() {
     classes: Array<{ id: string; name: string; code: string }>;
     exams: Array<{ id: string; name: string; code: string }>;
     examCategories: Array<{ id: string; name: string; code: string; exam_id: string }>;
-    subjects: Array<{ id: string; name: string; code: string }>;
+    subjects: Array<{
+      id: string;
+      name: string;
+      code: string;
+      class_ids?: string[];
+      exam_category_ids?: string[];
+    }>;
     topics: Array<{ id: string; name: string; parent_id: string | null; subject_id: string }>;
+    classSubjects?: Array<{ id?: string; class_id: string; subject_id: string; sort_order?: number }>;
+    examCategorySubjects?: Array<{ id?: string; exam_category_id: string; subject_id: string; sort_order?: number }>;
     mocks?: Array<{ id: string; title: string; mock_code: string; scheduled_at?: string; starts_at?: string; status?: string }>;
   }>({
     languages: [],
@@ -101,6 +109,8 @@ export default function ExpertMockBucketsPage() {
     examCategories: [],
     subjects: [],
     topics: [],
+    classSubjects: [],
+    examCategorySubjects: [],
     mocks: []
   });
 
@@ -134,6 +144,8 @@ export default function ExpertMockBucketsPage() {
           examCategories: res.examCategories || [],
           subjects: res.subjects || [],
           topics: res.topics || [],
+          classSubjects: res.classSubjects || [],
+          examCategorySubjects: res.examCategorySubjects || [],
           mocks: res.mocks || []
         });
       }
