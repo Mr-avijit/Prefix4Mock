@@ -346,7 +346,7 @@ async function main() {
   } finally {
     try {
       chromeProcess.kill("SIGTERM");
-    } catch {}
+    } catch { }
     await sleep(250);
   }
 }

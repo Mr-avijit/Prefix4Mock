@@ -40,6 +40,39 @@ export interface VerifiedImageResult {
   size: number;
 }
 
+/**
+ * Controlled client validation error for malformed, unsupported, empty, or oversized media uploads.
+ */
+export class MediaValidationError extends Error {
+  public readonly statusCode: number;
+
+  constructor(message: string, statusCode = 400) {
+    super(message);
+    this.name = "MediaValidationError";
+    this.statusCode = statusCode;
+  }
+}
+
+/**
+ * Distinguishes client-supplied malformed/corrupt/unsupported image binary errors from Sharp/libvips
+ * infrastructure or OS failures (such as OOM or I/O faults) that must remain HTTP 500.
+ */
+function isSharpClientImageError(err: unknown): boolean {
+  const msg = String((err as any)?.message || err || "");
+  if (!msg) return false;
+
+  if (/out of memory|enomem|emfile|cannot allocate|allocate|permission denied|eacces|enoent|no such file|eperm|eio/i.test(msg)) {
+    return false;
+  }
+
+  return (
+    /input buffer (contains unsupported|has corrupt|is missing|is empty)/i.test(msg) ||
+    /unsupported image format/i.test(msg) ||
+    /corrupt header|premature end|contains no image|invalid image|bad seek|end of (input )?file/i.test(msg) ||
+    /vipspng|vipsjpeg|libpng|libjpeg|gifload|webpload|heifload|svgload|tiff|pngload|jpegload|magickload|unable to write to target/i.test(msg)
+  );
+}
+
 export type MediaContext = "statement" | "option" | "explanation" | "general";
 
 const ALLOWED_MIME_TYPES = new Set([
@@ -464,23 +497,46 @@ export class StorageService {
     buffer: Buffer
   ): Promise<VerifiedImageResult & { buffer: Buffer }> {
     if (buffer.length === 0) {
-      throw new Error("Uploaded image payload is empty.");
+      throw new MediaValidationError("Uploaded image payload is empty.", 400);
     }
 
     if (buffer.length > MAX_FILE_SIZE) {
-      throw new Error(`File size (${(buffer.length / (1024 * 1024)).toFixed(2)} MB) exceeds 5 MB limit.`);
+      throw new MediaValidationError(
+        `File size (${(buffer.length / (1024 * 1024)).toFixed(2)} MB) exceeds 5 MB limit.`,
+        413
+      );
     }
 
     // Process with Sharp - fails if corrupted or invalid magic bytes
     const image = sharp(buffer);
-    const metadata = await image.metadata();
-
-    if (!metadata.format || !["jpeg", "png", "webp", "gif"].includes(metadata.format)) {
-      throw new Error(`Invalid image binary format: ${metadata.format || "unknown"}`);
+    let metadata: Awaited<ReturnType<typeof image.metadata>>;
+    try {
+      metadata = await image.metadata();
+    } catch (err) {
+      if (isSharpClientImageError(err)) {
+        throw new MediaValidationError(
+          "Invalid or corrupted image binary. Please upload a valid JPG, PNG, WebP, or GIF image.",
+          400
+        );
+      }
+      throw err;
     }
 
-    let width = metadata.width || 0;
-    let height = metadata.height || 0;
+    if (!metadata.format || !["jpeg", "png", "webp", "gif"].includes(metadata.format)) {
+      throw new MediaValidationError(
+        "Unsupported image format. Allowed formats: JPG, PNG, WebP, GIF.",
+        400
+      );
+    }
+
+    const width = metadata.width || 0;
+    const height = metadata.height || 0;
+    if (width <= 0 || height <= 0) {
+      throw new MediaValidationError(
+        "Invalid or corrupted image binary. Image dimensions could not be verified.",
+        400
+      );
+    }
 
     // Normalize and auto-rotate
     let transformer = image.rotate();
@@ -503,8 +559,20 @@ export class StorageService {
       transformer = transformer.webp({ quality: 85 });
     }
 
-    const processedBuffer = await transformer.toBuffer();
-    const processedMeta = await sharp(processedBuffer).metadata();
+    let processedBuffer: Buffer;
+    let processedMeta: Awaited<ReturnType<typeof image.metadata>>;
+    try {
+      processedBuffer = await transformer.toBuffer();
+      processedMeta = await sharp(processedBuffer).metadata();
+    } catch (err) {
+      if (isSharpClientImageError(err)) {
+        throw new MediaValidationError(
+          "Corrupted or unreadable image data. Please upload a valid JPG, PNG, WebP, or GIF image.",
+          400
+        );
+      }
+      throw err;
+    }
 
     return {
       buffer: processedBuffer,

@@ -1,6 +1,6 @@
 import { Response } from "express";
 import { AuthenticatedRequest } from "../types";
-import { StorageService, MediaContext } from "../services/storage.service";
+import { StorageService, MediaContext, MediaValidationError } from "../services/storage.service";
 import { r2Client, R2_BUCKET } from "../config/r2";
 import { prisma } from "../config/prisma";
 import { sendSuccess, sendError } from "../utils/response";
@@ -23,6 +23,23 @@ const MIME_TO_DEFAULT_EXT: Record<string, string> = {
   "image/webp": ".webp",
   "image/gif": ".gif",
 };
+
+/**
+ * Maps controlled client validation errors to their safe HTTP 4xx response while shielding
+ * unexpected infrastructure/database errors behind a generic HTTP 500 message.
+ */
+function resolveMediaErrorResponse(
+  err: any,
+  fallbackMessage: string
+): { statusCode: number; message: string } {
+  if (err instanceof MediaValidationError) {
+    return { statusCode: err.statusCode, message: err.message };
+  }
+  if (typeof err?.statusCode === "number" && err.statusCode >= 400 && err.statusCode < 500) {
+    return { statusCode: err.statusCode, message: err.message || fallbackMessage };
+  }
+  return { statusCode: 500, message: fallbackMessage };
+}
 
 function readRequestBufferBounded(req: AuthenticatedRequest, maxBytes: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -271,14 +288,9 @@ export class MediaController {
         throw err;
       }
     } catch (err: any) {
-      const statusCode =
-        typeof err?.statusCode === "number" && err.statusCode >= 400 && err.statusCode < 500
-          ? err.statusCode
-          : err?.message?.includes("Invalid image binary") || err?.message?.includes("empty")
-            ? 400
-            : 500;
+      const { statusCode, message } = resolveMediaErrorResponse(err, "Failed to upload image.");
       logger.error("[MediaController.uploadDirect] Error:", err?.message || err);
-      sendError(res, err?.message || "Failed to upload image.", statusCode);
+      sendError(res, message, statusCode);
     }
   }
   /**
@@ -508,8 +520,12 @@ export class MediaController {
         "Media successfully verified and registered."
       );
     } catch (err: any) {
-      logger.error("[MediaController.finalizeUpload] Error:", err.message || err);
-      sendError(res, err.message || "Failed to finalize media upload.", 500);
+      const { statusCode, message } = resolveMediaErrorResponse(
+        err,
+        "Failed to finalize media upload."
+      );
+      logger.error("[MediaController.finalizeUpload] Error:", err?.message || err);
+      sendError(res, message, statusCode);
     }
   }
 
