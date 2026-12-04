@@ -233,13 +233,14 @@ async function runPhase15FinancialTests() {
     assert.strictEqual(result.reversedCommissionPaise, 0n);
   });
 
-  await test('2.2. Unapproved policy refund records audit reversal snapshot with zero balance debit', async () => {
+  await test('2.2. Unapproved policy refund with no partner_earnings row skips dummy UUID and records zero liability', async () => {
     const paymentId = 'pay-unapproved-ref';
+    const reversalsBefore = revStore.reversals.size;
     revStore.attributions.set(paymentId, {
       payment_id: paymentId,
       partner_id: 'partner-001',
       policy_version: 'v1_net_rev_14d',
-      policy_approval_status: 'unapproved', // UNAPPROVED
+      policy_approval_status: 'unapproved', // UNAPPROVED (no partner_earnings row exists)
       gross_order_paise: 118000n,
     });
 
@@ -250,20 +251,13 @@ async function runPhase15FinancialTests() {
       isFullRefund: true,
     });
 
-    assert.strictEqual(result.reversed, true);
+    assert.strictEqual(result.reversed, false);
+    assert.strictEqual(result.earningId, null);
     assert.strictEqual(result.reversedCommissionPaise, 0n);
     assert.strictEqual(result.status, 'hold_reversed');
     assert.ok(result.reason.includes('unapproved'));
-
-    // Check reversal saved
-    let found = false;
-    for (const r of revStore.reversals.values()) {
-      if (r.payment_id === paymentId) {
-        found = true;
-        assert.strictEqual(r.reversed_commission_paise, 0n);
-      }
-    }
-    assert.strictEqual(found, true);
+    // Must not insert invalid dummy earning_id FK rows into partner_commission_reversals
+    assert.strictEqual(revStore.reversals.size, reversalsBefore);
   });
 
   await test('2.3. Full refund on approved PENDING earning reverses hold and prevents future maturation', async () => {

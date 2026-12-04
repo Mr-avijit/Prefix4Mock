@@ -889,8 +889,8 @@ model billing_invoices {
   coupon_code        String?             @db.VarChar(50)
   created_at         DateTime            @default(now()) @db.Timestamptz(6)
   updated_at         DateTime            @default(now()) @db.Timestamptz(6)
-  payments           payments?           @relation(fields: [payment_id], references: [id], onUpdate: NoAction)
-  user_subscriptions user_subscriptions? @relation(fields: [subscription_id], references: [id], onUpdate: NoAction)
+  payments           payments?           @relation(fields: [payment_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  user_subscriptions user_subscriptions? @relation(fields: [subscription_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
   users              public_users        @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@schema("public")
@@ -3050,6 +3050,9 @@ model public_users {
   partners_created                                                            partners[]                      @relation("partner_creator")
   partner_earnings_buyer                                                      partner_earnings[]              @relation("partner_earnings_buyer")
   partner_payouts_processed                                                   partner_payouts[]               @relation("partner_payouts_processed")
+  partner_payouts_reviewed                                                    partner_payouts[]               @relation("partner_payouts_reviewed")
+  partner_payout_profiles_verified                                            partner_payout_profiles[]       @relation("partner_payout_profile_verifier")
+  partner_payout_audit_logs_acted                                             partner_payout_audit_logs[]     @relation("partner_payout_audit_actor")
   partner_coupons_assigned                                                    partner_coupons[]               @relation("partner_coupons_assigned")
   referral_codes_owned                                                        referral_codes[]                @relation("referral_code_owner")
   referral_visits_converted                                                   referral_visits[]               @relation("referral_visit_user")
@@ -3757,6 +3760,8 @@ model library_access_logs {
   @@schema("public")
 }
 
+/// Database-managed partial index (authoritative in SQL migration 0055):
+///   CREATE INDEX idx_user_wallets_frozen ON public.user_wallets USING btree (is_frozen) WHERE (is_frozen = true);
 model user_wallets {
   id                      String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   user_id                 String                @unique(map: "uq_user_wallets_user") @db.Uuid
@@ -3800,6 +3805,8 @@ model wallet_transactions {
   @@index([wallet_id, created_at(sort: Desc)], map: "idx_wallet_tx_wallet_created")
   @@index([user_id, created_at(sort: Desc)], map: "idx_wallet_tx_user_created")
   @@index([reference_type, reference_id], map: "idx_wallet_tx_reference")
+  @@index([status], map: "idx_wallet_tx_status")
+  @@index([transaction_type], map: "idx_wallet_tx_type")
   @@schema("public")
 }
 
@@ -3815,6 +3822,7 @@ model wallet_audit_logs {
   actor        public_users? @relation(fields: [actor_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
 
   @@index([wallet_id, created_at(sort: Desc)], map: "idx_wallet_audit_wallet_created")
+  @@index([actor_id], map: "idx_wallet_audit_actor")
   @@schema("public")
 }
 
@@ -3832,11 +3840,14 @@ model partners {
   created_by           String?            @db.Uuid
   created_at           DateTime           @default(now()) @db.Timestamptz(6)
   updated_at           DateTime           @default(now()) @db.Timestamptz(6)
-  users                public_users       @relation("partner_user", fields: [user_id], references: [id], onUpdate: NoAction)
+  users                public_users       @relation("partner_user", fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   creator              public_users?      @relation("partner_creator", fields: [created_by], references: [id], onDelete: SetNull, onUpdate: NoAction)
   partner_coupons      partner_coupons[]
-  partner_earnings     partner_earnings[]
-  partner_payouts      partner_payouts[]
+  partner_earnings             partner_earnings[]
+  partner_payouts              partner_payouts[]
+  partner_payout_profiles      partner_payout_profiles?
+  partner_payout_clawback_allocations partner_payout_clawback_allocations[]
+  partner_payout_audit_logs    partner_payout_audit_logs[]
   referral_codes       referral_codes[]
   referral_attributions referral_attributions[]
   partner_payment_attributions partner_payment_attributions[]
@@ -3846,6 +3857,8 @@ model partners {
 
   @@index([status], map: "idx_partners_status")
   @@index([user_id], map: "idx_partners_user")
+  @@index([partner_code], map: "idx_partners_code")
+  @@index([created_at(sort: Desc)], map: "idx_partners_created")
   @@schema("public")
 }
 
@@ -3857,40 +3870,114 @@ model partner_coupons {
   assigned_at DateTime      @default(now()) @db.Timestamptz(6)
   created_at  DateTime      @default(now()) @db.Timestamptz(6)
   updated_at  DateTime      @default(now()) @db.Timestamptz(6)
-  partners    partners      @relation(fields: [partner_id], references: [id], onUpdate: NoAction)
-  coupons     coupons       @relation(fields: [coupon_id], references: [id], onUpdate: NoAction)
+  partners    partners      @relation(fields: [partner_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  coupons     coupons       @relation(fields: [coupon_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   assigner    public_users? @relation("partner_coupons_assigned", fields: [assigned_by], references: [id], onDelete: SetNull, onUpdate: NoAction)
 
   @@index([partner_id], map: "idx_partner_coupons_partner")
+  @@index([coupon_id], map: "idx_partner_coupons_coupon")
   @@schema("public")
 }
 
-model partner_payouts {
-  id               String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  payout_number    String             @unique(map: "uq_partner_payouts_payout_number") @db.VarChar(64)
-  partner_id       String             @db.Uuid
-  amount_paise     BigInt
-  currency         String             @default("INR") @db.VarChar(10)
-  status           String             @default("requested") @db.VarChar(32)
-  payout_method    String             @default("bank_transfer") @db.VarChar(32)
-  reference_number String?            @db.VarChar(128)
-  processed_by     String?            @db.Uuid
-  processed_at     DateTime?          @db.Timestamptz(6)
-  idempotency_key  String?            @unique(map: "uq_partner_payouts_idempotency") @db.VarChar(256)
-  notes            String?
-  metadata         Json               @default("{}")
-  created_at       DateTime           @default(now()) @db.Timestamptz(6)
-  updated_at       DateTime           @default(now()) @db.Timestamptz(6)
-  partners         partners           @relation(fields: [partner_id], references: [id], onUpdate: NoAction)
-  processor        public_users?      @relation("partner_payouts_processed", fields: [processed_by], references: [id], onDelete: SetNull, onUpdate: NoAction)
-  partner_earnings partner_earnings[]
+/// Database-managed partial indexes (authoritative in SQL migration 0077):
+///   CREATE INDEX idx_payout_profiles_verified_by ON public.partner_payout_profiles USING btree (verified_by) WHERE (verified_by IS NOT NULL);
+///   CREATE INDEX idx_payout_profiles_pan_hash ON public.partner_payout_profiles USING btree (pan_hash) WHERE (pan_hash IS NOT NULL);
+///   CREATE INDEX idx_payout_profiles_acct_hash ON public.partner_payout_profiles USING btree (account_fingerprint_hash) WHERE (account_fingerprint_hash IS NOT NULL);
+/// Database-managed CHECK constraints (0077): chk_payout_profile_method, chk_payout_profile_kyc_status,
+///   chk_payout_profile_bank_status, chk_payout_profile_ifsc_fmt, chk_payout_profile_key_ver, chk_payout_profile_verified_ts.
+model partner_payout_profiles {
+  id                        String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  partner_id                String            @unique(map: "uq_partner_payout_profiles_partner") @db.Uuid
+  preferred_method          String            @default("bank_transfer") @db.VarChar(32)
+  account_holder_name       String            @db.VarChar(150)
+  bank_name                 String?           @db.VarChar(120)
+  ifsc_code                 String?           @db.VarChar(11)
+  account_number_encrypted  String?
+  account_number_last4      String?           @db.VarChar(4)
+  account_fingerprint_hash  String?           @db.VarChar(64)
+  upi_id_encrypted          String?
+  upi_id_masked             String?           @db.VarChar(120)
+  pan_encrypted             String?
+  pan_last4                 String?           @db.VarChar(4)
+  pan_hash                  String?           @db.VarChar(64)
+  gstin                     String?           @db.VarChar(15)
+  kyc_status                String            @default("unverified") @db.VarChar(32)
+  bank_verification_status  String            @default("unverified") @db.VarChar(32)
+  verification_provider_ref String?           @db.VarChar(128)
+  verified_at               DateTime?         @db.Timestamptz(6)
+  verified_by               String?           @db.Uuid
+  rejection_reason          String?
+  encryption_key_version    Int               @default(1)
+  created_at                DateTime          @default(now()) @db.Timestamptz(6)
+  updated_at                DateTime          @default(now()) @db.Timestamptz(6)
+  partners                  partners          @relation(fields: [partner_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  verifier                  public_users?     @relation("partner_payout_profile_verifier", fields: [verified_by], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  partner_payouts           partner_payouts[]
 
+  @@unique([id, partner_id], map: "uq_partner_payout_profiles_id_partner")
+  @@index([kyc_status], map: "idx_payout_profiles_kyc_status")
+  @@schema("public")
+}
+
+/// Database-managed partial indexes (authoritative in SQL migration 0077):
+///   CREATE INDEX idx_partner_payouts_profile ON public.partner_payouts USING btree (payout_profile_id) WHERE (payout_profile_id IS NOT NULL);
+///   CREATE INDEX idx_partner_payouts_reviewed_by ON public.partner_payouts USING btree (reviewed_by) WHERE (reviewed_by IS NOT NULL);
+///   CREATE UNIQUE INDEX uq_partner_payouts_active_lock ON public.partner_payouts USING btree (partner_id) WHERE ((status)::text = ANY (ARRAY['requested'::text, 'pending'::text, 'processing'::text]));
+/// Database-managed CHECK constraints (0063 & 0077): chk_payout_amount_positive, chk_payout_status, chk_payout_method,
+///   chk_payout_invoice_not_empty, chk_payout_reserved_positive, chk_payout_clawback_non_negative,
+///   chk_payout_gross_equation, chk_payout_tds_bounds, chk_payout_net_equation, chk_payout_settled_timestamp.
+/// Database-managed Trigger (0077): trg_guard_partner_payout_immutability (fn_guard_partner_payout_immutability).
+model partner_payouts {
+  id                                  String                                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  payout_number                       String                                @unique(map: "uq_partner_payouts_payout_number") @db.VarChar(64)
+  partner_id                          String                                @db.Uuid
+  payout_profile_id                   String?                               @db.Uuid
+  amount_paise                        BigInt
+  reserved_earnings_paise             BigInt
+  clawback_offset_paise               BigInt                                @default(0)
+  gross_amount_paise                  BigInt
+  tds_rate_bps                        Int                                   @default(0)
+  tds_paise                           BigInt                                @default(0)
+  net_payable_paise                   BigInt
+  currency                            String                                @default("INR") @db.VarChar(10)
+  status                              String                                @default("requested") @db.VarChar(32)
+  payout_method                       String                                @default("bank_transfer") @db.VarChar(32)
+  payout_destination_snapshot         Json                                  @default("{}")
+  reference_number                    String?                               @db.VarChar(128)
+  processed_by                        String?                               @db.Uuid
+  processed_at                        DateTime?                             @db.Timestamptz(6)
+  reviewed_by                         String?                               @db.Uuid
+  reviewed_at                         DateTime?                             @db.Timestamptz(6)
+  settled_at                          DateTime?                             @db.Timestamptz(6)
+  failure_reason                      String?
+  invoice_number                      String?                               @unique(map: "uq_partner_payouts_invoice_number") @db.VarChar(64)
+  invoice_metadata                    Json                                  @default("{}")
+  idempotency_key                     String?                               @unique(map: "uq_partner_payouts_idempotency") @db.VarChar(256)
+  notes                               String?
+  metadata                            Json                                  @default("{}")
+  created_at                          DateTime                              @default(now()) @db.Timestamptz(6)
+  updated_at                          DateTime                              @default(now()) @db.Timestamptz(6)
+  partners                            partners                              @relation(fields: [partner_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  partner_payout_profiles             partner_payout_profiles?              @relation(fields: [payout_profile_id, partner_id], references: [id, partner_id], onDelete: Restrict, onUpdate: NoAction, map: "fk_partner_payouts_profile_partner")
+  processor                           public_users?                         @relation("partner_payouts_processed", fields: [processed_by], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  reviewer                            public_users?                         @relation("partner_payouts_reviewed", fields: [reviewed_by], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  partner_earnings                    partner_earnings[]
+  partner_payout_clawback_allocations partner_payout_clawback_allocations[]
+  partner_payout_audit_logs           partner_payout_audit_logs[]
+
+  @@unique([id, partner_id], map: "uq_partner_payouts_id_partner")
   @@index([partner_id, created_at(sort: Desc)], map: "idx_partner_payouts_partner_created")
   @@index([status], map: "idx_partner_payouts_status")
   @@index([reference_number], map: "idx_partner_payouts_reference")
+  @@index([idempotency_key], map: "idx_partner_payouts_idempotency")
   @@schema("public")
 }
 
+/// Database-managed partial indexes (authoritative in SQL migrations 0063 & 0077):
+///   CREATE INDEX idx_partner_earnings_available_at ON public.partner_earnings USING btree (available_at) WHERE ((status)::text = 'pending'::text);
+///   CREATE INDEX idx_partner_earnings_withdrawable ON public.partner_earnings USING btree (partner_id, available_at, created_at, id) WHERE ((status)::text = 'available'::text AND payout_id IS NULL);
+/// Database-managed CHECK constraints (0063 & 0077): chk_earning_status allows
+///   pending | available | reserved | paid | cancelled_refunded | reversed | disputed.
 model partner_earnings {
   id                       String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   partner_id               String           @db.Uuid
@@ -3910,21 +3997,28 @@ model partner_earnings {
   payout_id                String?          @db.Uuid
   created_at               DateTime         @default(now()) @db.Timestamptz(6)
   updated_at               DateTime         @default(now()) @db.Timestamptz(6)
-  partners                 partners         @relation(fields: [partner_id], references: [id], onUpdate: NoAction)
-  payments                 payments         @relation(fields: [payment_id], references: [id], onUpdate: NoAction)
-  buyer                    public_users     @relation("partner_earnings_buyer", fields: [user_id], references: [id], onUpdate: NoAction)
+  partners                 partners         @relation(fields: [partner_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  payments                 payments         @relation(fields: [payment_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  buyer                    public_users     @relation("partner_earnings_buyer", fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   partner_payouts          partner_payouts? @relation(fields: [payout_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
   partner_earning_events   partner_earning_events[]
   partner_commission_reversals partner_commission_reversals[]
+  partner_payout_clawback_allocations partner_payout_clawback_allocations[]
   financial_discrepancies  financial_discrepancies[]
 
+  @@unique([id, partner_id], map: "uq_partner_earnings_id_partner")
   @@index([partner_id, status], map: "idx_partner_earnings_partner_status")
   @@index([payment_id], map: "idx_partner_earnings_payment")
   @@index([user_id], map: "idx_partner_earnings_user")
   @@index([payout_id], map: "idx_partner_earnings_payout")
+  @@index([created_at(sort: Desc)], map: "idx_partner_earnings_created")
   @@schema("public")
 }
 
+/// Database-managed partial indexes (authoritative in SQL migration 0065):
+///   CREATE INDEX idx_referral_codes_code_active ON public.referral_codes USING btree (code) WHERE ((status)::text = 'active'::text);
+///   CREATE INDEX idx_referral_codes_partner_id ON public.referral_codes USING btree (partner_id) WHERE (partner_id IS NOT NULL);
+///   CREATE INDEX idx_referral_codes_owner_user ON public.referral_codes USING btree (owner_user_id) WHERE (owner_user_id IS NOT NULL);
 model referral_codes {
   id                    String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   code                  String                  @unique(map: "uq_referral_codes_code") @db.VarChar(50)
@@ -3944,9 +4038,6 @@ model referral_codes {
   referral_attributions referral_attributions[]
   partner_payment_attributions partner_payment_attributions[]
 
-  @@index([code], map: "idx_referral_codes_code")
-  @@index([partner_id], map: "idx_referral_codes_partner_id")
-  @@index([owner_user_id], map: "idx_referral_codes_owner_user")
   @@schema("public")
 }
 
@@ -3969,6 +4060,8 @@ model referral_visits {
   @@schema("public")
 }
 
+/// Database-managed partial index (authoritative in SQL migration 0065):
+///   CREATE INDEX idx_referral_attributions_partner ON public.referral_attributions USING btree (partner_id) WHERE (partner_id IS NOT NULL);
 model referral_attributions {
   id                   String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   referred_user_id     String         @unique(map: "uq_referral_attributions_user") @db.Uuid
@@ -3984,11 +4077,10 @@ model referral_attributions {
   attributed_at        DateTime       @default(now()) @db.Timestamptz(6)
   created_at           DateTime       @default(now()) @db.Timestamptz(6)
   updated_at           DateTime       @default(now()) @db.Timestamptz(6)
-  referred_user        public_users   @relation("referral_attribution_user", fields: [referred_user_id], references: [id], onUpdate: NoAction)
-  referral_codes       referral_codes @relation(fields: [referral_code_id], references: [id], onUpdate: NoAction)
+  referred_user        public_users   @relation("referral_attribution_user", fields: [referred_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  referral_codes       referral_codes @relation(fields: [referral_code_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   partner              partners?      @relation(fields: [partner_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
 
-  @@index([partner_id], map: "idx_referral_attributions_partner")
   @@index([referrer_id, referrer_type], map: "idx_referral_attributions_referrer")
   @@index([referral_code_id], map: "idx_referral_attributions_code")
   @@schema("public")
@@ -4015,8 +4107,8 @@ model partner_payment_attributions {
   attributed_at              DateTime        @default(now()) @db.Timestamptz(6)
   created_at                 DateTime        @default(now()) @db.Timestamptz(6)
   updated_at                 DateTime        @default(now()) @db.Timestamptz(6)
-  payments                   payments        @relation(fields: [payment_id], references: [id], onUpdate: NoAction)
-  user                       public_users    @relation("partner_payment_attr_user", fields: [user_id], references: [id], onUpdate: NoAction)
+  payments                   payments        @relation(fields: [payment_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  user                       public_users    @relation("partner_payment_attr_user", fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   partner                    partners?       @relation(fields: [partner_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
   coupon                     coupons?        @relation(fields: [coupon_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
   referral_code              referral_codes? @relation(fields: [referral_code_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
@@ -4027,6 +4119,9 @@ model partner_payment_attributions {
   @@schema("public")
 }
 
+/// Database-managed CHECK constraints (0066 & 0077): chk_earning_event_type includes
+///   accrued | matured | reversed_refund | reversed_dispute | reserved_for_payout | payout_released |
+///   settled_paid | clawback_incurred | clawback_settled | clawback_voided | manual_adjustment.
 model partner_earning_events {
   id                  String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   earning_id          String           @db.Uuid
@@ -4040,8 +4135,8 @@ model partner_earning_events {
   actor_id            String?          @db.Uuid
   metadata            Json             @default("{}")
   created_at          DateTime         @default(now()) @db.Timestamptz(6)
-  partner_earnings    partner_earnings @relation(fields: [earning_id], references: [id], onUpdate: NoAction)
-  partner             partners         @relation(fields: [partner_id], references: [id], onUpdate: NoAction)
+  partner_earnings    partner_earnings @relation(fields: [earning_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  partner             partners         @relation(fields: [partner_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   actor               public_users?    @relation("partner_earning_events_actor", fields: [actor_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
 
   @@index([earning_id], map: "idx_earning_events_earning")
@@ -4050,30 +4145,94 @@ model partner_earning_events {
   @@schema("public")
 }
 
+/// Database-managed CHECK constraints (0066 & 0077): chk_reversal_status includes
+///   hold_reversed | balance_debited | clawback_liability_created | clawback_voided.
 model partner_commission_reversals {
-  id                        String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  earning_id                String           @db.Uuid
-  payment_id                String           @db.Uuid
-  refund_id                 String?          @db.Uuid
-  partner_id                String           @db.Uuid
-  reversal_type             String           @default("full_refund") @db.VarChar(32)
-  reversed_commission_paise BigInt
-  status                    String           @default("hold_reversed") @db.VarChar(32)
-  idempotency_key           String           @unique(map: "uq_partner_reversals_idempotency") @db.VarChar(64)
-  reason                    String
-  processed_at              DateTime         @default(now()) @db.Timestamptz(6)
-  created_at                DateTime         @default(now()) @db.Timestamptz(6)
-  partner_earnings          partner_earnings @relation(fields: [earning_id], references: [id], onUpdate: NoAction)
-  payments                  payments         @relation(fields: [payment_id], references: [id], onUpdate: NoAction)
-  payment_refunds           payment_refunds? @relation(fields: [refund_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
-  partners                  partners         @relation(fields: [partner_id], references: [id], onUpdate: NoAction)
+  id                                  String                                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  earning_id                          String                                @db.Uuid
+  payment_id                          String                                @db.Uuid
+  refund_id                           String?                               @db.Uuid
+  partner_id                          String                                @db.Uuid
+  reversal_type                       String                                @default("full_refund") @db.VarChar(32)
+  reversed_commission_paise           BigInt
+  status                              String                                @default("hold_reversed") @db.VarChar(32)
+  idempotency_key                     String                                @unique(map: "uq_partner_reversals_idempotency") @db.VarChar(64)
+  reason                              String
+  processed_at                        DateTime                              @default(now()) @db.Timestamptz(6)
+  created_at                          DateTime                              @default(now()) @db.Timestamptz(6)
+  partner_earnings                    partner_earnings                      @relation(fields: [earning_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  payments                            payments                              @relation(fields: [payment_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  payment_refunds                     payment_refunds?                      @relation(fields: [refund_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  partners                            partners                              @relation(fields: [partner_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  partner_payout_clawback_allocations partner_payout_clawback_allocations[]
 
+  @@unique([id, earning_id, partner_id], map: "uq_partner_reversals_id_earning_partner")
   @@index([earning_id], map: "idx_partner_reversals_earning")
   @@index([payment_id], map: "idx_partner_reversals_payment")
   @@index([partner_id], map: "idx_partner_reversals_partner")
   @@schema("public")
 }
 
+/// Database-managed partial indexes (authoritative in SQL migration 0077):
+///   CREATE INDEX idx_clawback_alloc_active_recovery ON public.partner_payout_clawback_allocations USING btree (partner_id, status) WHERE ((status)::text = ANY (ARRAY['reserved'::text, 'settled'::text]));
+///   CREATE UNIQUE INDEX uq_clawback_alloc_active_reversal ON public.partner_payout_clawback_allocations USING btree (reversal_id) WHERE ((status)::text = 'reserved'::text);
+/// Database-managed CHECK constraints (0077): chk_clawback_alloc_amount_positive, chk_clawback_alloc_status,
+///   chk_clawback_alloc_settled_ts, chk_clawback_alloc_released_ts, chk_clawback_alloc_reversed_ts.
+model partner_payout_clawback_allocations {
+  id                           String                       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  payout_id                    String                       @db.Uuid
+  reversal_id                  String                       @db.Uuid
+  earning_id                   String                       @db.Uuid
+  partner_id                   String                       @db.Uuid
+  allocated_amount_paise       BigInt
+  status                       String                       @default("reserved") @db.VarChar(32)
+  idempotency_key              String                       @unique(map: "uq_payout_clawback_alloc_idempotency") @db.VarChar(128)
+  settled_at                   DateTime?                    @db.Timestamptz(6)
+  released_at                  DateTime?                    @db.Timestamptz(6)
+  reversed_at                  DateTime?                    @db.Timestamptz(6)
+  created_at                   DateTime                     @default(now()) @db.Timestamptz(6)
+  updated_at                   DateTime                     @default(now()) @db.Timestamptz(6)
+  partners                     partners                     @relation(fields: [partner_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  partner_payouts              partner_payouts              @relation(fields: [payout_id, partner_id], references: [id, partner_id], onDelete: Restrict, onUpdate: NoAction, map: "fk_clawback_alloc_payout_partner")
+  partner_commission_reversals partner_commission_reversals @relation(fields: [reversal_id, earning_id, partner_id], references: [id, earning_id, partner_id], onDelete: Restrict, onUpdate: NoAction, map: "fk_clawback_alloc_reversal_composite")
+  partner_earnings             partner_earnings             @relation(fields: [earning_id, partner_id], references: [id, partner_id], onDelete: Restrict, onUpdate: NoAction, map: "fk_clawback_alloc_earning_partner")
+
+  @@unique([payout_id, reversal_id], map: "uq_payout_clawback_alloc_pair")
+  @@index([payout_id, status], map: "idx_clawback_alloc_payout_status")
+  @@index([reversal_id, status], map: "idx_clawback_alloc_reversal_status")
+  @@index([earning_id], map: "idx_clawback_alloc_earning")
+  @@index([partner_id, created_at(sort: Desc)], map: "idx_clawback_alloc_partner_created")
+  @@index([payout_id, partner_id], map: "idx_clawback_alloc_payout_partner")
+  @@schema("public")
+}
+
+/// Database-managed partial index (authoritative in SQL migration 0077):
+///   CREATE INDEX idx_payout_audit_actor ON public.partner_payout_audit_logs USING btree (actor_id) WHERE (actor_id IS NOT NULL);
+/// Database-managed CHECK constraints (0077): chk_payout_audit_actor_role, chk_payout_audit_action_not_empty, chk_payout_audit_non_system_actor.
+/// Database-managed Trigger (0077): trg_guard_partner_payout_audit_append_only (fn_guard_partner_payout_audit_append_only).
+model partner_payout_audit_logs {
+  id              String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  payout_id       String          @db.Uuid
+  partner_id      String          @db.Uuid
+  actor_id        String?         @db.Uuid
+  actor_role      String          @db.VarChar(32)
+  action          String          @db.VarChar(64)
+  from_status     String?         @db.VarChar(32)
+  to_status       String?         @db.VarChar(32)
+  reason          String?
+  metadata        Json            @default("{}")
+  created_at      DateTime        @default(now()) @db.Timestamptz(6)
+  partners        partners        @relation(fields: [partner_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  partner_payouts partner_payouts @relation(fields: [payout_id, partner_id], references: [id, partner_id], onDelete: Restrict, onUpdate: NoAction, map: "fk_payout_audit_payout_partner")
+  actor           public_users?   @relation("partner_payout_audit_actor", fields: [actor_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([payout_id, created_at(sort: Desc)], map: "idx_payout_audit_payout_created")
+  @@index([partner_id, created_at(sort: Desc)], map: "idx_payout_audit_partner_created")
+  @@schema("public")
+}
+
+/// Database-managed partial index (authoritative in SQL migration 0066):
+///   CREATE INDEX idx_attribution_outbox_status_pending ON public.attribution_outbox USING btree (status, created_at) WHERE ((status)::text = ANY ((ARRAY['pending'::character varying, 'failed'::character varying])::text[]));
 model attribution_outbox {
   id                 String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   user_id            String       @unique(map: "uq_attribution_outbox_user") @db.Uuid
@@ -4089,7 +4248,6 @@ model attribution_outbox {
   updated_at         DateTime     @default(now()) @db.Timestamptz(6)
   users              public_users @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
-  @@index([status, created_at], map: "idx_attribution_outbox_status_pending")
   @@schema("public")
 }
 
@@ -4161,7 +4319,7 @@ model financial_discrepancies {
 
 model financial_policy_registry {
   id                         String                               @id @db.VarChar(32)
-  policy_key                 String                               @unique(map: "uq_financial_policy_key") @db.VarChar(64)
+  policy_key                 String                               @unique(map: "financial_policy_registry_policy_key_key") @db.VarChar(64)
   title                      String                               @db.VarChar(150)
   category                   String                               @db.VarChar(64)
   category_label             String                               @db.VarChar(100)
@@ -4216,6 +4374,7 @@ model financial_policy_versions {
   @@unique([policy_id, version_number], map: "uq_policy_version")
   @@index([policy_id, version_number(sort: Desc)], map: "idx_policy_ver_policy_id")
   @@index([status], map: "idx_policy_ver_status")
+  @@index([version_hash], map: "idx_policy_ver_hash")
   @@schema("public")
 }
 
@@ -4259,6 +4418,8 @@ model financial_policy_version_endorsements {
   @@unique([policy_id, version_number, reviewer_id], map: "uq_policy_ver_reviewer")
   @@index([policy_id, version_number], map: "idx_endorsement_policy_ver")
   @@index([reviewer_id], map: "idx_endorsement_reviewer")
+  @@index([is_valid], map: "idx_endorsement_valid")
+  @@index([policy_version_hash], map: "idx_endorsement_ver_hash")
   @@schema("public")
 }
 

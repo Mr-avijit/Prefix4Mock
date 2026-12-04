@@ -24,11 +24,16 @@ export async function authenticateToken(
 ): Promise<void> {
   let token: string | null = null;
   let tokenFromCookie = false;
+  let tokenFromBearer = false;
 
-  // 1. Extract Bearer token from Authorization header if present
+  // 1. Extract non-empty Bearer token from Authorization header if present
   const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith("Bearer ")) {
-    token = authHeader.substring(7).trim();
+  if (typeof authHeader === "string" && /^Bearer\s+/i.test(authHeader)) {
+    const candidate = authHeader.replace(/^Bearer\s+/i, "").trim();
+    if (candidate.length > 0) {
+      token = candidate;
+      tokenFromBearer = true;
+    }
   }
 
   // 2. Fallback to HttpOnly cookie (e.g. browser navigation / cross-site requests)
@@ -78,6 +83,7 @@ export async function authenticateToken(
         req.user = appUser;
         req.token = token;
         req.authType = "app_session";
+        req.authTransport = tokenFromBearer && !tokenFromCookie ? "bearer" : "cookie";
         const decoded = jwt.decode(token) as any;
         if (decoded && typeof decoded === "object" && decoded.sid) {
           req.sessionId = decoded.sid;
@@ -97,6 +103,7 @@ export async function authenticateToken(
           req.token = refreshResult.accessToken;
           req.sessionId = refreshResult.sessionId;
           req.authType = "app_session";
+          req.authTransport = "cookie";
 
           SessionService.setAuthCookies(
             res,

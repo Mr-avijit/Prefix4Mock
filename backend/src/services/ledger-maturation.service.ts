@@ -107,13 +107,43 @@ export class LedgerMaturationService {
     amountPaise: bigint;
     reason: string;
   }> {
-    const candidate = await LedgerMaturationService.fetchEarningCandidate(earningId);
+    if (LedgerMaturationService.mockStoreOverride) {
+      return LedgerMaturationService.evaluateAndMature(null, earningId);
+    }
+
+    const prisma = getPrismaClient();
+    try {
+      return await (prisma as any).$transaction(
+        async (tx: any) => LedgerMaturationService.evaluateAndMature(tx, earningId),
+        { maxWait: 10000, timeout: 20000 }
+      );
+    } catch (err: any) {
+      if (err instanceof LedgerMaturationError) throw err;
+      logger.error(`[LedgerMaturationService] matureSingleEarning(${earningId}) transaction error:`, err?.message || err);
+      throw new LedgerMaturationError(
+        `Failed to mature earning '${earningId}': ${err?.message || String(err)}`,
+        500,
+        'MATURATION_TRANSACTION_FAILED'
+      );
+    }
+  }
+
+  private static async evaluateAndMature(
+    tx: any | null,
+    earningId: string
+  ): Promise<{
+    matured: boolean;
+    earningId: string;
+    amountPaise: bigint;
+    reason: string;
+  }> {
+    const candidate = await LedgerMaturationService.fetchAndLockEarningCandidate(tx, earningId);
     if (!candidate) {
       throw new LedgerMaturationError(`Earning '${earningId}' not found.`, 404, 'EARNING_NOT_FOUND');
     }
 
-    // 1. Maturation Eligibility Checks
-    // 1a. Must be in 'pending' status
+    // Re-checked AFTER acquiring L1 (partners) -> L3 (partner_earnings) row locks:
+    // 1a. Must strictly be 'pending'; reversed/cancelled/reserved/paid earnings can NEVER resurrect
     if (candidate.status !== 'pending') {
       return {
         matured: false,
@@ -123,7 +153,7 @@ export class LedgerMaturationService {
       };
     }
 
-    // 1b. Holding period check (must be in the past)
+    // 1b. Holding period check
     const now = new Date();
     if (new Date(candidate.available_at).getTime() > now.getTime()) {
       return {
@@ -134,8 +164,7 @@ export class LedgerMaturationService {
       };
     }
 
-    // 1c. STRICT BUSINESS POLICY GATE:
-    // Earnings created under unapproved policies can NEVER transition into available balances!
+    // 1c. Strict Business Policy Gate
     if (candidate.policy_approval_status !== 'approved') {
       return {
         matured: false,
@@ -145,7 +174,7 @@ export class LedgerMaturationService {
       };
     }
 
-    // 1d. Refund Reversal Check: Has this earning been reversed or subject to clawback?
+    // 1d. Refund Reversal Check (locked check prevents maturing alongside concurrent reversal)
     if (candidate.has_reversal) {
       return {
         matured: false,
@@ -155,7 +184,7 @@ export class LedgerMaturationService {
       };
     }
 
-    // 1e. Partner Status Eligibility Check
+    // 1e. Partner Status Eligibility Check (verified under L1 FOR UPDATE lock)
     if (candidate.partner_status && candidate.partner_status !== 'active') {
       return {
         matured: false,
@@ -165,12 +194,11 @@ export class LedgerMaturationService {
       };
     }
 
-    // 1f. MathGuard Validation
     MathGuard.validatePositivePaise(candidate.earned_amount_paise, 'earned_amount_paise');
 
-    // 2. Idempotency Check
+    // 2. Idempotency Check inside transaction
     const idempotencyKey = `mature_${candidate.id}`;
-    const alreadyMatured = await LedgerMaturationService.checkIdempotency(idempotencyKey);
+    const alreadyMatured = await LedgerMaturationService.checkIdempotency(idempotencyKey, tx);
     if (alreadyMatured) {
       return {
         matured: false,
@@ -180,11 +208,20 @@ export class LedgerMaturationService {
       };
     }
 
-    // 3. Perform Maturation:
-    // Append 'matured' event to append-only ledger and transition earning to 'available'
-    await LedgerMaturationService.executeMaturationTransition(candidate, idempotencyKey);
+    // 3. Guarded transition + append-only event inside same TX
+    const transitioned = await LedgerMaturationService.executeMaturationTransition(candidate, idempotencyKey, tx);
+    if (!transitioned) {
+      return {
+        matured: false,
+        earningId,
+        amountPaise: candidate.earned_amount_paise,
+        reason: `Earning '${earningId}' status changed concurrently before maturation completed.`,
+      };
+    }
 
-    logger.info(`[LedgerMaturationService] Earning ${earningId} successfully matured for partner ${candidate.partner_id}: ${candidate.earned_amount_paise} paise`);
+    logger.info(
+      `[LedgerMaturationService] Earning ${earningId} successfully matured for partner ${candidate.partner_id}: ${candidate.earned_amount_paise} paise`
+    );
 
     return {
       matured: true,
@@ -248,14 +285,14 @@ export class LedgerMaturationService {
   // DATA ACCESS & PERSISTENCE HELPERS
   // ===========================================================================
 
-  private static async fetchEarningCandidate(
+  private static async fetchAndLockEarningCandidate(
+    tx: any | null,
     earningId: string
   ): Promise<EarningMaturationCandidate | null> {
     if (LedgerMaturationService.mockStoreOverride) {
       const earning = LedgerMaturationService.mockStoreOverride.earnings.get(earningId);
       if (!earning) return null;
 
-      // Look up attribution
       let policyStatus = 'unapproved';
       for (const attr of LedgerMaturationService.mockStoreOverride.attributions.values()) {
         if (attr.payment_id === earning.payment_id) {
@@ -264,14 +301,12 @@ export class LedgerMaturationService {
         }
       }
 
-      // Look up partner status
       const partner = LedgerMaturationService.mockStoreOverride.partners.get(earning.partner_id);
       const partnerStatus = partner?.status || 'active';
 
-      // Look up reversals
       let hasReversal = false;
       for (const rev of LedgerMaturationService.mockStoreOverride.reversals.values()) {
-        if (rev.earning_id === earningId) {
+        if (rev.earning_id === earningId && rev.status !== 'clawback_voided') {
           hasReversal = true;
           break;
         }
@@ -291,42 +326,53 @@ export class LedgerMaturationService {
       };
     }
 
-    try {
-      const prisma = getPrismaClient();
-      const earning = await (prisma as any).partner_earnings.findUnique({
-        where: { id: earningId },
-        include: {
-          partners: true,
-          payments: {
-            include: {
-              partner_payment_attributions: true,
-            },
-          },
-          partner_commission_reversals: true,
-        },
-      });
+    // Lookup partner_id first so lock acquisition strictly follows L1 (partners) -> L3 (partner_earnings)
+    const preRows: any[] = await (tx as any).$queryRaw`
+      SELECT partner_id FROM public.partner_earnings WHERE id = ${earningId}::uuid
+    `;
+    const partnerId = preRows[0]?.partner_id;
+    if (!partnerId) return null;
 
-      if (!earning) return null;
+    // L1 lock: partners
+    const partnerRows: any[] = await (tx as any).$queryRaw`
+      SELECT id, status FROM public.partners WHERE id = ${partnerId}::uuid FOR UPDATE
+    `;
+    const partnerRow = partnerRows[0];
 
-      const attribution = earning.payments?.partner_payment_attributions;
-      const reversals = earning.partner_commission_reversals || [];
+    // L3 lock: partner_earnings
+    const earningRows: any[] = await (tx as any).$queryRaw`
+      SELECT id, partner_id, payment_id, user_id, earned_amount_paise, status, available_at
+      FROM public.partner_earnings
+      WHERE id = ${earningId}::uuid
+      FOR UPDATE
+    `;
+    const earning = earningRows[0];
+    if (!earning) return null;
 
-      return {
-        id: earning.id,
-        partner_id: earning.partner_id,
-        payment_id: earning.payment_id,
-        user_id: earning.user_id,
-        earned_amount_paise: BigInt(earning.earned_amount_paise),
-        status: earning.status,
-        available_at: new Date(earning.available_at),
-        policy_approval_status: attribution?.policy_approval_status || 'unapproved',
-        partner_status: earning.partners?.status || 'active',
-        has_reversal: reversals.length > 0,
-      };
-    } catch (err: any) {
-      logger.warn('[LedgerMaturationService] fetchEarningCandidate unapplied fallback:', err?.message);
-      return null;
-    }
+    const attribution = await (tx as any).partner_payment_attributions.findUnique({
+      where: { payment_id: earning.payment_id },
+      select: { policy_approval_status: true },
+    });
+
+    const reversals: any[] = await (tx as any).$queryRaw`
+      SELECT id, status FROM public.partner_commission_reversals
+      WHERE earning_id = ${earningId}::uuid
+        AND status <> 'clawback_voided'
+      FOR UPDATE
+    `;
+
+    return {
+      id: earning.id,
+      partner_id: earning.partner_id,
+      payment_id: earning.payment_id,
+      user_id: earning.user_id,
+      earned_amount_paise: BigInt(earning.earned_amount_paise),
+      status: earning.status,
+      available_at: new Date(earning.available_at),
+      policy_approval_status: attribution?.policy_approval_status || 'unapproved',
+      partner_status: partnerRow?.status || 'active',
+      has_reversal: reversals.length > 0,
+    };
   }
 
   private static async fetchPendingDueCandidates(
@@ -338,7 +384,7 @@ export class LedgerMaturationService {
       const results: EarningMaturationCandidate[] = [];
       for (const earning of LedgerMaturationService.mockStoreOverride.earnings.values()) {
         if (earning.status === 'pending' && new Date(earning.available_at).getTime() <= now.getTime()) {
-          const candidate = await LedgerMaturationService.fetchEarningCandidate(earning.id);
+          const candidate = await LedgerMaturationService.fetchAndLockEarningCandidate(null, earning.id);
           if (candidate) {
             results.push(candidate);
             if (results.length >= limit) break;
@@ -348,30 +394,31 @@ export class LedgerMaturationService {
       return results;
     }
 
-    try {
-      const prisma = getPrismaClient();
-      const rows = await (prisma as any).partner_earnings.findMany({
-        where: {
-          status: 'pending',
-          available_at: { lte: now },
-        },
-        take: limit,
-        orderBy: { available_at: 'asc' },
-      });
+    const prisma = getPrismaClient();
+    const rows = await (prisma as any).partner_earnings.findMany({
+      where: {
+        status: 'pending',
+        available_at: { lte: now },
+      },
+      take: limit,
+      orderBy: [{ available_at: 'asc' }, { id: 'asc' }],
+    });
 
-      const candidates: EarningMaturationCandidate[] = [];
-      for (const r of rows) {
-        const c = await LedgerMaturationService.fetchEarningCandidate(r.id);
-        if (c) candidates.push(c);
-      }
-      return candidates;
-    } catch (err: any) {
-      logger.warn('[LedgerMaturationService] fetchPendingDueCandidates unapplied fallback:', err?.message);
-      return [];
-    }
+    return rows.map((r: any) => ({
+      id: r.id,
+      partner_id: r.partner_id,
+      payment_id: r.payment_id,
+      user_id: r.user_id,
+      earned_amount_paise: BigInt(r.earned_amount_paise),
+      status: r.status,
+      available_at: new Date(r.available_at),
+    }));
   }
 
-  private static async checkIdempotency(idempotencyKey: string): Promise<boolean> {
+  private static async checkIdempotency(
+    idempotencyKey: string,
+    tx: any | null = null
+  ): Promise<boolean> {
     if (LedgerMaturationService.mockStoreOverride) {
       for (const event of LedgerMaturationService.mockStoreOverride.earningEvents.values()) {
         if (event.idempotency_key === idempotencyKey) {
@@ -381,22 +428,19 @@ export class LedgerMaturationService {
       return false;
     }
 
-    try {
-      const prisma = getPrismaClient();
-      const existing = await (prisma as any).partner_earning_events.findUnique({
-        where: { idempotency_key: idempotencyKey },
-      });
-      return !!existing;
-    } catch (err: any) {
-      logger.warn('[LedgerMaturationService] checkIdempotency unapplied fallback:', err?.message);
-      return false;
-    }
+    const db = tx || getPrismaClient();
+    const existing = await (db as any).partner_earning_events.findUnique({
+      where: { idempotency_key: idempotencyKey },
+      select: { id: true },
+    });
+    return !!existing;
   }
 
   private static async executeMaturationTransition(
     candidate: EarningMaturationCandidate,
-    idempotencyKey: string
-  ): Promise<void> {
+    idempotencyKey: string,
+    tx: any | null = null
+  ): Promise<boolean> {
     const eventRecord = {
       id: crypto.randomUUID(),
       earning_id: candidate.id,
@@ -415,31 +459,27 @@ export class LedgerMaturationService {
     };
 
     if (LedgerMaturationService.mockStoreOverride) {
-      // Update earning
       const earning = LedgerMaturationService.mockStoreOverride.earnings.get(candidate.id);
-      if (earning) {
-        earning.status = 'available';
-        earning.updated_at = new Date();
+      if (!earning || earning.status !== 'pending') {
+        return false;
       }
-      // Append event
+      earning.status = 'available';
+      earning.updated_at = new Date();
       LedgerMaturationService.mockStoreOverride.earningEvents.set(eventRecord.id, eventRecord);
-      return;
+      return true;
     }
 
-    try {
-      const prisma = getPrismaClient();
-      await (prisma as any).$transaction([
-        (prisma as any).partner_earnings.update({
-          where: { id: candidate.id },
-          data: { status: 'available', updated_at: new Date() },
-        }),
-        (prisma as any).partner_earning_events.create({
-          data: eventRecord,
-        }),
-      ]);
-    } catch (err: any) {
-      logger.error('[LedgerMaturationService] executeMaturationTransition error:', err?.message || err);
-      throw new LedgerMaturationError(`Failed to persist maturation transition: ${err?.message || err}`);
+    const upd = await (tx as any).partner_earnings.updateMany({
+      where: { id: candidate.id, status: 'pending' },
+      data: { status: 'available', updated_at: new Date() },
+    });
+    if (upd.count !== 1) {
+      return false;
     }
+
+    await (tx as any).partner_earning_events.create({
+      data: eventRecord,
+    });
+    return true;
   }
 }

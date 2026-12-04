@@ -17,6 +17,7 @@ export interface AuthenticatedRequest extends Request {
   user?: AuthenticatedUser;
   token?: string;
   authType?: "app_session" | "supabase";
+  authTransport?: "bearer" | "cookie";
   sessionId?: string;
 }
 

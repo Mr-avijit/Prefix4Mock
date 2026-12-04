@@ -1,4 +1,5 @@
 import { Response } from "express";
+import { sanitizeString } from "./redactor";
 
 // Production safety: Enable seamless BigInt JSON serialization across all Express responses
 if (typeof (BigInt.prototype as any).toJSON !== "function") {
@@ -14,6 +15,33 @@ export interface ApiResponse<T = any> {
   data?: T;
   error?: string;
   code?: string;
+}
+
+const SENSITIVE_INFRA_OR_STACK_REGEX =
+  /syntax error|relation .* does not exist|column .* does not exist|violates .* constraint|invalid input syntax|\bprisma\b|\bsupabase\b|\bpostgrest\b|connect ECONNREFUSED|\n\s+at\s+/i;
+
+/**
+ * Sanitizes client-facing error messages across both 4xx and 5xx responses without breaking
+ * safe validation feedback or leaking PII, ciphertext, hashes, secrets, DB errors, or stack traces.
+ */
+export function sanitizeClientErrorMessage(error: string, statusCode: number): string {
+  const raw = typeof error === "string" ? error : "Internal server error";
+  const redacted = sanitizeString(raw);
+  const containsSensitiveInfra = SENSITIVE_INFRA_OR_STACK_REGEX.test(redacted);
+
+  if (statusCode === 500 || statusCode > 503 || (statusCode >= 501 && statusCode !== 503)) {
+    return "Internal server error";
+  }
+
+  if (statusCode === 503) {
+    return containsSensitiveInfra ? "Service temporarily unavailable" : redacted;
+  }
+
+  if (containsSensitiveInfra) {
+    return "Request could not be processed";
+  }
+
+  return redacted;
 }
 
 export function sendSuccess<T>(
@@ -36,20 +64,7 @@ export function sendError(
   statusCode: number = 500,
   errorCode?: string
 ): Response {
-  // Production security & error response sanitization:
-  // Never expose internal database, infrastructure, SQL, schema, or 500 details to clients.
-  const isInternalServerError = statusCode === 500;
-  const containsSensitiveDbDetails =
-    statusCode >= 500 &&
-    typeof error === "string" &&
-    (/syntax error|relation .* does not exist|column .* does not exist|violates .* constraint|invalid input syntax|prisma|supabase|postgrest|connect ECONNREFUSED/i.test(
-      error
-    ));
-
-  const safeErrorMessage =
-    isInternalServerError || containsSensitiveDbDetails
-      ? (statusCode === 503 ? error : "Internal server error")
-      : error;
+  const safeErrorMessage = sanitizeClientErrorMessage(error, statusCode);
 
   const body: ApiResponse = {
     success: false,
