@@ -613,18 +613,26 @@ export class AdminController {
       const district = (req.query.district as string) || "all";
       const block = (req.query.block as string) || "all";
       const management = (req.query.management as string) || "all";
+      const category = (req.query.category as string) || "all";
       const status = (req.query.status as string) || "all";
+      const pin_code = (req.query.pin_code as string) || "";
       const page = parseInt((req.query.page as string) || "1", 10);
       const limit = parseInt((req.query.limit as string) || "10", 10);
+      const sortBy = (req.query.sortBy as string) || "name";
+      const sortOrder = ((req.query.sortOrder as string) || "ASC").toUpperCase() === "DESC" ? "DESC" : "ASC";
 
       const result = await SchoolService.getSchoolsList({
         search,
         district,
         block,
         management,
+        category,
         status,
+        pin_code,
         page,
         limit,
+        sortBy,
+        sortOrder,
       });
       sendSuccess(res, result);
     } catch (err: any) {
@@ -708,6 +716,7 @@ export class AdminController {
       const visibility = (req.query.visibility as string) || undefined;
       const campaignName = (req.query.campaign_name as string) || undefined;
       const partnerAssignment = (req.query.partner_assignment as string) || undefined;
+      const portalRole = (req.query.portal_role as string) || undefined;
       const page = parseInt((req.query.page as string) || "1", 10);
       const limit = parseInt((req.query.limit as string) || "10", 10);
 
@@ -718,6 +727,7 @@ export class AdminController {
         visibility,
         campaign_name: campaignName,
         partner_assignment: partnerAssignment,
+        portal_role: portalRole,
         page,
         limit,
       });

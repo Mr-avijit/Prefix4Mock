@@ -89,10 +89,11 @@ export default function ContentManagementClient() {
       setLoadingMetadata(true);
       const res = await fetch("/api/admin/content/schools/metadata");
       const json = await res.json();
-      if (json.status === "success") {
-        setDistricts(json.data.districts || []);
-        setCategories(json.data.categories || []);
-        setManagements(json.data.managements || []);
+      if (res.ok && (json.success || json.status === "success")) {
+        const data = json.data || json;
+        setDistricts(data.districts || []);
+        setCategories(data.categories || []);
+        setManagements(data.managements || []);
       }
     } catch (err) {
       console.error("Error loading school metadata:", err);
@@ -113,11 +114,12 @@ export default function ContentManagementClient() {
       if (target === "form") setLoadingFormBlocks(true);
       const res = await fetch(`/api/admin/content/schools/blocks?district=${encodeURIComponent(districtName)}`);
       const json = await res.json();
-      if (json.status === "success") {
+      if (res.ok && (json.success || json.status === "success")) {
+        const data = json.data || json;
         if (target === "filter") {
-          setBlocks(json.data.blocks || []);
+          setBlocks(data.blocks || []);
         } else {
-          setFormBlocksList(json.data.blocks || []);
+          setFormBlocksList(data.blocks || []);
         }
       }
     } catch (err) {
@@ -148,10 +150,11 @@ export default function ContentManagementClient() {
 
       const res = await fetch(`/api/admin/content/schools?${queryParams.toString()}`);
       const json = await res.json();
-      if (json.status === "success") {
-        setSchools(json.data.list || []);
-        setTotalRecords(json.data.totalRecords || 0);
-        setTotalPages(json.data.totalPages || 0);
+      if (res.ok && (json.success || json.status === "success")) {
+        const data = json.data || json;
+        setSchools(data.list || []);
+        setTotalRecords(data.totalRecords || 0);
+        setTotalPages(data.totalPages || 0);
       } else {
         setErrorOccurred(true);
         toast.error(json.message || "Failed to load school list.");
@@ -319,7 +322,7 @@ export default function ContentManagementClient() {
         ? "/api/admin/content/schools" 
         : `/api/admin/content/schools/${selectedSchoolId}`;
       
-      const method = drawerMode === "create" ? "POST" : "PATCH";
+      const method = drawerMode === "create" ? "POST" : "PUT";
 
       const res = await fetch(url, {
         method,
@@ -328,7 +331,7 @@ export default function ContentManagementClient() {
       });
 
       const json = await res.json();
-      if (json.status === "success") {
+      if (res.ok && (json.success || json.status === "success")) {
         toast.success(json.message || "School record saved successfully!");
         setDrawerOpen(false);
         fetchSchools();
@@ -354,12 +357,12 @@ export default function ContentManagementClient() {
 
     try {
       const res = await fetch(`/api/admin/content/schools/${school.id}`, {
-        method: "PATCH",
+        method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: nextStatus })
       });
       const json = await res.json();
-      if (json.status === "success") {
+      if (res.ok && (json.success || json.status === "success")) {
         toast.success(`School ${nextStatus === 'inactive' ? 'deactivated' : 'activated'} successfully!`);
         fetchSchools();
       } else {

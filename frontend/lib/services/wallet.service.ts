@@ -210,6 +210,7 @@ export class FrontendWalletService {
   static async adminListWallets(params: {
     role?: string;
     isFrozen?: boolean;
+    search?: string;
     page?: number;
     limit?: number;
   } = {}): Promise<{
@@ -219,6 +220,7 @@ export class FrontendWalletService {
     const query = new URLSearchParams();
     if (params.role && params.role !== "all") query.set("role", params.role);
     if (params.isFrozen !== undefined) query.set("isFrozen", String(params.isFrozen));
+    if (params.search && params.search.trim()) query.set("search", params.search.trim());
     if (params.page) query.set("page", String(params.page));
     if (params.limit) query.set("limit", String(params.limit));
 
@@ -236,8 +238,15 @@ export class FrontendWalletService {
     targetBalance?: "available" | "locked";
     reason: string;
     notes?: string;
+    idempotencyKey?: string;
   }): Promise<WalletTransaction> {
-    const res = await apiClient.post<any>("/api/admin/wallet/adjust", data);
+    const res = await apiClient.post<any>(
+      "/api/admin/wallet/adjust",
+      data,
+      data.idempotencyKey
+        ? { headers: { "idempotency-key": data.idempotencyKey } }
+        : undefined
+    );
     return res?.data !== undefined ? res.data : res;
   }
 

@@ -6,7 +6,7 @@ import DashboardWorkspace from "./DashboardWorkspace";
 import DashboardHeader from "../header/DashboardHeader";
 import MainContent from "./MainContent";
 import ShortLogo from "@/components/shared/ShortLogo";
-import { isDashboardNavItemActive } from "../navigationConfig";
+import { ADMIN_MORE_SUBNAV_ITEMS, isDashboardNavItemActive } from "../navigationConfig";
 import { resolveSidebarNavigationSections } from "../sidebar/SidebarNavigation";
 import { useAuth } from "@/components/shared/AuthProvider";
 import { motion, AnimatePresence } from "framer-motion";
@@ -219,28 +219,57 @@ export default function DashboardShell({ role, children, initialWallet = null }:
                     const Icon = item.icon;
 
                     return (
-                      <Link
-                        key={item.label}
-                        href={item.href}
-                        className={`flex items-center gap-3.5 px-3.5 py-2.5 rounded-lg text-xs font-semibold tracking-wide transition-all cursor-pointer ${
-                          isActive
-                            ? "bg-slate-800 text-white border-l-2 border-indigo-500"
-                            : "text-slate-400 hover:bg-slate-900 hover:text-white"
-                        }`}
-                      >
-                        <Icon
-                          size={16}
-                          className={`shrink-0 ${isActive ? "text-indigo-400" : "text-slate-500"}`}
-                        />
-                        <span className="flex-1">{item.label}</span>
-                        {item.badge && (
-                          <span className={`px-1.5 py-0.5 rounded text-[8px] font-black shrink-0 ${
-                            isActive ? "bg-white/20 text-white" : "bg-indigo-950 text-indigo-400 border border-indigo-850"
-                          }`}>
-                            {item.badge}
-                          </span>
+                      <div key={item.label} className="space-y-1">
+                        <Link
+                          href={item.href}
+                          onClick={() => setIsMobileOpen(false)}
+                          className={`flex items-center gap-3.5 px-3.5 py-2.5 rounded-lg text-xs font-semibold tracking-wide transition-all cursor-pointer ${
+                            isActive
+                              ? "bg-slate-800 text-white border-l-2 border-indigo-500"
+                              : "text-slate-400 hover:bg-slate-900 hover:text-white"
+                          }`}
+                        >
+                          <Icon
+                            size={16}
+                            className={`shrink-0 ${isActive ? "text-indigo-400" : "text-slate-500"}`}
+                          />
+                          <span className="flex-1">{item.label}</span>
+                          {item.badge && (
+                            <span className={`px-1.5 py-0.5 rounded text-[8px] font-black shrink-0 ${
+                              isActive ? "bg-white/20 text-white" : "bg-indigo-950 text-indigo-400 border border-indigo-850"
+                            }`}>
+                              {item.badge}
+                            </span>
+                          )}
+                        </Link>
+                        {item.href === "/admin/more" && isActive && (
+                          <div className="ml-6 pl-3 border-l border-slate-800 space-y-1">
+                            {ADMIN_MORE_SUBNAV_ITEMS.map((sub) => {
+                              const SubIcon = sub.icon;
+                              const isSubActive = isDashboardNavItemActive(
+                                pathname,
+                                searchQueryString,
+                                sub.href
+                              );
+                              return (
+                                <Link
+                                  key={sub.href}
+                                  href={sub.href}
+                                  onClick={() => setIsMobileOpen(false)}
+                                  className={`flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-all ${
+                                    isSubActive
+                                      ? "bg-indigo-500/15 text-indigo-300"
+                                      : "text-slate-400 hover:bg-slate-900 hover:text-white"
+                                  }`}
+                                >
+                                  <SubIcon size={13} className="shrink-0" />
+                                  <span>{sub.label}</span>
+                                </Link>
+                              );
+                            })}
+                          </div>
                         )}
-                      </Link>
+                      </div>
                     );
                   })}
                 </div>
@@ -249,6 +278,7 @@ export default function DashboardShell({ role, children, initialWallet = null }:
                 <div className="border-t border-border/10 pt-4 mt-6 space-y-1">
                   <Link
                     href={mobileHelpHref}
+                    onClick={() => setIsMobileOpen(false)}
                     className={`flex items-center gap-3.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all ${
                       pathname === mobileHelpHref ||
                       pathname.startsWith(mobileHelpHref + "/") ||
@@ -261,6 +291,7 @@ export default function DashboardShell({ role, children, initialWallet = null }:
                   </Link>
                   <Link
                     href={mobileProfileHref}
+                    onClick={() => setIsMobileOpen(false)}
                     className="flex items-center gap-3.5 px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-400 hover:bg-slate-900 hover:text-white transition-all"
                   >
                     <span>Settings</span>

@@ -40,6 +40,9 @@ export function requirePayoutCapability(...required: PayoutCapability[]) {
       };
       next();
     } catch (err: any) {
+      if (err && typeof err === "object" && typeof err.diagnosticCode === "string") {
+        res.setHeader("X-Rbac-Diagnostic-Code", err.diagnosticCode);
+      }
       if (err instanceof PartnerPayoutDomainError) {
         sendPayoutErrorResponse(res, err);
         return;

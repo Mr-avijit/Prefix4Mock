@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { 
   FrontendWalletService, 
   UserWallet, 
   WalletTransaction, 
   ExpertQuotaProgress 
 } from "@/lib/services/wallet.service";
+import { useWalletRealtime } from "@/lib/hooks/useWalletRealtime";
 import { WalletStatementTable } from "@/components/shared/wallet/WalletStatementTable";
 import { 
   Wallet, 
@@ -28,28 +29,42 @@ export function ExpertWalletView() {
   const [isLoading, setIsLoading] = useState(true);
   const [filterType, setFilterType] = useState<string>("all");
 
-  const loadData = async (page = 1, type = filterType) => {
-    setIsLoading(true);
+  const pageRef = useRef(1);
+  const requestSeqRef = useRef(0);
+  useEffect(() => {
+    pageRef.current = pagination.page;
+  }, [pagination.page]);
+
+  const loadData = useCallback(async (page = 1, type = filterType, silent = false) => {
+    const reqId = ++requestSeqRef.current;
+    if (!silent) setIsLoading(true);
     try {
       const [walletRes, quotaRes, stmtRes] = await Promise.all([
         FrontendWalletService.getMyWallet(),
         FrontendWalletService.getMyQuotaProgress(),
         FrontendWalletService.getMyStatement({ page, limit: 20, type }),
       ]);
+      if (reqId !== requestSeqRef.current) return;
       setWallet(walletRes);
       setQuota(quotaRes);
       setTransactions(stmtRes.transactions);
       setPagination(stmtRes.pagination);
     } catch (err) {
+      if (reqId !== requestSeqRef.current) return;
       console.error("Failed to load expert wallet data:", err);
     } finally {
-      setIsLoading(false);
+      if (!silent && reqId === requestSeqRef.current) setIsLoading(false);
     }
-  };
+  }, [filterType]);
 
   useEffect(() => {
-    loadData(1, filterType);
-  }, [filterType]);
+    void loadData(1, filterType);
+  }, [filterType, loadData]);
+
+  useWalletRealtime({
+    role: "expert",
+    onRefresh: () => loadData(pageRef.current, filterType, true),
+  });
 
   const handleFilterChange = (filters: { type?: string }) => {
     if (filters.type) {

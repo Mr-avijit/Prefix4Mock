@@ -1,7 +1,31 @@
 // backend/src/services/wallet.service.ts
+import { EventEmitter } from "node:events";
 import { prisma } from "../config/prisma";
 import { MathGuard, MathGuardError, WalletBalances, BalanceTarget, TransactionDirection } from "./mathguard.service";
 import { logger } from "../utils/logger";
+
+export const ALLOWED_WALLET_BENEFICIARY_ROLES = new Set(["student", "aspirant", "expert"]);
+export const EXCLUDED_ADMIN_ROLES = new Set(["admin", "super_admin", "superadmin"]);
+
+export class WalletAuthorizationError extends MathGuardError {
+  public readonly statusCode: number;
+
+  constructor(message: string, code = "WALLET_AUTHORIZATION_FORBIDDEN", statusCode = 403) {
+    super(message, code);
+    this.name = "WalletAuthorizationError";
+    this.statusCode = statusCode;
+  }
+}
+
+export interface WalletRealtimeEventPayload {
+  userId: string;
+  walletId: string;
+  eventType: "transaction" | "freeze_updated" | "wallet_updated";
+  transactionId?: string;
+  direction?: TransactionDirection;
+  isFrozen?: boolean;
+  updatedAt: string;
+}
 
 export interface UserWalletData {
   id: string;
@@ -128,16 +152,245 @@ export interface ExpertQuotaProgress {
 
 export class WalletService {
   private static cachedPolicy: LibraryFinancialPolicy | null = null;
+  private static readonly realtimeBus = new EventEmitter();
+
+  static {
+    WalletService.realtimeBus.setMaxListeners(500);
+  }
 
   /**
-   * Helper to retrieve or create a user wallet atomically.
+   * Subscribe to real-time wallet updates for a specific authenticated beneficiary userId.
+   */
+  public static onWalletUpdated(
+    userId: string,
+    listener: (payload: WalletRealtimeEventPayload) => void
+  ): () => void {
+    const channel = `wallet:${userId}`;
+    this.realtimeBus.on(channel, listener);
+    return () => {
+      this.realtimeBus.off(channel, listener);
+    };
+  }
+
+  private static emitWalletUpdated(payload: WalletRealtimeEventPayload): void {
+    try {
+      this.realtimeBus.emit(`wallet:${payload.userId}`, payload);
+    } catch (err: any) {
+      logger.warn(`[WalletService.emitWalletUpdated] Listener dispatch error: ${err?.message || err}`);
+    }
+  }
+
+  /**
+   * Resolves all Admin / SuperAdmin user IDs from authoritative database tables
+   * (public.admin_profiles and public.user_roles) for beneficiary exclusion.
+   */
+  public static async getExcludedAdminUserIds(): Promise<string[]> {
+    const excluded = new Set<string>();
+    try {
+      if (typeof (prisma as any)?.admin_profiles?.findMany === "function") {
+        const profiles = await (prisma as any).admin_profiles.findMany({
+          select: { user_id: true },
+        });
+        for (const p of profiles || []) {
+          if (p?.user_id) excluded.add(String(p.user_id));
+        }
+      }
+    } catch (err: any) {
+      logger.warn(`[WalletService.getExcludedAdminUserIds] admin_profiles lookup warning: ${err?.message || err}`);
+    }
+
+    try {
+      if (typeof (prisma as any)?.user_roles?.findMany === "function") {
+        const adminRoles = await (prisma as any).user_roles.findMany({
+          where: {
+            roles: {
+              code: { in: ["admin", "super_admin", "superadmin"] },
+            },
+          },
+          select: { user_id: true },
+        });
+        for (const r of adminRoles || []) {
+          if (r?.user_id) excluded.add(String(r.user_id));
+        }
+      }
+    } catch (err: any) {
+      logger.warn(`[WalletService.getExcludedAdminUserIds] user_roles lookup warning: ${err?.message || err}`);
+    }
+
+    return Array.from(excluded);
+  }
+
+  /**
+   * Inspects authoritative DB tables to verify whether a user is an Admin or SuperAdmin operator.
+   */
+  public static async isAdminOperator(userId: string): Promise<boolean> {
+    if (!userId) return false;
+    try {
+      if (typeof (prisma as any)?.admin_profiles?.findFirst === "function") {
+        const profile = await (prisma as any).admin_profiles.findFirst({
+          where: { user_id: userId },
+          select: { id: true, admin_level: true },
+        });
+        if (profile) return true;
+      }
+    } catch (err: any) {
+      logger.warn(`[WalletService.isAdminOperator] admin_profiles check failed: ${err?.message || err}`);
+    }
+
+    try {
+      if (typeof (prisma as any)?.user_roles?.findMany === "function") {
+        const userRoles = await (prisma as any).user_roles.findMany({
+          where: { user_id: userId },
+          include: { roles: { select: { code: true } } },
+        });
+        if (Array.isArray(userRoles)) {
+          for (const ur of userRoles) {
+            const code = String(ur?.roles?.code || "").trim().toLowerCase();
+            if (EXCLUDED_ADMIN_ROLES.has(code)) {
+              return true;
+            }
+          }
+        }
+      }
+    } catch (err: any) {
+      logger.warn(`[WalletService.isAdminOperator] user_roles check failed: ${err?.message || err}`);
+    }
+
+    return false;
+  }
+
+  /**
+   * Enforces strict beneficiary isolation:
+   * - Rejects self-credit / self-adjustment (actorId === userId)
+   * - Rejects Admin / SuperAdmin accounts (via role claim, user_wallets.role, admin_profiles, user_roles)
+   * - Rejects Partner-only / non-beneficiary roles (partner earnings remain strictly in partner_earnings)
+   */
+  public static async assertBeneficiaryEligible(
+    targetUserId: string,
+    options: {
+      actorId?: string;
+      roleClaim?: string;
+      existingWalletRole?: string;
+    } = {}
+  ): Promise<void> {
+    if (!targetUserId || !String(targetUserId).trim()) {
+      throw new WalletAuthorizationError("Valid target beneficiary userId is required.", "INVALID_TARGET_USER", 400);
+    }
+
+    if (options.actorId && options.actorId === targetUserId) {
+      throw new WalletAuthorizationError(
+        "Administrators cannot credit, debit, freeze, or adjust their own wallet.",
+        "SELF_WALLET_ADJUSTMENT_FORBIDDEN",
+        403
+      );
+    }
+
+    const normalizedClaim = String(options.roleClaim || "").trim().toLowerCase();
+    if (normalizedClaim) {
+      if (EXCLUDED_ADMIN_ROLES.has(normalizedClaim)) {
+        throw new WalletAuthorizationError(
+          "Admin and SuperAdmin accounts are excluded from ordinary beneficiary wallets.",
+          "ADMIN_WALLET_FORBIDDEN",
+          403
+        );
+      }
+      if (!ALLOWED_WALLET_BENEFICIARY_ROLES.has(normalizedClaim)) {
+        throw new WalletAuthorizationError(
+          `Role '${normalizedClaim}' is not eligible for user_wallets. Only Student, Aspirant, and Expert beneficiaries may hold wallets.`,
+          "ROLE_NOT_WALLET_ELIGIBLE",
+          403
+        );
+      }
+    }
+
+    const normalizedWalletRole = String(options.existingWalletRole || "").trim().toLowerCase();
+    if (normalizedWalletRole && EXCLUDED_ADMIN_ROLES.has(normalizedWalletRole)) {
+      throw new WalletAuthorizationError(
+        "Legacy admin wallet accounts cannot receive credits, debits, or adjustments.",
+        "ADMIN_WALLET_TARGET_FORBIDDEN",
+        403
+      );
+    }
+
+    if (await this.isAdminOperator(targetUserId)) {
+      throw new WalletAuthorizationError(
+        "Admin and SuperAdmin accounts cannot hold, initialize, or receive beneficiary wallet credits.",
+        "ADMIN_WALLET_TARGET_FORBIDDEN",
+        403
+      );
+    }
+
+    // Check existing wallet role or DB user_roles when no admin match
+    if (typeof (prisma as any)?.user_wallets?.findUnique === "function" && !options.existingWalletRole) {
+      try {
+        const existingWallet = await (prisma as any).user_wallets.findUnique({
+          where: { user_id: targetUserId },
+          select: { role: true },
+        });
+        const wRole = String(existingWallet?.role || "").trim().toLowerCase();
+        if (wRole && EXCLUDED_ADMIN_ROLES.has(wRole)) {
+          throw new WalletAuthorizationError(
+            "Target account holds a restricted admin role wallet and cannot be modified.",
+            "ADMIN_WALLET_TARGET_FORBIDDEN",
+            403
+          );
+        }
+      } catch (err: any) {
+        if (err instanceof WalletAuthorizationError) throw err;
+      }
+    }
+
+    // Ensure partner-only users without a beneficiary role cannot hold user_wallets
+    if (typeof (prisma as any)?.user_roles?.findMany === "function") {
+      try {
+        const dbRoles = await (prisma as any).user_roles.findMany({
+          where: { user_id: targetUserId },
+          include: { roles: { select: { code: true } } },
+        });
+        if (Array.isArray(dbRoles) && dbRoles.length > 0) {
+          const codes = dbRoles.map((r: any) => String(r?.roles?.code || "").trim().toLowerCase()).filter(Boolean);
+          if (codes.some((c) => EXCLUDED_ADMIN_ROLES.has(c))) {
+            throw new WalletAuthorizationError(
+              "Admin and SuperAdmin accounts cannot hold, initialize, or receive beneficiary wallet credits.",
+              "ADMIN_WALLET_TARGET_FORBIDDEN",
+              403
+            );
+          }
+          const hasBeneficiaryRole = codes.some((c) => ALLOWED_WALLET_BENEFICIARY_ROLES.has(c));
+          if (!hasBeneficiaryRole) {
+            throw new WalletAuthorizationError(
+              "Account does not hold an eligible Student, Aspirant, or Expert beneficiary role.",
+              "ROLE_NOT_WALLET_ELIGIBLE",
+              403
+            );
+          }
+        }
+      } catch (err: any) {
+        if (err instanceof WalletAuthorizationError) throw err;
+      }
+    }
+  }
+
+  /**
+   * Helper to retrieve or create a user wallet atomically for eligible beneficiaries only.
    */
   public static async getOrCreateWallet(userId: string, role: string): Promise<UserWalletData> {
+    const normalizedRole = String(role || "").trim().toLowerCase();
+    await this.assertBeneficiaryEligible(userId, { roleClaim: normalizedRole });
+
     const existing = await (prisma as any).user_wallets.findUnique({
       where: { user_id: userId },
     });
 
     if (existing) {
+      const existingRole = String(existing.role || "").trim().toLowerCase();
+      if (EXCLUDED_ADMIN_ROLES.has(existingRole)) {
+        throw new WalletAuthorizationError(
+          "Admin accounts cannot access beneficiary wallets.",
+          "ADMIN_WALLET_FORBIDDEN",
+          403
+        );
+      }
       return existing;
     }
 
@@ -145,7 +398,7 @@ export class WalletService {
       const created = await (prisma as any).user_wallets.create({
         data: {
           user_id: userId,
-          role,
+          role: normalizedRole,
           currency: 'INR',
           available_balance_paise: 0n,
           pending_balance_paise: 0n,
@@ -433,6 +686,9 @@ export class WalletService {
 
     MathGuard.validatePositivePaise(amountPaise, 'amountPaise');
 
+    // Enforce beneficiary eligibility & self-adjustment block before any ledger mutation
+    await this.assertBeneficiaryEligible(userId, { actorId });
+
     // Idempotency Check (Fast Path)
     const existingTx = await (prisma as any).wallet_transactions.findUnique({
       where: { idempotency_key: idempotencyKey },
@@ -443,7 +699,7 @@ export class WalletService {
     }
 
     // Execute atomically inside Prisma transaction
-    return await prisma.$transaction(async (tx: any) => {
+    const committedTx = await prisma.$transaction(async (tx: any) => {
       // Re-verify idempotency within transaction lock
       const concurrentTx = await tx.wallet_transactions.findUnique({
         where: { idempotency_key: idempotencyKey },
@@ -459,6 +715,15 @@ export class WalletService {
 
       if (!wallet) {
         throw new MathGuardError(`Wallet not found for user: ${userId}`, 'WALLET_NOT_FOUND');
+      }
+
+      const walletRole = String(wallet.role || '').trim().toLowerCase();
+      if (EXCLUDED_ADMIN_ROLES.has(walletRole)) {
+        throw new WalletAuthorizationError(
+          'Admin and SuperAdmin wallet accounts cannot process ledger transactions.',
+          'ADMIN_WALLET_TARGET_FORBIDDEN',
+          403
+        );
       }
 
       if (wallet.is_frozen) {
@@ -532,6 +797,17 @@ export class WalletService {
 
       return createdTx;
     });
+
+    this.emitWalletUpdated({
+      userId,
+      walletId: committedTx.wallet_id,
+      eventType: "transaction",
+      transactionId: committedTx.id,
+      direction,
+      updatedAt: new Date().toISOString(),
+    });
+
+    return committedTx;
   }
 
   /**
@@ -736,8 +1012,13 @@ export class WalletService {
 
     let releasedCount = 0;
     let totalReleasedPaise = 0n;
+    const releasedEvents: Array<{ userId: string; walletId: string; txId: string }> = [];
 
     for (const reward of candidateRewards) {
+      if (await this.isAdminOperator(reward.user_id)) {
+        continue;
+      }
+
       const releaseIdempotencyKey = MathGuard.generateIdempotencyKey('release', reward.id);
       const existingRelease = await (prisma as any).wallet_transactions.findUnique({
         where: { idempotency_key: releaseIdempotencyKey },
@@ -753,7 +1034,11 @@ export class WalletService {
             where: { user_id: reward.user_id },
           });
 
-          if (!wallet || wallet.is_frozen) {
+          if (
+            !wallet ||
+            wallet.is_frozen ||
+            EXCLUDED_ADMIN_ROLES.has(String(wallet.role || '').trim().toLowerCase())
+          ) {
             return;
           }
 
@@ -779,7 +1064,7 @@ export class WalletService {
             },
           });
 
-          await tx.wallet_transactions.create({
+          const releaseTx = await tx.wallet_transactions.create({
             data: {
               wallet_id: wallet.id,
               user_id: reward.user_id,
@@ -798,10 +1083,26 @@ export class WalletService {
 
           releasedCount++;
           totalReleasedPaise += rewardPaise;
+          releasedEvents.push({
+            userId: reward.user_id,
+            walletId: wallet.id,
+            txId: releaseTx.id,
+          });
         });
       } catch (err) {
         logger.error(`Error releasing reward ${reward.id}:`, err);
       }
+    }
+
+    for (const evt of releasedEvents) {
+      this.emitWalletUpdated({
+        userId: evt.userId,
+        walletId: evt.walletId,
+        eventType: "transaction",
+        transactionId: evt.txId,
+        direction: "credit",
+        updatedAt: new Date().toISOString(),
+      });
     }
 
     return { releasedCount, totalReleasedPaise };
@@ -867,9 +1168,19 @@ export class WalletService {
       targetBalance?: BalanceTarget;
       reason: string;
       notes?: string;
+      idempotencyKey?: string;
     }
   ): Promise<WalletTransactionData> {
-    const { amountPaise, direction, targetBalance = 'available', reason, notes } = params;
+    const {
+      amountPaise,
+      direction,
+      targetBalance = 'available',
+      reason,
+      notes,
+      idempotencyKey: clientKey,
+    } = params;
+
+    await this.assertBeneficiaryEligible(targetUserId, { actorId: adminId });
 
     if (!reason || !reason.trim()) {
       throw new MathGuardError('Mandatory audit reason must be provided for admin adjustments', 'MISSING_REASON');
@@ -883,11 +1194,12 @@ export class WalletService {
       );
     }
 
+    const keySeed = clientKey && clientKey.trim().length > 0 ? clientKey.trim() : `${Date.now()}`;
     const idempotencyKey = MathGuard.generateIdempotencyKey(
       'admin_adj',
       adminId,
       targetUserId,
-      Date.now()
+      keySeed
     );
 
     const txType = direction === 'credit' ? 'admin_credit' : 'admin_debit';
@@ -907,13 +1219,14 @@ export class WalletService {
         reason,
         notes: notes || null,
         policyVersion: policy.version,
+        idempotencySeed: keySeed,
       },
       actorId: adminId,
     });
   }
 
   /**
-   * Freeze / Unfreeze user wallet.
+   * Freeze / Unfreeze user wallet (strictly restricted to eligible non-admin beneficiary accounts).
    */
   public static async setWalletFreezeStatus(
     adminId: string,
@@ -921,12 +1234,23 @@ export class WalletService {
     isFrozen: boolean,
     freezeReason?: string
   ): Promise<UserWalletData> {
+    await this.assertBeneficiaryEligible(targetUserId, { actorId: adminId });
+
     const wallet = await (prisma as any).user_wallets.findUnique({
       where: { user_id: targetUserId },
     });
 
     if (!wallet) {
       throw new MathGuardError('Target wallet not found', 'WALLET_NOT_FOUND');
+    }
+
+    const walletRole = String(wallet.role || '').trim().toLowerCase();
+    if (EXCLUDED_ADMIN_ROLES.has(walletRole)) {
+      throw new WalletAuthorizationError(
+        'Admin wallet accounts cannot be modified through beneficiary wallet controls.',
+        'ADMIN_WALLET_TARGET_FORBIDDEN',
+        403
+      );
     }
 
     const updated = await (prisma as any).user_wallets.update({
@@ -948,6 +1272,14 @@ export class WalletService {
           reason: freezeReason || null,
         },
       },
+    });
+
+    this.emitWalletUpdated({
+      userId: targetUserId,
+      walletId: wallet.id,
+      eventType: "freeze_updated",
+      isFrozen,
+      updatedAt: new Date().toISOString(),
     });
 
     return updated;
@@ -1048,12 +1380,33 @@ export class WalletService {
     const limit = Math.max(1, Math.min(100, filters.limit || 20));
     const skip = (page - 1) * limit;
 
-    const where: any = {};
-    if (filters.role && filters.role !== 'all') {
-      where.role = filters.role;
+    const normalizedRole = String(filters.role || 'all').trim().toLowerCase();
+    if (normalizedRole !== 'all' && !ALLOWED_WALLET_BENEFICIARY_ROLES.has(normalizedRole)) {
+      return {
+        wallets: [],
+        pagination: { total: 0, page, limit, totalPages: 0 },
+      };
+    }
+
+    const excludedAdminIds = await this.getExcludedAdminUserIds();
+
+    const where: any = {
+      role: normalizedRole !== 'all'
+        ? normalizedRole
+        : { in: Array.from(ALLOWED_WALLET_BENEFICIARY_ROLES) },
+    };
+
+    if (excludedAdminIds.length > 0) {
+      where.user_id = { notIn: excludedAdminIds };
     }
     if (filters.isFrozen !== undefined) {
       where.is_frozen = filters.isFrozen;
+    }
+    if (filters.search && filters.search.trim()) {
+      const term = filters.search.trim();
+      where.users = {
+        email: { contains: term, mode: 'insensitive' },
+      };
     }
 
     const [total, rawWallets] = await Promise.all([

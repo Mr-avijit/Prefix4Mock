@@ -135,14 +135,18 @@ async function runTests() {
       false
     );
 
-    // Admin with explicit PAYOUT_KYC_VIEW sees /admin/partners/kyc
+    // P13 Gate 3: Financial Ops & Partner KYC removed from all Admin sidebars (even when PAYOUT_KYC_VIEW is present)
     const kycAdminNav = resolveSidebarNavigationSections({
       role: "admin",
       payoutCapabilities: ["PAYOUT_READ", "PAYOUT_KYC_VIEW"],
     });
     assert.strictEqual(
       kycAdminNav.secondaryItems.some((i) => i.href === "/admin/partners/kyc"),
-      true
+      false
+    );
+    assert.strictEqual(
+      kycAdminNav.secondaryItems.some((i) => i.href === "/admin/financial-operations"),
+      false
     );
   });
 

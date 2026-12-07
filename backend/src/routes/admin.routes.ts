@@ -61,6 +61,7 @@ adminRouter.get("/content/schools/metadata", AdminController.getSchoolMetadata);
 adminRouter.get("/content/schools/blocks", AdminController.getSchoolBlocks);
 adminRouter.get("/content/schools/:id", AdminController.getSchoolDetails);
 adminRouter.put("/content/schools/:id", AdminController.updateSchool);
+adminRouter.patch("/content/schools/:id", AdminController.updateSchool);
 
 // Coupons
 adminRouter.post("/coupons/generate-code", AdminController.generateCouponCode);

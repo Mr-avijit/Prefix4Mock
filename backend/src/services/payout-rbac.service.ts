@@ -166,7 +166,7 @@ export class PayoutRbacService {
    * Fail-closed: returns empty capability list when data is missing or unmapped.
    * Never grants payout privileges merely for Expert, Partner, or generic Admin membership.
    */
-  public static async getUserAuthorizationContext(userId: string): Promise<PayoutAuthorizationContext> {
+  public static async getUserAuthorizationContext(userId: string): Promise<PayoutAuthorizationContext & { dependencyErrorCode?: "RBAC_DEPENDENCY_UNAVAILABLE" }> {
     if (!userId || typeof userId !== "string") {
       return {
         userId: "",
@@ -307,14 +307,15 @@ export class PayoutRbacService {
         source: "database",
       };
     } catch (err: any) {
-      // Fail closed on RBAC resolution error
-      logger.error("[PayoutRbacService] Failed resolving payout permissions (failing closed):", err?.message || err);
+      // Fail closed on RBAC resolution error with explicit internal classification
+      logger.error("[PayoutRbacService] Failed resolving payout permissions (failing closed) [classification=RBAC_DEPENDENCY_UNAVAILABLE]:", err?.message || err);
       return {
         userId,
         roles: [],
         capabilities: [],
         explicitlyDeniedCapabilities: [],
         source: "database",
+        dependencyErrorCode: "RBAC_DEPENDENCY_UNAVAILABLE",
       };
     }
   }
@@ -348,11 +349,15 @@ export class PayoutRbacService {
     const missing = required.filter((cap) => !capSet.has(cap));
 
     if (missing.length > 0) {
-      throw new PartnerPayoutDomainError(
+      const domainErr = new PartnerPayoutDomainError(
         `Forbidden: Insufficient payout permissions (missing: ${missing.join(", ")}).`,
         403,
         PAYOUT_ERROR_CODES.INSUFFICIENT_PAYOUT_PERMISSION
-      );
+      ) as PartnerPayoutDomainError & { diagnosticCode?: string };
+      if (ctx.dependencyErrorCode) {
+        domainErr.diagnosticCode = ctx.dependencyErrorCode;
+      }
+      throw domainErr;
     }
 
     return ctx;

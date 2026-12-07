@@ -27,6 +27,18 @@ export async function getWalletBalanceAction(): Promise<WalletActionResult> {
       return { success: false, error: "Unauthorized: No active session." };
     }
 
+    const userRole = String((user as { role?: string }).role || "").toLowerCase();
+    if (
+      userRole !== "student" &&
+      userRole !== "aspirant" &&
+      userRole !== "expert"
+    ) {
+      return {
+        success: false,
+        error: "Wallet balance is restricted to eligible beneficiary roles.",
+      };
+    }
+
     // 2. Resolve session token
     const cookieStore = await cookies();
     const token =

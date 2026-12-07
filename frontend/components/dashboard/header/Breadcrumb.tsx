@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 
@@ -9,8 +9,35 @@ interface BreadcrumbProps {
   role: string;
 }
 
+const ADMIN_MORE_SUBROUTES = new Set([
+  "coupons",
+  "subscriptions",
+  "content",
+  "drivers",
+  "wallet",
+  "partners",
+  "roadmaps",
+  "taxonomy",
+  "financial-operations",
+]);
+
 export default function Breadcrumb({ role }: BreadcrumbProps) {
+  return (
+    <React.Suspense
+      fallback={
+        <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-[#7A8EAC] select-none tracking-wide capitalize">
+          {role}
+        </div>
+      }
+    >
+      <BreadcrumbInner role={role} />
+    </React.Suspense>
+  );
+}
+
+function BreadcrumbInner({ role }: BreadcrumbProps) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
 
   const getBreadcrumbs = () => {
     const paths = pathname.split("/").filter(Boolean);
@@ -41,23 +68,41 @@ export default function Breadcrumb({ role }: BreadcrumbProps) {
     });
 
     // Check if we are on one of the 'More' sub-modules
-    const moreSubRoutes = ["coupons", "subscriptions", "content", "drivers"];
-    const currentSubRoute = paths[1]; // e.g. "coupons"
+    const currentSubRoute = paths[1]; // e.g. "coupons", "content", "wallet", "partners"
     
     if (
       paths[0]?.toLowerCase() === "admin" && 
       currentSubRoute && 
-      moreSubRoutes.includes(currentSubRoute.toLowerCase())
+      ADMIN_MORE_SUBROUTES.has(currentSubRoute.toLowerCase())
     ) {
-      // Insert 'More' before the last item (e.g. ADMIN > MORE > COUPONS)
+      // Insert 'More' before the sub-module crumbs (e.g. ADMIN > MORE > WALLET)
       const moreCrumb = {
         label: "More",
         href: "/admin/more",
         isLast: false,
       };
       if (list.length > 0) {
-        list.splice(list.length - 1, 0, moreCrumb);
+        list.splice(0, 0, moreCrumb);
       }
+    }
+
+    // Handle /admin/more?tab=... query tabs in breadcrumb
+    const activeTab = searchParams?.get("tab") || searchParams?.get("view");
+    if (
+      paths[0]?.toLowerCase() === "admin" &&
+      currentSubRoute?.toLowerCase() === "more" &&
+      activeTab &&
+      list.length > 0
+    ) {
+      list[list.length - 1].isLast = false;
+      const tabLabel = activeTab
+        .replace(/-/g, " ")
+        .replace(/\b\w/g, (char) => char.toUpperCase());
+      list.push({
+        label: tabLabel,
+        href: `/admin/more?tab=${encodeURIComponent(activeTab)}`,
+        isLast: true,
+      });
     }
 
     return list;

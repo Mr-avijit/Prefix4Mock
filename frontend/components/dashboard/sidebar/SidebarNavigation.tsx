@@ -1,16 +1,17 @@
 "use client";
 
 import React, { Suspense, useState, useEffect } from "react";
-import { useSearchParams } from "next/navigation";
-import { Handshake, ShieldCheck, GraduationCap, Scale } from "lucide-react";
-import { getNavigationConfig } from "../navigationConfig";
+import { usePathname, useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { Handshake, GraduationCap } from "lucide-react";
+import {
+  ADMIN_MORE_SUBNAV_ITEMS,
+  getNavigationConfig,
+  isDashboardNavItemActive,
+} from "../navigationConfig";
 import SidebarNavItem from "./SidebarNavItem";
 import { getUserUnreadAnnouncementCount } from "@/lib/actions/announcements";
 import { useAuth } from "@/components/shared/AuthProvider";
-import {
-  hasAnyFinancialOpsPermission,
-  hasPayoutKycViewPermission,
-} from "@/lib/auth/payoutPermissions";
 
 interface SidebarNavigationProps {
   role: string;
@@ -62,31 +63,8 @@ export function resolveSidebarNavigationSections(params: {
     });
   }
 
-  // Strict PAYOUT capability gates: generic admin role does NOT grant Financial Ops or KYC nav visibility
-  if (
-    normalizedRole === "admin" &&
-    hasAnyFinancialOpsPermission({ payoutCapabilities: params.payoutCapabilities })
-  ) {
-    secondaryItems.push({
-      label: "Financial Ops",
-      href: "/admin/financial-operations",
-      icon: Scale,
-      roles: ["admin"],
-      section: "secondary",
-      badge: "Read-Only",
-    });
-  }
-
-  if (normalizedRole === "admin" && hasPayoutKycViewPermission({ payoutCapabilities: params.payoutCapabilities })) {
-    secondaryItems.push({
-      label: "Partner KYC",
-      href: "/admin/partners/kyc",
-      icon: ShieldCheck,
-      roles: ["admin"],
-      section: "secondary",
-      badge: "Read-Only",
-    });
-  }
+  // Admin Financial Ops & Partner KYC links removed from all Admin sidebars (P13 Gate 3).
+  // Backend routes & direct-page authorization guards (/admin/financial-operations, /admin/partners/kyc) remain strictly enforced.
 
   return { mainItems, secondaryItems };
 }
@@ -112,6 +90,7 @@ export default function SidebarNavigation({ role, isCollapsed }: SidebarNavigati
     payoutCapabilities,
   } = useAuth();
 
+  const pathname = usePathname();
   const [unreadCount, setUnreadCount] = useState<number>(0);
   const [searchQuery, setSearchQuery] = useState<string>("");
 
@@ -156,18 +135,52 @@ export default function SidebarNavigation({ role, isCollapsed }: SidebarNavigati
 
       {/* Main navigation */}
       <div>
-        {mainItems.map((item) => (
-          <SidebarNavItem
-            key={item.label}
-            label={item.label}
-            href={item.href}
-            icon={item.icon}
-            badge={getBadgeText(item)}
-            isCollapsed={isCollapsed}
-            animateClass={item.animateClass}
-            searchQuery={searchQuery}
-          />
-        ))}
+        {mainItems.map((item) => {
+          const isMoreGroup = item.href === "/admin/more";
+          const isMoreActive =
+            isMoreGroup &&
+            isDashboardNavItemActive(pathname, searchQuery, item.href);
+
+          return (
+            <div key={item.label}>
+              <SidebarNavItem
+                label={item.label}
+                href={item.href}
+                icon={item.icon}
+                badge={getBadgeText(item)}
+                isCollapsed={isCollapsed}
+                animateClass={item.animateClass}
+                searchQuery={searchQuery}
+              />
+              {isMoreActive && !isCollapsed && (
+                <div className="ml-8 mr-3 mb-2 pl-3 border-l border-border/40 space-y-1">
+                  {ADMIN_MORE_SUBNAV_ITEMS.map((sub) => {
+                    const SubIcon = sub.icon;
+                    const isSubActive = isDashboardNavItemActive(
+                      pathname,
+                      searchQuery,
+                      sub.href
+                    );
+                    return (
+                      <Link
+                        key={sub.href}
+                        href={sub.href}
+                        className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors ${
+                          isSubActive
+                            ? "bg-indigo-500/15 text-indigo-400"
+                            : "text-slate-500 dark:text-slate-400 hover:bg-slate-100/70 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-white"
+                        }`}
+                      >
+                        <SubIcon size={13} className="shrink-0" />
+                        <span className="truncate">{sub.label}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       {/* Secondary / Management navigation */}

@@ -1,3 +1,5 @@
+import fs from "fs";
+import path from "path";
 import { Pool, QueryResult, QueryResultRow } from "pg";
 import { config } from "./env";
 import { logger } from "../utils/logger";
@@ -16,11 +18,24 @@ export function getDbPool(): Pool {
     throw new Error("[DatabaseConfig] DATABASE_URL is missing in environment configuration.");
   }
 
+  let ssl: { rejectUnauthorized: boolean; ca?: string } | undefined;
+  if (config.DB_SSL_ROOT_CERT) {
+    const resolvedCa = path.resolve(config.DB_SSL_ROOT_CERT);
+    if (!fs.existsSync(resolvedCa)) {
+      throw new Error(`[DatabaseConfig] Configured DB_SSL_ROOT_CERT file not found: ${resolvedCa}`);
+    }
+    ssl = {
+      rejectUnauthorized: true,
+      ca: fs.readFileSync(resolvedCa, "utf8"),
+    };
+  }
+
   poolInstance = new Pool({
     connectionString: config.DATABASE_URL,
-    max: 20,
+    max: config.DB_POOL_MAX,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,
+    ...(ssl ? { ssl } : {}),
   });
 
   poolInstance.on("error", (err) => {

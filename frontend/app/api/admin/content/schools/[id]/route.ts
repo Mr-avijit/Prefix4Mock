@@ -8,3 +8,7 @@ export async function GET(request: NextRequest) {
 export async function PUT(request: NextRequest) {
   return forwardToBackend(request);
 }
+
+export async function PATCH(request: NextRequest) {
+  return forwardToBackend(request);
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Wallet, Clock } from "lucide-react";
 import {
@@ -8,11 +8,14 @@ import {
   UserWallet,
 } from "@/lib/services/wallet.service";
 import { getWalletBalanceAction } from "@/lib/actions/wallet";
+import { useWalletRealtime } from "@/lib/hooks/useWalletRealtime";
 
 interface DashboardWalletWidgetProps {
   role: string;
   initialWallet?: UserWallet | null;
 }
+
+const ELIGIBLE_WIDGET_ROLES = new Set(["student", "aspirant", "expert"]);
 
 /**
  * Format balance in Indian Rupees (INR) using authoritative locale formatting.
@@ -40,14 +43,14 @@ export default function DashboardWalletWidget({
   const [wallet, setWallet] = useState<UserWallet | null>(initialWallet);
   const [loading, setLoading] = useState<boolean>(!initialWallet);
   const [error, setError] = useState<boolean>(false);
+  const requestSeqRef = useRef(0);
 
   const normalizedRole = (role || "").toLowerCase();
+  const isEligibleBeneficiary = ELIGIBLE_WIDGET_ROLES.has(normalizedRole);
 
   // Resolve target route by role
   const getWalletHref = (): string => {
     switch (normalizedRole) {
-      case "admin":
-        return "/admin/wallet";
       case "expert":
         return "/expert/wallet";
       case "aspirant":
@@ -59,9 +62,14 @@ export default function DashboardWalletWidget({
   };
 
   const refreshWallet = useCallback(async (isSilent = false) => {
+    if (!isEligibleBeneficiary) {
+      return;
+    }
+    const reqId = ++requestSeqRef.current;
     try {
       // Primary: Authoritative Server Action directly connecting to Express backend pg.Pool
       const serverResult = await getWalletBalanceAction().catch(() => null);
+      if (reqId !== requestSeqRef.current) return;
       if (serverResult?.success && serverResult.wallet) {
         setWallet(serverResult.wallet);
         setError(false);
@@ -70,6 +78,7 @@ export default function DashboardWalletWidget({
 
       // Secondary: Standard Client Service routed through Next.js proxy
       const data = await FrontendWalletService.getMyWallet().catch(() => null);
+      if (reqId !== requestSeqRef.current) return;
       if (data && typeof data === "object") {
         setWallet(data);
         setError(false);
@@ -78,17 +87,22 @@ export default function DashboardWalletWidget({
 
       setError(true);
     } catch (err: unknown) {
+      if (reqId !== requestSeqRef.current) return;
       const msg = err instanceof Error ? err.message : String(err);
       console.warn("[DashboardWalletWidget] Failed to load wallet balance:", msg);
       setError(true);
     } finally {
-      if (!isSilent) {
+      if (!isSilent && reqId === requestSeqRef.current) {
         setLoading(false);
       }
     }
-  }, []);
+  }, [isEligibleBeneficiary]);
 
   useEffect(() => {
+    if (!isEligibleBeneficiary) {
+      setLoading(false);
+      return;
+    }
     let ignore = false;
     const run = async () => {
       if (!ignore) {
@@ -99,20 +113,18 @@ export default function DashboardWalletWidget({
     return () => {
       ignore = true;
     };
-  }, [refreshWallet]);
+  }, [isEligibleBeneficiary, refreshWallet]);
 
-  // Window visibility listener for real-time balance refresh
-  useEffect(() => {
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === "visible") {
-        void refreshWallet(true);
-      }
-    };
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => {
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-    };
-  }, [refreshWallet]);
+  // Multi-layer real-time synchronization (SSE + Supabase Realtime + BroadcastChannel + reconnect)
+  useWalletRealtime({
+    role: normalizedRole,
+    enabled: isEligibleBeneficiary,
+    onRefresh: () => refreshWallet(true),
+  });
+
+  if (!isEligibleBeneficiary) {
+    return null;
+  }
 
   const handleNavigate = () => {
     router.push(getWalletHref());

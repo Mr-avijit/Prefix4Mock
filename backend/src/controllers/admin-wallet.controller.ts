@@ -1,8 +1,8 @@
 // backend/src/controllers/admin-wallet.controller.ts
 import { Response } from "express";
 import { AuthenticatedRequest } from "../types";
-import { WalletService } from "../services/wallet.service";
-import { MathGuard } from "../services/mathguard.service";
+import { WalletService, WalletAuthorizationError, EXCLUDED_ADMIN_ROLES } from "../services/wallet.service";
+import { MathGuard, MathGuardError } from "../services/mathguard.service";
 import { sendSuccess, sendError } from "../utils/response";
 import { logger } from "../utils/logger";
 import {
@@ -13,6 +13,16 @@ import {
 } from "../utils/db-error-classifier";
 
 function handleAdminWalletError(res: Response, err: any, action: string, defaultStatus = 500): void {
+  if (err instanceof WalletAuthorizationError) {
+    logger.warn(`[AdminWalletController.${action}] Authorization policy blocked (${err.code}):`, err.message);
+    sendError(res, err.message, err.statusCode || 403, err.code);
+    return;
+  }
+  if (err instanceof MathGuardError) {
+    logger.warn(`[AdminWalletController.${action}] Domain validation (${err.code}):`, err.message);
+    sendError(res, err.message, 400, err.code);
+    return;
+  }
   if (err instanceof WalletTableMissingError || isTableMissingError(err)) {
     logger.warn(`[AdminWalletController.${action}] Wallet table missing:`, err.message);
     sendError(res, "Wallet infrastructure unavailable: database migration 0055 pending.", 503, "WALLET_TABLE_NOT_FOUND");
@@ -92,11 +102,22 @@ export class AdminWalletController {
    */
   static async listWallets(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
-      const { role, isFrozen, page, limit } = req.query;
+      const { role, isFrozen, search, page, limit } = req.query;
+      const normalizedRole = role ? String(role).trim().toLowerCase() : undefined;
+      if (normalizedRole && EXCLUDED_ADMIN_ROLES.has(normalizedRole)) {
+        sendError(
+          res,
+          "Admin and SuperAdmin accounts are excluded from the beneficiary wallet directory.",
+          400,
+          "ADMIN_WALLET_ROLE_EXCLUDED"
+        );
+        return;
+      }
 
       const result = await WalletService.adminListWallets({
-        role: role ? String(role) : undefined,
+        role: normalizedRole,
         isFrozen: isFrozen !== undefined ? isFrozen === 'true' : undefined,
+        search: search ? String(search) : undefined,
         page: page ? parseInt(String(page), 10) : 1,
         limit: limit ? parseInt(String(limit), 10) : 20,
       });
@@ -108,15 +129,29 @@ export class AdminWalletController {
   }
 
   /**
-   * Admin manual adjustment (Credit or Debit)
+   * Admin manual adjustment (Credit or Debit) for eligible non-admin beneficiaries only.
    */
   static async adjustWallet(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const admin = req.user!;
-      const { targetUserId, amount, amountInr, direction, targetBalance, reason, notes } = req.body;
+      const { targetUserId, amount, amountInr, direction, targetBalance, reason, notes, idempotencyKey: bodyIdempotencyKey } = req.body;
+      const headerIdempotencyKey = req.headers["idempotency-key"];
+      const idempotencyKey =
+        (typeof headerIdempotencyKey === "string" && headerIdempotencyKey.trim()) ||
+        (typeof bodyIdempotencyKey === "string" && bodyIdempotencyKey.trim()) ||
+        undefined;
 
       if (!targetUserId) {
         sendError(res, "targetUserId is required.", 400);
+        return;
+      }
+      if (String(targetUserId).trim() === admin.id) {
+        sendError(
+          res,
+          "Administrators cannot credit, debit, or adjust their own wallet.",
+          403,
+          "SELF_WALLET_ADJUSTMENT_FORBIDDEN"
+        );
         return;
       }
       if (!reason || !reason.trim()) {
@@ -144,6 +179,7 @@ export class AdminWalletController {
         targetBalance: targetBalance || 'available',
         reason,
         notes,
+        idempotencyKey,
       });
 
       sendSuccess(res, {

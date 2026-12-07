@@ -180,8 +180,10 @@ export class PostgresApiRateLimitStore implements RateLimitStore {
     const safeEndpoint = params.endpointKey.slice(0, 255);
 
     return this.transactionRunner(async (tx) => {
-      // Serialize concurrent bursts on the exact bucket key across instances
-      await tx.$queryRawUnsafe(`SELECT pg_advisory_xact_lock(hashtext($1))`, safeEndpoint);
+      // Serialize concurrent bursts on the exact bucket key across instances.
+      // MUST use $executeRawUnsafe because pg_advisory_xact_lock returns PostgreSQL `void`,
+      // which Prisma $queryRawUnsafe cannot deserialize against live PostgreSQL.
+      await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(hashtext($1))`, safeEndpoint);
 
       // Endpoint-scoped cleanup prevents shorter windows from clearing longer-window buckets
       await tx.$executeRawUnsafe(
@@ -271,6 +273,105 @@ export function buildSafeRateLimitKey(
 export function isProductionSharedRateLimitReady(store?: RateLimitStore): boolean {
   if (!store) return false;
   return store.kind === "postgres" || store.kind === "custom";
+}
+
+export type RateLimitStoreErrorClassification =
+  | "RATE_LIMIT_TABLE_MISSING"
+  | "RATE_LIMIT_PERMISSION_DENIED"
+  | "RATE_LIMIT_TIMEOUT"
+  | "DATABASE_POOL_EXHAUSTED"
+  | "DATABASE_UNAVAILABLE"
+  | "RATE_LIMIT_QUERY_FAILED";
+
+/**
+ * Classifies PostgreSQL / Prisma rate-limiter store failures deterministically
+ * without ever exposing SQL statements, DSNs, credentials, or PII.
+ */
+export function classifyRateLimitStoreError(err: unknown): {
+  classification: RateLimitStoreErrorClassification;
+  clientMessage: string;
+} {
+  const msg = String((err as any)?.message || err || "").toLowerCase();
+  const code = String((err as any)?.code || (err as any)?.meta?.code || "").toUpperCase();
+
+  if (
+    code === "42P01" ||
+    (msg.includes("api_rate_limits") && msg.includes("does not exist")) ||
+    /relation .*api_rate_limits.* does not exist/i.test(msg)
+  ) {
+    return {
+      classification: "RATE_LIMIT_TABLE_MISSING",
+      clientMessage: "Rate limiter backing table is unavailable.",
+    };
+  }
+
+  if (
+    code === "42501" ||
+    msg.includes("permission denied") ||
+    msg.includes("row-level security")
+  ) {
+    return {
+      classification: "RATE_LIMIT_PERMISSION_DENIED",
+      clientMessage: "Rate limiter storage permission check failed.",
+    };
+  }
+
+  if (
+    code === "53300" ||
+    msg.includes("too many clients") ||
+    msg.includes("pool exhausted") ||
+    msg.includes("unable to start a transaction in the given time") ||
+    msg.includes("connection pool timed out")
+  ) {
+    return {
+      classification: "DATABASE_POOL_EXHAUSTED",
+      clientMessage: "Database connection pool temporarily saturated for rate limiting.",
+    };
+  }
+
+  if (
+    code === "57014" ||
+    code === "P1008" ||
+    code === "ETIMEDOUT" ||
+    msg.includes("statement timeout") ||
+    msg.includes("advisory lock timeout") ||
+    msg.includes("timed out")
+  ) {
+    return {
+      classification: "RATE_LIMIT_TIMEOUT",
+      clientMessage: "Rate limiter database operation timed out.",
+    };
+  }
+
+  if (
+    code === "P1001" ||
+    code === "P1002" ||
+    code === "ENOTFOUND" ||
+    code === "ECONNREFUSED" ||
+    code === "ECONNRESET" ||
+    msg.includes("can't reach database") ||
+    msg.includes("enotfound") ||
+    msg.includes("econnrefused")
+  ) {
+    return {
+      classification: "DATABASE_UNAVAILABLE",
+      clientMessage: "Rate limiter database connection unavailable.",
+    };
+  }
+
+  return {
+    classification: "RATE_LIMIT_QUERY_FAILED",
+    clientMessage: "Rate limiter service temporarily unavailable.",
+  };
+}
+
+function resolveSafeRequestId(req: Request): string {
+  const raw = req.headers?.["x-request-id"] || req.headers?.["x-correlation-id"];
+  const candidate = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof candidate === "string" && /^[A-Za-z0-9._:-]{6,128}$/.test(candidate.trim())) {
+    return candidate.trim();
+  }
+  return crypto.randomUUID();
 }
 
 const defaultDevFallbackStore = new InMemoryRateLimitStore(10000);
@@ -364,11 +465,17 @@ export function createRateLimiter(options: CreateRateLimiterOptions) {
         sendPayoutErrorResponse(res, err);
         return;
       }
-      logger.error(`[RateLimiter:${options.namespace}] Store failure (failing closed):`, err?.message || err);
+      const requestId = resolveSafeRequestId(req);
+      const { classification, clientMessage } = classifyRateLimitStoreError(err);
+      res.setHeader("X-Request-Id", requestId);
+      res.setHeader("X-RateLimit-Diagnostic-Code", classification);
+      logger.error(
+        `[RateLimiter:${options.namespace}] Store failure [requestId=${requestId}] [classification=${classification}] (failing closed)`
+      );
       sendPayoutErrorResponse(
         res,
         new PartnerPayoutDomainError(
-          "Rate limiter service temporarily unavailable.",
+          clientMessage,
           503,
           PAYOUT_ERROR_CODES.RATE_LIMIT_EXCEEDED
         )

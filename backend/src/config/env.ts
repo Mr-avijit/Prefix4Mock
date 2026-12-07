@@ -1,3 +1,4 @@
+import fs from "fs";
 import dotenv from "dotenv";
 import path from "path";
 import crypto from "crypto";
@@ -7,14 +8,71 @@ dotenv.config({ path: path.resolve(__dirname, "../../.env") });
 dotenv.config({ path: path.resolve(process.cwd(), "backend/.env") });
 dotenv.config({ path: path.resolve(process.cwd(), ".env") });
 
+export interface ParsedAllowedOrigins {
+  valid: string[];
+  rejected: string[];
+}
+
+/**
+ * Strictly parses and normalizes explicit HTTP(S) CORS/CSRF origins.
+ * Rejects wildcards (`*`), `"null"`, credentials in URL, paths/queries/hashes, and non-HTTP(S) schemes.
+ */
+export function parseAllowedOrigins(
+  rawCsv: string | undefined,
+  extraOrigins: readonly string[] = []
+): ParsedAllowedOrigins {
+  const candidates = [
+    ...(rawCsv ? rawCsv.split(",") : []),
+    ...extraOrigins,
+  ];
+  const validSet = new Set<string>();
+  const rejected: string[] = [];
+
+  for (const item of candidates) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+
+    if (trimmed === "*" || trimmed.includes("*") || trimmed.toLowerCase() === "null") {
+      rejected.push(trimmed);
+      continue;
+    }
+
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        rejected.push(trimmed);
+        continue;
+      }
+      if (parsed.username || parsed.password || parsed.search || parsed.hash || parsed.pathname !== "/") {
+        rejected.push(trimmed);
+        continue;
+      }
+      validSet.add(parsed.origin);
+    } catch {
+      rejected.push(trimmed);
+    }
+  }
+
+  return {
+    valid: Array.from(validSet),
+    rejected,
+  };
+}
+
 export interface BackendConfig {
   PORT: number;
   NODE_ENV: string;
   FRONTEND_URL: string;
+  ALLOWED_ORIGINS: string[];
+  REJECTED_ALLOWED_ORIGINS: string[];
   SUPABASE_URL: string;
   SUPABASE_SERVICE_ROLE_KEY: string;
   SUPABASE_PUBLISHABLE_KEY: string;
   DATABASE_URL?: string;
+  DIRECT_URL?: string;
+  DB_SSL_ROOT_CERT?: string;
+  DB_POOL_MAX: number;
   GMAIL_SMTP_HOST: string;
   GMAIL_SMTP_PORT: number;
   GMAIL_SMTP_USER: string;
@@ -52,15 +110,32 @@ export interface BackendConfig {
 const rawBackendUrl = process.env.BACKEND_URL || process.env.BACKEND_BASE_URL || `http://localhost:${process.env.PORT || "4000"}`;
 const normalizedBackendUrl = rawBackendUrl.replace(/\/+$/, "").replace(/\/api\/?$/, "");
 
+const rawFrontendUrl = (process.env.FRONTEND_URL || process.env.APP_BASE_URL || "http://localhost:3000").replace(/\/+$/, "");
+const rawNodeEnv = process.env.NODE_ENV || "development";
+const devLocalOrigins =
+  rawNodeEnv === "development" || rawNodeEnv === "test"
+    ? ["http://localhost:3000", "http://127.0.0.1:3000"]
+    : [];
+const parsedOrigins = parseAllowedOrigins(process.env.ALLOWED_ORIGINS, [
+  rawFrontendUrl,
+  ...devLocalOrigins,
+]);
+const parsedPoolMax = parseInt(process.env.DB_POOL_MAX || "20", 10);
+
 export const config: BackendConfig = {
   PORT: parseInt(process.env.PORT || "4000", 10),
-  NODE_ENV: process.env.NODE_ENV || "development",
-  FRONTEND_URL: (process.env.FRONTEND_URL || process.env.APP_BASE_URL || "http://localhost:3000").replace(/\/+$/, ""),
+  NODE_ENV: rawNodeEnv,
+  FRONTEND_URL: rawFrontendUrl,
+  ALLOWED_ORIGINS: parsedOrigins.valid,
+  REJECTED_ALLOWED_ORIGINS: parsedOrigins.rejected,
   BACKEND_URL: normalizedBackendUrl,
   SUPABASE_URL: process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "",
   SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || "",
   SUPABASE_PUBLISHABLE_KEY: process.env.SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "",
   DATABASE_URL: process.env.DATABASE_URL,
+  DIRECT_URL: process.env.DIRECT_URL,
+  DB_SSL_ROOT_CERT: process.env.DB_SSL_ROOT_CERT || process.env.PGSSLROOTCERT || process.env.SUPABASE_DB_CA_CERT_PATH,
+  DB_POOL_MAX: Number.isFinite(parsedPoolMax) && parsedPoolMax > 0 && parsedPoolMax <= 100 ? parsedPoolMax : 20,
   GMAIL_SMTP_HOST: process.env.GMAIL_SMTP_HOST || process.env.SMTP_HOST || "smtp.gmail.com",
   GMAIL_SMTP_PORT: parseInt(process.env.GMAIL_SMTP_PORT || process.env.SMTP_PORT || "587", 10),
   GMAIL_SMTP_USER: process.env.GMAIL_SMTP_USER || process.env.SMTP_USER || "",
@@ -143,8 +218,27 @@ export function validateEnv() {
     }
   }
 
-  if (missing.length > 0 && config.NODE_ENV === "production") {
-    console.error(`[FATAL] Missing required production environment variables: ${missing.join(", ")}`);
+  if (config.REJECTED_ALLOWED_ORIGINS.length > 0) {
+    missing.push(`ALLOWED_ORIGINS contains malformed or unsafe entries (${config.REJECTED_ALLOWED_ORIGINS.join(", ")})`);
+  }
+
+  if (config.NODE_ENV === "production" || config.NODE_ENV === "staging") {
+    if (!config.DATABASE_URL) {
+      missing.push("DATABASE_URL");
+    }
+    if (config.ALLOWED_ORIGINS.length === 0) {
+      missing.push("ALLOWED_ORIGINS (at least one valid HTTP/HTTPS origin required)");
+    }
+    if (config.DB_SSL_ROOT_CERT) {
+      const resolvedCa = path.resolve(config.DB_SSL_ROOT_CERT);
+      if (!fs.existsSync(resolvedCa)) {
+        missing.push(`DB_SSL_ROOT_CERT file not found (${resolvedCa})`);
+      }
+    }
+  }
+
+  if (missing.length > 0 && (config.NODE_ENV === "production" || config.NODE_ENV === "staging")) {
+    console.error(`[FATAL] Missing/invalid required ${config.NODE_ENV} environment configuration: ${missing.join(", ")}`);
     process.exit(1);
   } else if (missing.length > 0) {
     console.warn(`[WARNING] Missing environment variables for full operation: ${missing.join(", ")}. Running in development fallback mode.`);

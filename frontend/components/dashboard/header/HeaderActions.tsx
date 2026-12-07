@@ -14,15 +14,22 @@ interface HeaderActionsProps {
 }
 
 export default function HeaderActions({ role, initialWallet = null }: HeaderActionsProps) {
+  const normalizedRole = role.toLowerCase();
   const isPartnerShell = role.toLowerCase() === "partner";
+  const showBeneficiaryWallet =
+    normalizedRole === "student" ||
+    normalizedRole === "aspirant" ||
+    normalizedRole === "expert";
 
   return (
     <div className="flex items-center gap-2 select-none">
       {!isPartnerShell && (
-        <>
-          <DashboardWalletWidget role={role} initialWallet={initialWallet} />
-          <div className="w-[1px] h-4 bg-border/30 mx-0.5 shrink-0" />
-        </>
+        showBeneficiaryWallet && (
+          <>
+            <DashboardWalletWidget role={role} initialWallet={initialWallet} />
+            <div className="w-[1px] h-4 bg-border/30 mx-0.5 shrink-0" />
+          </>
+        )
       )}
       <ThemeToggle />
       <Notifications />

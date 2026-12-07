@@ -26,6 +26,8 @@ import {
   Ticket,
   UserCheck,
   ReceiptText,
+  Wallet,
+  Coins,
 } from "lucide-react";
 
 export type UserRole = "student" | "aspirant" | "expert" | "admin";
@@ -411,6 +413,35 @@ export const getNavigationConfig = (role: string): DashboardNavItem[] => {
   );
 };
 
+const ADMIN_MORE_SUBROUTE_PREFIXES = [
+  "/admin/more",
+  "/admin/coupons",
+  "/admin/subscriptions",
+  "/admin/content",
+  "/admin/wallet",
+  "/admin/partners",
+  "/admin/roadmaps",
+  "/admin/taxonomy",
+  "/admin/drivers",
+  "/admin/financial-operations",
+];
+
+export interface AdminMoreSubNavItem {
+  label: string;
+  href: string;
+  icon: any;
+}
+
+export const ADMIN_MORE_SUBNAV_ITEMS: AdminMoreSubNavItem[] = [
+  { label: "Coupon Management", href: "/admin/coupons", icon: Ticket },
+  { label: "Subscriptions", href: "/admin/more?tab=subscriptions", icon: CreditCard },
+  { label: "School Management", href: "/admin/content", icon: FileText },
+  { label: "Wallet", href: "/admin/wallet", icon: Wallet },
+  { label: "Study Roadmaps", href: "/admin/roadmaps", icon: Compass },
+  { label: "Partner Management", href: "/admin/partners", icon: Handshake },
+  { label: "Financial Controls", href: "/admin/more?tab=financial-controls", icon: Coins },
+];
+
 export function isDashboardNavItemActive(
   pathname: string,
   searchQueryString: string,
@@ -431,6 +462,12 @@ export function isDashboardNavItemActive(
     if (pathname !== "/partner") return false;
     const currentTab = new URLSearchParams(searchQueryString).get("tab");
     return !currentTab || currentTab === "overview";
+  }
+
+  if (hrefPath === "/admin/more") {
+    return ADMIN_MORE_SUBROUTE_PREFIXES.some(
+      (prefix) => pathname === prefix || pathname.startsWith(prefix + "/")
+    );
   }
 
   return pathname === hrefPath || pathname.startsWith(hrefPath + "/");

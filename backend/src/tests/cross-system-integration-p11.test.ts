@@ -894,14 +894,14 @@ async function runP11IntegrationTests() {
       assert.strictEqual(cleanErr, "Internal server error");
     });
 
-    await test("Migration ledger check: Blueprint migrations 0079/0080/0081 NOT falsely created on disk; 0077 & 0078 exist", () => {
+    await test("Migration ledger check: 0077 & 0078 exist, and P15 prepared 0079/0080/0081 SQL files on disk", () => {
       const migrationsDir = path.resolve(__dirname, "../../../supabase/migrations");
       const files = fs.readdirSync(migrationsDir);
       assert.ok(files.some((f) => f.startsWith("0077_")));
       assert.ok(files.some((f) => f.startsWith("0078_")));
-      assert.ok(!files.some((f) => f.startsWith("0079_")));
-      assert.ok(!files.some((f) => f.startsWith("0080_")));
-      assert.ok(!files.some((f) => f.startsWith("0081_")));
+      assert.ok(files.some((f) => f.startsWith("0079_")));
+      assert.ok(files.some((f) => f.startsWith("0080_")));
+      assert.ok(files.some((f) => f.startsWith("0081_")));
     });
   } finally {
     // Restore mocked static methods cleanly

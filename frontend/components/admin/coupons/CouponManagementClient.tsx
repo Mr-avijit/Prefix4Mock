@@ -157,6 +157,7 @@ export default function CouponManagementClient() {
       if (filterType !== "all") qParams.set("discount_type", filterType);
       if (filterVisibility !== "all") qParams.set("visibility", filterVisibility);
       if (filterPartner !== "all") qParams.set("partner_assignment", filterPartner);
+      if (filterPortal !== "all") qParams.set("portal_role", filterPortal);
       qParams.set("page", page.toString());
       qParams.set("limit", limit.toString());
 
@@ -175,7 +176,7 @@ export default function CouponManagementClient() {
     } finally {
       setLoading(false);
     }
-  }, [searchTerm, activeTab, filterType, filterVisibility, filterPartner, page, limit]);
+  }, [searchTerm, activeTab, filterType, filterVisibility, filterPartner, filterPortal, page, limit]);
 
   // Fetch KPIs
   const fetchKPIs = useCallback(async () => {

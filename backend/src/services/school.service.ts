@@ -65,19 +65,31 @@ export class SchoolService {
     if (params.category && params.category !== "all") {
       where.category = params.category;
     }
-    if (params.pin_code) {
-      where.pin_code = params.pin_code.trim();
+    if (params.pin_code && params.pin_code.trim()) {
+      where.pin_code = { contains: params.pin_code.trim(), mode: "insensitive" };
     }
 
-    if (params.search) {
+    if (params.search && params.search.trim()) {
       const cleanSearch = params.search.trim();
       where.OR = [
         { name: { contains: cleanSearch, mode: "insensitive" } },
         { udise_code: { contains: cleanSearch, mode: "insensitive" } },
+        { pin_code: { contains: cleanSearch, mode: "insensitive" } },
       ];
     }
 
-    const allowedSortFields = ["name", "district", "block", "udise_code", "created_at", "updated_at"];
+    const allowedSortFields = [
+      "name",
+      "district",
+      "block",
+      "management",
+      "category",
+      "pin_code",
+      "status",
+      "udise_code",
+      "created_at",
+      "updated_at",
+    ];
     const sortBy = allowedSortFields.includes(params.sortBy || "") ? (params.sortBy || "name") : "name";
     const sortOrder = params.sortOrder === "DESC" ? "desc" : "asc";
 
@@ -207,20 +219,33 @@ export class SchoolService {
   }
 
   /**
-   * Fetch distinct dropdown metadata values via Prisma.
+   * Fetch distinct dropdown metadata values via SQL-level SELECT DISTINCT queries.
    */
   static async getDistinctMetadata() {
-    const schools = await prisma.schools.findMany({
-      select: {
-        district: true,
-        category: true,
-        management: true,
-      },
-    });
+    const [districtRows, categoryRows, managementRows] = await Promise.all([
+      prisma.schools.findMany({
+        distinct: ["district"],
+        where: { district: { not: null } },
+        select: { district: true },
+        orderBy: { district: "asc" },
+      }),
+      prisma.schools.findMany({
+        distinct: ["category"],
+        where: { category: { not: null } },
+        select: { category: true },
+        orderBy: { category: "asc" },
+      }),
+      prisma.schools.findMany({
+        distinct: ["management"],
+        where: { management: { not: null } },
+        select: { management: true },
+        orderBy: { management: "asc" },
+      }),
+    ]);
 
-    const districts = Array.from(new Set(schools.map((s) => s.district).filter(Boolean) as string[])).sort();
-    const categories = Array.from(new Set(schools.map((s) => s.category).filter(Boolean) as string[])).sort();
-    const managements = Array.from(new Set(schools.map((s) => s.management).filter(Boolean) as string[])).sort();
+    const districts = districtRows.map((r) => r.district).filter(Boolean) as string[];
+    const categories = categoryRows.map((r) => r.category).filter(Boolean) as string[];
+    const managements = managementRows.map((r) => r.management).filter(Boolean) as string[];
 
     return {
       districts,
@@ -230,14 +255,19 @@ export class SchoolService {
   }
 
   /**
-   * Fetch distinct blocks for a district via Prisma.
+   * Fetch distinct blocks for a district via SQL-level SELECT DISTINCT.
    */
   static async getDistinctBlocks(district: string) {
-    const schools = await prisma.schools.findMany({
-      where: { district },
+    const rows = await prisma.schools.findMany({
+      distinct: ["block"],
+      where: {
+        district,
+        block: { not: null },
+      },
       select: { block: true },
+      orderBy: { block: "asc" },
     });
 
-    return Array.from(new Set(schools.map((s) => s.block).filter(Boolean) as string[])).sort();
+    return rows.map((r) => r.block).filter(Boolean) as string[];
   }
 }

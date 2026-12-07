@@ -16,8 +16,9 @@ export interface FinancialCsrfGuardOptions {
 function buildAllowedOrigins(options?: FinancialCsrfGuardOptions): Set<string> {
   const env = options?.nodeEnv ?? config.NODE_ENV;
   const rawList = options?.allowedOrigins ?? [
+    ...config.ALLOWED_ORIGINS,
     config.FRONTEND_URL,
-    ...(env !== "production" ? ["http://localhost:3000", "http://127.0.0.1:3000"] : []),
+    ...(env === "development" || env === "test" ? ["http://localhost:3000", "http://127.0.0.1:3000"] : []),
   ];
 
   const allowed = new Set<string>();

@@ -276,27 +276,97 @@ export class AdminFinancialOperationsService {
       "financial_discrepancies",
       "financial_reconciliation_runs",
     ];
-    const present = await this.checkExistingTables(pool, requiredTables);
+    // Parallelize independent read-only checks & policy fetch while preserving strict read-only semantics
+    const [present, policies] = await Promise.all([
+      this.checkExistingTables(pool, requiredTables),
+      FinancialPolicyGovernanceService.getPolicies(),
+    ]);
     for (const t of requiredTables) {
       if (!present.has(t)) {
         unavailableData.push(`table public.${t}`);
       }
     }
 
+    const [pRes, kycRes, earnRes, discRes, runRes, policySummary] = await Promise.all([
+      present.has("partners")
+        ? pool.query(
+            `
+            SELECT
+              COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE status = 'active')::int AS active,
+              COUNT(*) FILTER (WHERE status = 'paused')::int AS paused,
+              COUNT(*) FILTER (WHERE status = 'suspended')::int AS suspended,
+              COUNT(*) FILTER (WHERE status = 'terminated')::int AS terminated
+            FROM public.partners
+            `,
+            []
+          )
+        : Promise.resolve(null),
+      hasKycView && present.has("partner_payout_profiles")
+        ? pool.query(
+            `
+            SELECT
+              COUNT(*) FILTER (WHERE kyc_status = 'pending_review')::int AS pending_review,
+              COUNT(*) FILTER (WHERE kyc_status = 'verified')::int AS verified,
+              COUNT(*) FILTER (WHERE kyc_status = 'rejected')::int AS rejected,
+              COUNT(*) FILTER (WHERE kyc_status = 'unverified')::int AS unverified,
+              COUNT(*) FILTER (WHERE bank_verification_status = 'verified')::int AS bank_verified,
+              COUNT(*) FILTER (WHERE bank_verification_status = 'pending')::int AS bank_pending
+            FROM public.partner_payout_profiles
+            `,
+            []
+          )
+        : Promise.resolve(null),
+      present.has("partner_earnings")
+        ? pool.query(
+            `
+            SELECT
+              COUNT(*)::int AS total_entries,
+              COALESCE(SUM(earned_amount_paise), 0)::text AS total_earned_paise,
+              COUNT(*) FILTER (WHERE status = 'pending')::int AS pending_count,
+              COALESCE(SUM(earned_amount_paise) FILTER (WHERE status = 'pending'), 0)::text AS pending_paise,
+              COUNT(*) FILTER (WHERE status = 'available')::int AS available_count,
+              COALESCE(SUM(earned_amount_paise) FILTER (WHERE status = 'available'), 0)::text AS available_paise,
+              COUNT(*) FILTER (WHERE status = 'reserved')::int AS reserved_count,
+              COALESCE(SUM(earned_amount_paise) FILTER (WHERE status = 'reserved'), 0)::text AS reserved_paise,
+              COUNT(*) FILTER (WHERE status = 'paid')::int AS paid_count,
+              COALESCE(SUM(earned_amount_paise) FILTER (WHERE status = 'paid'), 0)::text AS paid_paise,
+              COUNT(*) FILTER (WHERE status IN ('reversed', 'cancelled_refunded'))::int AS reversed_count,
+              COALESCE(SUM(earned_amount_paise) FILTER (WHERE status IN ('reversed', 'cancelled_refunded')), 0)::text AS reversed_paise,
+              COUNT(*) FILTER (WHERE status = 'disputed')::int AS disputed_count,
+              COALESCE(SUM(earned_amount_paise) FILTER (WHERE status = 'disputed'), 0)::text AS disputed_paise
+            FROM public.partner_earnings
+            `,
+            []
+          )
+        : Promise.resolve(null),
+      present.has("financial_discrepancies") && present.has("financial_reconciliation_runs")
+        ? pool.query(
+            `
+            SELECT
+              COUNT(*) FILTER (WHERE resolution_status IN ('open', 'under_review'))::int AS open_count,
+              COUNT(*) FILTER (WHERE resolution_status IN ('open', 'under_review') AND severity = 'critical')::int AS critical_count
+            FROM public.financial_discrepancies
+            `,
+            []
+          )
+        : Promise.resolve(null),
+      present.has("financial_discrepancies") && present.has("financial_reconciliation_runs")
+        ? pool.query(
+            `
+            SELECT status, started_at, completed_at
+            FROM public.financial_reconciliation_runs
+            ORDER BY started_at DESC, id DESC
+            LIMIT 1
+            `,
+            []
+          )
+        : Promise.resolve(null),
+      FinancialPolicyGovernanceService.getOverviewMetrics(policies),
+    ]);
+
     let partnersSummary: AdminFinancialOverviewDto["partners"] = null;
-    if (present.has("partners")) {
-      const pRes = await pool.query(
-        `
-        SELECT
-          COUNT(*)::int AS total,
-          COUNT(*) FILTER (WHERE status = 'active')::int AS active,
-          COUNT(*) FILTER (WHERE status = 'paused')::int AS paused,
-          COUNT(*) FILTER (WHERE status = 'suspended')::int AS suspended,
-          COUNT(*) FILTER (WHERE status = 'terminated')::int AS terminated
-        FROM public.partners
-        `,
-        []
-      );
+    if (pRes) {
       const row = pRes.rows[0] || {};
       partnersSummary = {
         total: Number(row.total ?? 0),
@@ -318,20 +388,7 @@ export class AdminFinancialOperationsService {
       bankPending: null,
     };
 
-    if (hasKycView && present.has("partner_payout_profiles")) {
-      const kycRes = await pool.query(
-        `
-        SELECT
-          COUNT(*) FILTER (WHERE kyc_status = 'pending_review')::int AS pending_review,
-          COUNT(*) FILTER (WHERE kyc_status = 'verified')::int AS verified,
-          COUNT(*) FILTER (WHERE kyc_status = 'rejected')::int AS rejected,
-          COUNT(*) FILTER (WHERE kyc_status = 'unverified')::int AS unverified,
-          COUNT(*) FILTER (WHERE bank_verification_status = 'verified')::int AS bank_verified,
-          COUNT(*) FILTER (WHERE bank_verification_status = 'pending')::int AS bank_pending
-        FROM public.partner_payout_profiles
-        `,
-        []
-      );
+    if (kycRes) {
       const row = kycRes.rows[0] || {};
       kycSummary = {
         visible: true,
@@ -352,28 +409,7 @@ export class AdminFinancialOperationsService {
       statusBreakdown: null,
     };
 
-    if (present.has("partner_earnings")) {
-      const earnRes = await pool.query(
-        `
-        SELECT
-          COUNT(*)::int AS total_entries,
-          COALESCE(SUM(earned_amount_paise), 0)::text AS total_earned_paise,
-          COUNT(*) FILTER (WHERE status = 'pending')::int AS pending_count,
-          COALESCE(SUM(earned_amount_paise) FILTER (WHERE status = 'pending'), 0)::text AS pending_paise,
-          COUNT(*) FILTER (WHERE status = 'available')::int AS available_count,
-          COALESCE(SUM(earned_amount_paise) FILTER (WHERE status = 'available'), 0)::text AS available_paise,
-          COUNT(*) FILTER (WHERE status = 'reserved')::int AS reserved_count,
-          COALESCE(SUM(earned_amount_paise) FILTER (WHERE status = 'reserved'), 0)::text AS reserved_paise,
-          COUNT(*) FILTER (WHERE status = 'paid')::int AS paid_count,
-          COALESCE(SUM(earned_amount_paise) FILTER (WHERE status = 'paid'), 0)::text AS paid_paise,
-          COUNT(*) FILTER (WHERE status IN ('reversed', 'cancelled_refunded'))::int AS reversed_count,
-          COALESCE(SUM(earned_amount_paise) FILTER (WHERE status IN ('reversed', 'cancelled_refunded')), 0)::text AS reversed_paise,
-          COUNT(*) FILTER (WHERE status = 'disputed')::int AS disputed_count,
-          COALESCE(SUM(earned_amount_paise) FILTER (WHERE status = 'disputed'), 0)::text AS disputed_paise
-        FROM public.partner_earnings
-        `,
-        []
-      );
+    if (earnRes) {
       const row = earnRes.rows[0] || {};
       const totalEntries = Number(row.total_entries ?? 0);
       recordedLedger = {
@@ -403,27 +439,7 @@ export class AdminFinancialOperationsService {
       lastRunStatus: null,
     };
 
-    if (present.has("financial_discrepancies") && present.has("financial_reconciliation_runs")) {
-      const [discRes, runRes] = await Promise.all([
-        pool.query(
-          `
-          SELECT
-            COUNT(*) FILTER (WHERE resolution_status IN ('open', 'under_review'))::int AS open_count,
-            COUNT(*) FILTER (WHERE resolution_status IN ('open', 'under_review') AND severity = 'critical')::int AS critical_count
-          FROM public.financial_discrepancies
-          `,
-          []
-        ),
-        pool.query(
-          `
-          SELECT status, started_at, completed_at
-          FROM public.financial_reconciliation_runs
-          ORDER BY started_at DESC, id DESC
-          LIMIT 1
-          `,
-          []
-        ),
-      ]);
+    if (discRes && runRes) {
       const dRow = discRes.rows[0] || {};
       const rRow = runRes.rows[0] || null;
       reconciliationSummary = {
@@ -435,8 +451,6 @@ export class AdminFinancialOperationsService {
       };
     }
 
-    const policies = await FinancialPolicyGovernanceService.getPolicies();
-    const policySummary = await FinancialPolicyGovernanceService.getOverviewMetrics();
     const attrPolicy = PaymentAttributionService.getPolicyConfig();
 
     const approvedCount = policies.filter((p) => p.status === "approved").length;

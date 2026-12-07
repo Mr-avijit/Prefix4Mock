@@ -294,6 +294,7 @@ export class CouponService {
     visibility?: "all" | "public" | "private" | string;
     campaign_name?: string;
     partner_assignment?: "all" | "assigned" | "unassigned" | string;
+    portal_role?: string;
     page?: number;
     limit?: number;
     sortBy?: string;
@@ -393,6 +394,14 @@ export class CouponService {
 
     if (params.search) {
       where.code = { contains: params.search.trim().toUpperCase(), mode: "insensitive" };
+    }
+
+    if (params.portal_role && params.portal_role !== "all") {
+      where.coupon_portal_mapping = {
+        some: {
+          portal_role: { equals: params.portal_role.trim(), mode: "insensitive" },
+        },
+      };
     }
 
     const sortBy = params.sortBy || "created_at";

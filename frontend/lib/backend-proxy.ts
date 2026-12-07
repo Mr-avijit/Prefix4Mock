@@ -137,7 +137,20 @@ export async function forwardToBackend(
       });
     }
 
-    // Non-JSON response (e.g. PDF, CSV, stream)
+    // Stream SSE responses without buffering into arrayBuffer
+    if (resContentType.includes("text/event-stream")) {
+      return new NextResponse(res.body, {
+        status: res.status,
+        headers: {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          connection: "keep-alive",
+          "x-accel-buffering": "no",
+        },
+      });
+    }
+
+    // Non-JSON response (e.g. PDF, CSV, binary)
     const arrayBuffer = await res.arrayBuffer();
     const passthroughHeaders: Record<string, string> = {
       "content-type": resContentType,

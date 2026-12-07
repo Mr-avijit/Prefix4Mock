@@ -103,6 +103,16 @@ function getSafeUserFacingErrorMessage(status: number, json: unknown, retryAfter
       : "Rate limit exceeded. Please wait briefly before retrying.";
   }
   if (status === 503) {
+    if (json && typeof json === "object") {
+      const payload = json as Record<string, unknown>;
+      if (
+        payload.code === "RATE_LIMIT_EXCEEDED" &&
+        typeof payload.error === "string" &&
+        payload.error.trim()
+      ) {
+        return payload.error.trim();
+      }
+    }
     return "Admin KYC service or backing security dependency is temporarily unavailable (503).";
   }
   if (status >= 500) {

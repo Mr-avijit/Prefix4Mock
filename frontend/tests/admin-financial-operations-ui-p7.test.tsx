@@ -244,7 +244,7 @@ async function runP7UiTests() {
       role: "admin",
       payoutCapabilities: [PAYOUT_READ_CAPABILITY, "PAYOUT_SETTLE"],
     });
-    assert(settlementOpNav.secondaryItems.some((i) => i.href === "/admin/financial-operations"));
+    assert(!settlementOpNav.secondaryItems.some((i) => i.href === "/admin/financial-operations"));
     assert(!settlementOpNav.secondaryItems.some((i) => i.href === "/admin/partners/kyc"));
 
     const reviewerNav = resolveSidebarNavigationSections({
@@ -255,8 +255,8 @@ async function runP7UiTests() {
         PAYOUT_KYC_VIEW_CAPABILITY,
       ],
     });
-    assert(reviewerNav.secondaryItems.some((i) => i.href === "/admin/financial-operations"));
-    assert(reviewerNav.secondaryItems.some((i) => i.href === "/admin/partners/kyc"));
+    assert(!reviewerNav.secondaryItems.some((i) => i.href === "/admin/financial-operations"));
+    assert(!reviewerNav.secondaryItems.some((i) => i.href === "/admin/partners/kyc"));
   });
 
   // 2. Denied Generic Admin Renders Access Restricted Alert Without Financial Data

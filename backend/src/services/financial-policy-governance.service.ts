@@ -1520,10 +1520,13 @@ export class FinancialPolicyGovernanceService {
   }
 
   /**
-   * Retrieves high-level KPI metrics for the Policy Governance UI
+   * Retrieves high-level KPI metrics for the Policy Governance UI.
+   * Accepts optional prefetched policies to eliminate duplicate repository/DB reads.
    */
-  public static async getOverviewMetrics(): Promise<PolicyGovernanceOverview> {
-    const policies = await this.getPolicies();
+  public static async getOverviewMetrics(
+    prefetchedPolicies?: PolicyDefinition[]
+  ): Promise<PolicyGovernanceOverview> {
+    const policies = prefetchedPolicies ?? (await this.getPolicies());
     const byStatus: Record<PolicyApprovalStatus, number> = {
       draft: 0,
       pending_review: 0,
