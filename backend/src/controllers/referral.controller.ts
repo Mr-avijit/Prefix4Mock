@@ -151,6 +151,10 @@ export class ReferralController {
    * Authenticated partner endpoint for referral metrics and attribution listing.
    */
   static async getPartnerReferrals(req: AuthenticatedRequest, res: Response): Promise<void> {
+    if (typeof res.setHeader === "function") {
+      res.setHeader("Cache-Control", "no-store, private");
+      res.setHeader("Pragma", "no-cache");
+    }
     try {
       const partner = (req as any).partner;
       if (!partner) {

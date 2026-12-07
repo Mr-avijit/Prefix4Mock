@@ -9,6 +9,7 @@ export interface AuthenticatedUser {
   role: UserRole;
   accountStatus: string;
   onboardingCompleted: boolean;
+  isPartnerOnly?: boolean;
   isAdminVerified?: boolean;
   adminProfile?: { id: string; admin_level: string } | null;
 }

@@ -12,6 +12,7 @@ export const PAYOUT_ERROR_CODES = {
   FINANCIAL_POLICY_UNAPPROVED: "FINANCIAL_POLICY_UNAPPROVED",
   PAYOUT_NOT_FOUND: "PAYOUT_NOT_FOUND",
   PAYOUT_PROFILE_NOT_FOUND: "PAYOUT_PROFILE_NOT_FOUND",
+  PAYOUT_PROFILE_ALREADY_EXISTS: "PAYOUT_PROFILE_ALREADY_EXISTS",
   ACTIVE_PAYOUT_IN_FLIGHT: "ACTIVE_PAYOUT_IN_FLIGHT",
   PAYOUT_IN_FLIGHT_PROFILE_LOCKED: "PAYOUT_IN_FLIGHT_PROFILE_LOCKED",
   IDEMPOTENCY_PAYLOAD_MISMATCH: "IDEMPOTENCY_PAYLOAD_MISMATCH",
@@ -122,6 +123,137 @@ export const BoundedNotesSchema = z
   .max(500, "Notes cannot exceed 500 characters")
   .nullable()
   .optional();
+
+export const PayoutPreferredMethodSchema = z.enum(["bank_transfer", "upi"], {
+  message: "Preferred method must be 'bank_transfer' or 'upi'",
+});
+
+export const KycStatusFilterSchema = z.enum(["unverified", "pending_review", "verified", "rejected"], {
+  message: "KYC status must be 'unverified', 'pending_review', 'verified', or 'rejected'",
+});
+
+export const BankVerificationStatusFilterSchema = z.enum(["unverified", "pending", "verified", "failed"], {
+  message: "Bank verification status must be 'unverified', 'pending', 'verified', or 'failed'",
+});
+
+/**
+ * Strictly bounded query schema for read-only Admin Partner KYC Queue (P2C.4B.2C).
+ * Rejects unknown query keys, arbitrary Prisma filter expressions, and unbounded pagination.
+ */
+export const AdminPartnerKycQueueQuerySchema = z
+  .object({
+    kycStatus: KycStatusFilterSchema.optional(),
+    bankVerificationStatus: BankVerificationStatusFilterSchema.optional(),
+    preferredMethod: PayoutPreferredMethodSchema.optional(),
+    page: z.coerce
+      .number({ message: "Page must be a positive integer" })
+      .int("Page must be an integer")
+      .min(1, "Page must be at least 1")
+      .max(250, "Page cannot exceed 250")
+      .default(1),
+    limit: z.coerce
+      .number({ message: "Limit must be a positive integer" })
+      .int("Limit must be an integer")
+      .min(1, "Limit must be at least 1")
+      .max(100, "Limit cannot exceed 100")
+      .default(20),
+  })
+  .strict()
+  .refine((data) => (data.page - 1) * data.limit <= 5000, {
+    message: "Pagination offset exceeds safe maximum (5000)",
+    path: ["page"],
+  });
+
+export const AdminPartnerKycProfileParamsSchema = z
+  .object({
+    profileId: PayoutUuidSchema,
+  })
+  .strict();
+
+export type AdminPartnerKycQueueQueryInput = z.infer<typeof AdminPartnerKycQueueQuerySchema>;
+export type AdminPartnerKycProfileParamsInput = z.infer<typeof AdminPartnerKycProfileParamsSchema>;
+
+export const AccountHolderNameSchema = z
+  .string({ message: "Account holder name is required" })
+  .trim()
+  .min(2, "Account holder name must be at least 2 characters")
+  .max(150, "Account holder name cannot exceed 150 characters");
+
+export const BankNameSchema = z
+  .string({ message: "Bank name is required" })
+  .trim()
+  .min(2, "Bank name must be at least 2 characters")
+  .max(120, "Bank name cannot exceed 120 characters");
+
+export const CreatePartnerPayoutProfileSchema = z
+  .object({
+    preferredMethod: PayoutPreferredMethodSchema,
+    accountHolderName: AccountHolderNameSchema,
+    bankName: BankNameSchema.optional(),
+    ifscCode: IfscCodeSchema.optional(),
+    accountNumber: BankAccountNumberSchema.optional(),
+    upiId: UpiVpaSchema.optional(),
+    panNumber: PanNumberSchema.optional(),
+    gstin: GstinSchema,
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.preferredMethod === "bank_transfer") {
+      if (!data.bankName) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["bankName"], message: "Bank name is required for bank transfer" });
+      }
+      if (!data.ifscCode) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["ifscCode"], message: "IFSC code is required for bank transfer" });
+      }
+      if (!data.accountNumber) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["accountNumber"], message: "Account number is required for bank transfer" });
+      }
+      if (data.upiId !== undefined) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["upiId"], message: "UPI ID cannot be set when preferred method is bank_transfer" });
+      }
+    } else if (data.preferredMethod === "upi") {
+      if (!data.upiId) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["upiId"], message: "UPI ID is required for upi method" });
+      }
+      if (data.bankName !== undefined || data.ifscCode !== undefined || data.accountNumber !== undefined) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["preferredMethod"], message: "Bank details cannot be set when preferred method is upi" });
+      }
+    }
+  });
+
+export const UpdatePartnerPayoutProfileSchema = z
+  .object({
+    preferredMethod: PayoutPreferredMethodSchema.optional(),
+    accountHolderName: AccountHolderNameSchema.optional(),
+    bankName: BankNameSchema.optional(),
+    ifscCode: IfscCodeSchema.optional(),
+    accountNumber: BankAccountNumberSchema.optional(),
+    upiId: UpiVpaSchema.optional(),
+    panNumber: PanNumberSchema.optional(),
+    gstin: GstinSchema,
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    const hasAnyField = Object.values(data).some((v) => v !== undefined);
+    if (!hasAnyField) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [], message: "At least one payout profile field must be provided for update" });
+    }
+    if (data.preferredMethod === "bank_transfer" && data.upiId !== undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["upiId"], message: "UPI ID cannot be set when preferred method is bank_transfer" });
+    }
+    if (data.preferredMethod === "upi" && (data.bankName !== undefined || data.ifscCode !== undefined || data.accountNumber !== undefined)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["preferredMethod"], message: "Bank details cannot be set when preferred method is upi" });
+    }
+    if (
+      data.upiId !== undefined &&
+      (data.bankName !== undefined || data.ifscCode !== undefined || data.accountNumber !== undefined)
+    ) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [], message: "Cannot supply both bank transfer and UPI destination details in one update" });
+    }
+  });
+
+export type CreatePartnerPayoutProfileInput = z.infer<typeof CreatePartnerPayoutProfileSchema>;
+export type UpdatePartnerPayoutProfileInput = z.infer<typeof UpdatePartnerPayoutProfileSchema>;
 
 /**
  * Extracts concise, PII-safe Zod validation diagnostics without echoing submitted values.

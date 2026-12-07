@@ -1379,7 +1379,7 @@ export default function UserSubscriptionPortal({
                     return (
                       <tr key={inv.id} className="hover:bg-muted/30">
                         <td className="py-3 px-4 font-mono font-bold text-foreground">
-                          {inv.invoice_number || inv.id.slice(0, 8)}
+                          {inv.invoice_id || inv.invoice_number || inv.id.slice(0, 8)}
                         </td>
                         <td className="py-3 px-4 text-muted-foreground">
                           {new Date(inv.created_at || inv.invoice_date).toLocaleDateString()}
@@ -1535,7 +1535,7 @@ export default function UserSubscriptionPortal({
                     Request Invoice Refund
                   </h3>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    Invoice: <span className="font-mono font-bold text-foreground">{refundTargetInvoice.invoice_number || refundTargetInvoice.id.slice(0, 8)}</span> • Amount: ₹{refundTargetInvoice.total_amount || refundTargetInvoice.final_amount || 0}
+                    Invoice: <span className="font-mono font-bold text-foreground">{refundTargetInvoice.invoice_id || refundTargetInvoice.invoice_number || refundTargetInvoice.id.slice(0, 8)}</span> • Amount: ₹{refundTargetInvoice.total_amount || refundTargetInvoice.final_amount || 0}
                   </p>
                 </div>
               </div>

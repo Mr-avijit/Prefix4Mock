@@ -117,6 +117,7 @@ interface Invoice {
   email: string;
   plan_name: string;
   amount: number;
+  final_amount?: number;
   gst: number;
   discount: number;
   status: "paid" | "unpaid" | "refunded" | "cancelled" | "pending";
@@ -126,6 +127,7 @@ interface Invoice {
 interface Payment {
   id: string | number;
   transaction_id: string;
+  invoice_record_id?: string | null;
   invoice_id: string;
   full_name: string;
   email: string;
@@ -266,6 +268,14 @@ export default function SubscriptionManagementClient() {
   const [overviewLoading, setOverviewLoading] = useState(true);
   const [overviewError, setOverviewError] = useState<string | null>(null);
   const [overviewData, setOverviewData] = useState<OverviewData | null>(null);
+  const [operationalHealth, setOperationalHealth] = useState<{
+    overallStatus: string;
+    stuckPendingCount: number;
+    missingWebhookCount: number;
+    uncertainPaymentsCount: number;
+    failedPaymentsCount: number;
+    openAlertsCount: number;
+  } | null>(null);
 
   const fetchOverview = async () => {
     try {
@@ -277,7 +287,8 @@ export default function SubscriptionManagementClient() {
         throw new Error(errData.error || `Overview API returned ${res.status}`);
       }
       const data = await res.json();
-      setOverviewData(data);
+      const overviewPayload = data?.data && !data.kpis ? data.data : data;
+      setOverviewData(overviewPayload);
     } catch (err: any) {
       setOverviewError(err.message || 'Failed to load overview data');
     } finally {
@@ -292,7 +303,10 @@ export default function SubscriptionManagementClient() {
       const plansRes = await fetch('/api/admin/subscription/plans');
       if (plansRes.ok) {
         const plansData = await plansRes.json();
-        setPlans(plansData);
+        const normalizedPlans = Array.isArray(plansData)
+          ? plansData
+          : (plansData?.plans || plansData?.data?.plans || []);
+        setPlans(Array.isArray(normalizedPlans) ? normalizedPlans : []);
       } else {
         setPlans([]);
       }
@@ -301,8 +315,9 @@ export default function SubscriptionManagementClient() {
       const subsRes = await fetch('/api/admin/subscription/subscribers');
       if (subsRes.ok) {
         const subsData = await subsRes.json();
-        setSubscribers(subsData.subscribers || []);
-        setSystemUsers(subsData.systemUsers || []);
+        const subsPayload = subsData?.data && !subsData.subscribers ? subsData.data : subsData;
+        setSubscribers(Array.isArray(subsPayload?.subscribers) ? subsPayload.subscribers : []);
+        setSystemUsers(Array.isArray(subsPayload?.systemUsers) ? subsPayload.systemUsers : []);
       } else {
         setSubscribers([]);
       }
@@ -311,7 +326,10 @@ export default function SubscriptionManagementClient() {
       const billingRes = await fetch('/api/admin/subscription/billing');
       if (billingRes.ok) {
         const billingData = await billingRes.json();
-        setBillingInvoices(billingData);
+        const normalizedInvoices = Array.isArray(billingData)
+          ? billingData
+          : (Array.isArray(billingData?.data) ? billingData.data : []);
+        setBillingInvoices(normalizedInvoices);
       } else {
         setBillingInvoices([]);
       }
@@ -320,7 +338,10 @@ export default function SubscriptionManagementClient() {
       const payRes = await fetch('/api/admin/subscription/payments');
       if (payRes.ok) {
         const payData = await payRes.json();
-        setPayments(payData);
+        const normalizedPayments = Array.isArray(payData)
+          ? payData
+          : (Array.isArray(payData?.data) ? payData.data : []);
+        setPayments(normalizedPayments);
       } else {
         setPayments([]);
       }
@@ -329,7 +350,8 @@ export default function SubscriptionManagementClient() {
       const settingsRes = await fetch('/api/admin/subscription/settings');
       if (settingsRes.ok) {
         const settingsData = await settingsRes.json();
-        setSettings(prev => ({ ...prev, ...settingsData }));
+        const settingsPayload = settingsData?.data && typeof settingsData.data === "object" ? settingsData.data : settingsData;
+        setSettings(prev => ({ ...prev, ...settingsPayload }));
       }
 
       // Fetch coupons
@@ -343,6 +365,30 @@ export default function SubscriptionManagementClient() {
         }
       } else {
         setDbCoupons([]);
+      }
+
+      // Fetch read-only payment & subscription operational health summary (P10)
+      try {
+        const healthRes = await fetch('/api/admin/subscriptions/operational-health?limit=5', {
+          cache: 'no-store',
+          credentials: 'include',
+        });
+        if (healthRes.ok) {
+          const hJson = await healthRes.json();
+          const summary = hJson?.data?.summary;
+          if (summary) {
+            setOperationalHealth({
+              overallStatus: String(summary.overallStatus || 'NOT_VERIFIED'),
+              stuckPendingCount: Number(summary.stuckPendingCount || 0),
+              missingWebhookCount: Number(summary.missingWebhookCount || 0),
+              uncertainPaymentsCount: Number(summary.uncertainPaymentsCount || 0),
+              failedPaymentsCount: Number(summary.failedPaymentsCount || 0),
+              openAlertsCount: Number(summary.openAlertsCount || 0),
+            });
+          }
+        }
+      } catch {
+        // Leave null cleanly (UI renders unavailable/NOT_VERIFIED)
       }
     } catch (err) {
       console.error("Failed to load subscription data", err);
@@ -1399,15 +1445,20 @@ export default function SubscriptionManagementClient() {
     }
   };
 
-  const handleDownloadInvoice = (invoiceId: string) => {
-    toast.success(`Downloading PDF for invoice ${invoiceId}...`);
+  const handleDownloadInvoice = (invoiceIdentifier: string) => {
+    if (!invoiceIdentifier || invoiceIdentifier === "None") {
+      toast.error("No linked invoice available for this record.");
+      return;
+    }
+    window.open(`/api/subscription/invoices/${encodeURIComponent(invoiceIdentifier)}/pdf`, "_blank", "noopener,noreferrer");
+    toast.success("Opening invoice PDF...");
   };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       const res = await fetch('/api/admin/subscription/settings', {
-        method: 'POST',
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(settings)
       });
@@ -3002,7 +3053,7 @@ export default function SubscriptionManagementClient() {
                         <td className="px-4 py-3 text-slate-455 dark:text-slate-500 font-semibold">{i.invoice_date}</td>
                         <td className="px-4 py-3 text-right">
                           <div className="flex items-center justify-end gap-2 text-slate-450">
-                            <button onClick={() => handleDownloadInvoice(i.invoice_id)} title="Download PDF Invoice" className="p-1.5 hover:text-indigo-655 hover:bg-slate-500/10 rounded-lg transition cursor-pointer">
+                            <button onClick={() => handleDownloadInvoice(String(i.id || i.invoice_id))} title="Download PDF Invoice" className="p-1.5 hover:text-indigo-655 hover:bg-slate-500/10 rounded-lg transition cursor-pointer">
                               <Download className="w-4 h-4" />
                             </button>
                             {i.status === "paid" && (
@@ -3060,6 +3111,27 @@ export default function SubscriptionManagementClient() {
         {/* 5. PAYMENT HISTORY TAB */}
         {activeTab === "payment-history" && (
           <div className="space-y-4 animate-fade-in-sub">
+            {/* Read-Only Lifecycle, Webhook & Recovery Summary Banner (P10) */}
+            <div className="rounded-2xl border border-slate-200/70 dark:border-slate-800/80 bg-white/60 dark:bg-[#111a22]/75 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
+              <div className="space-y-1">
+                <div className="font-bold text-slate-800 dark:text-white flex items-center gap-2">
+                  <span>Payment Lifecycle &amp; Webhook Health (Read-Only)</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-slate-500/10 border border-slate-500/20">
+                    {operationalHealth?.overallStatus || "NOT VERIFIED"}
+                  </span>
+                </div>
+                <p className="text-slate-500 dark:text-[#92adc9]/80">
+                  Stuck Pending: <strong>{operationalHealth?.stuckPendingCount ?? "Unavailable"}</strong> • Missing Webhooks: <strong>{operationalHealth?.missingWebhookCount ?? "Unavailable"}</strong> • Uncertain Outcomes: <strong>{operationalHealth?.uncertainPaymentsCount ?? "Unavailable"}</strong> • Open Alerts: <strong>{operationalHealth?.openAlertsCount ?? "Unavailable"}</strong>
+                </p>
+              </div>
+              <a
+                href="/admin/financial-operations?tab=lifecycle"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 font-bold text-slate-700 dark:text-white w-max"
+              >
+                Open Financial Ops Recovery View
+              </a>
+            </div>
+
             <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-4 bg-white/45 dark:bg-[#111a22]/55 p-3 rounded-2xl border border-slate-200/50 dark:border-slate-800/60 backdrop-blur-md">
               <div className="flex flex-wrap items-center gap-3">
                 <div className="relative border border-slate-200/50 dark:border-slate-800/80 bg-slate-500/5 px-3 py-1.5 pl-9 rounded-xl text-xs">
@@ -3134,7 +3206,7 @@ export default function SubscriptionManagementClient() {
                         <td className="px-4 py-3 font-bold text-slate-800 dark:text-white">
                           <span className="font-mono text-[10px] bg-slate-500/5 px-2 py-0.5 rounded border border-slate-200/5 select-all">{p.transaction_id}</span>
                         </td>
-                        <td className="px-4 py-3 text-indigo-650 dark:text-indigo-400 font-bold cursor-pointer hover:underline" onClick={() => handleDownloadInvoice(p.invoice_id)}>
+                        <td className="px-4 py-3 text-indigo-650 dark:text-indigo-400 font-bold cursor-pointer hover:underline" onClick={() => handleDownloadInvoice(String(p.invoice_record_id || p.invoice_id))}>
                           {p.invoice_id || "None"}
                         </td>
                         <td className="px-4 py-3">
@@ -3186,7 +3258,7 @@ export default function SubscriptionManagementClient() {
                         <td className="px-4 py-3 text-slate-455 dark:text-slate-500 font-semibold">{p.created_date}</td>
                         <td className="px-4 py-3 text-right">
                           <div className="flex items-center justify-end gap-2 text-slate-455">
-                            <button onClick={() => handleDownloadInvoice(p.invoice_id)} title="Download Invoice" className="p-1.5 hover:text-indigo-655 hover:bg-slate-500/10 rounded-lg transition cursor-pointer">
+                            <button onClick={() => handleDownloadInvoice(String(p.invoice_record_id || p.invoice_id))} title="Download Invoice" className="p-1.5 hover:text-indigo-655 hover:bg-slate-500/10 rounded-lg transition cursor-pointer">
                               <Download className="w-4 h-4" />
                             </button>
                             {p.status === "success" && (

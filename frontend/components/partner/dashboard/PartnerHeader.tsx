@@ -13,6 +13,7 @@ import {
   ArrowLeft,
   LogOut,
   GraduationCap,
+  RefreshCw,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { PartnerProfileData } from "./types";
@@ -22,6 +23,8 @@ interface PartnerHeaderProps {
   mode: "partner_only" | "expert_partner";
   onBackToExpert?: () => void;
   onLogout?: () => void;
+  onRefresh?: () => void;
+  refreshing?: boolean;
 }
 
 const STATUS_CONFIG: Record<
@@ -55,6 +58,8 @@ export default function PartnerHeader({
   mode,
   onBackToExpert,
   onLogout,
+  onRefresh,
+  refreshing = false,
 }: PartnerHeaderProps) {
   const [copiedCode, setCopiedCode] = useState(false);
 
@@ -112,6 +117,18 @@ export default function PartnerHeader({
         )}
 
         <div className="flex items-center gap-2">
+          {onRefresh && (
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={refreshing}
+              className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg border border-border transition-colors cursor-pointer disabled:opacity-50"
+              title="Refresh Partner Workspace"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin text-purple-600" : ""}`} />
+              <span>Refresh</span>
+            </button>
+          )}
           {mode === "expert_partner" ? (
             <span className="inline-flex items-center gap-1.5 text-[10px] font-bold text-purple-600 dark:text-purple-400 bg-purple-500/10 px-2.5 py-1 rounded-full border border-purple-500/20">
               <GraduationCap className="w-3.5 h-3.5" />

@@ -255,7 +255,7 @@ export default function PartnerManagementClient({ onBack }: PartnerManagementCli
           className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-purple-600 hover:bg-purple-700 rounded-xl transition-all shadow-md hover:shadow-purple-500/20 cursor-pointer shrink-0"
         >
           <Plus className="w-4 h-4" />
-          <span>Designate New Partner</span>
+          <span>Create / Designate Partner</span>
         </button>
       </div>
 

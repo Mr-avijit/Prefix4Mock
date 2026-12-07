@@ -182,7 +182,7 @@ export async function updateSession(request: NextRequest) {
 
   // 1. Unauthenticated decision
   if (!isAuthenticated) {
-    const protectedPrefixes = ["/student", "/aspirant", "/expert", "/admin", "/onboarding"];
+    const protectedPrefixes = ["/student", "/aspirant", "/expert", "/admin", "/partner", "/onboarding"];
     const isProtected = protectedPrefixes.some((prefix) => pathname.startsWith(prefix));
     if (isProtected) {
       if (!shouldRedirectOnAuthDecision(requestKind)) {
@@ -233,6 +233,41 @@ export async function updateSession(request: NextRequest) {
     userRole = appUserRoleCookie || null;
   }
 
+  // 2.5 Resolve live Partner & defaultDashboard context when accessing /partner routes or Partner-only sessions
+  let isPartnerEligible = false;
+  let defaultDashboard: string | undefined = undefined;
+  const requiresLivePartnerCheck = pathname.startsWith("/partner") || userRole === "partner";
+  if (requiresLivePartnerCheck) {
+    try {
+      const backendOrigin = getCanonicalBackendOrigin();
+      const meRes = await fetch(`${backendOrigin}/api/auth/me`, {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          cookie: request.headers.get("cookie") || "",
+        },
+        cache: "no-store",
+      });
+      if (meRes.ok) {
+        const meJson = await meRes.json().catch(() => null);
+        const meData = meJson?.data;
+        if (meData) {
+          isPartnerEligible = Boolean(
+            meData.partnerDashboardEligible ??
+              (meData.isPartner && meData.partnerStatus === "active")
+          );
+          defaultDashboard =
+            typeof meData.defaultDashboard === "string" ? meData.defaultDashboard : undefined;
+          if (typeof meData.activeRole === "string" && meData.activeRole) {
+            userRole = meData.activeRole;
+          }
+        }
+      }
+    } catch (partnerErr) {
+      console.warn("[middleware] Unable to verify live partner context:", partnerErr);
+    }
+  }
+
   // 3. Centralized decision logic
   const decision = resolveAccountAccess({
     isAuthenticated: true,
@@ -241,6 +276,8 @@ export async function updateSession(request: NextRequest) {
     onboardingCompleted,
     role: userRole,
     pathname,
+    isPartner: isPartnerEligible,
+    defaultDashboard,
   });
 
   if (decision.action === "REDIRECT") {

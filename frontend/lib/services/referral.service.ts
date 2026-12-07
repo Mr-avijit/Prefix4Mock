@@ -97,7 +97,8 @@ export class FrontendReferralService {
     try {
       const res = await fetch("/api/referrals/me", {
         method: "GET",
-        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
         cache: "no-store",
       });
       const json = await res.json();
@@ -115,7 +116,8 @@ export class FrontendReferralService {
     try {
       const res = await fetch(`/api/referrals/partner?page=${page}&limit=${limit}`, {
         method: "GET",
-        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
         cache: "no-store",
       });
       const json = await res.json();

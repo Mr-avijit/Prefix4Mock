@@ -11,6 +11,7 @@ import { OtpService } from "../services/otp.service";
 import { PartnerService } from "../services/partner.service";
 import { ReferralService } from "../services/referral.service";
 import { AgeClassificationService } from "../services/age-classification.service";
+import { PayoutRbacService } from "../services/payout-rbac.service";
 import { sendSuccess, sendError } from "../utils/response";
 import { logger } from "../utils/logger";
 import { AuthenticatedRequest, AuthenticatedUser, UserRole } from "../types";
@@ -25,6 +26,69 @@ function maskEmail(email: string): string {
 
 const pgUuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const pgUuid = (msg: string) => z.string().regex(pgUuidRegex, msg);
+
+export function resolveAuthDashboardContext(params: {
+  sessionRole?: string | null;
+  isPartnerOnly?: boolean;
+  roleCodes: string[];
+  isPartner: boolean;
+  partnerStatus: string | null;
+}): {
+  activeRole: string | null;
+  defaultDashboard: string;
+  availableDashboards: string[];
+} {
+  const { sessionRole, isPartnerOnly, roleCodes, isPartner, partnerStatus } = params;
+  const partnerOnlyAccount = Boolean(isPartnerOnly || (roleCodes.length === 0 && isPartner));
+  const isAdmin = !partnerOnlyAccount && (sessionRole === "admin" || roleCodes.includes("admin"));
+  const isExpert = !partnerOnlyAccount && (sessionRole === "expert" || roleCodes.includes("expert"));
+  const isStudent = !partnerOnlyAccount && (sessionRole === "student" || roleCodes.includes("student"));
+  const isAspirant = !partnerOnlyAccount && (sessionRole === "aspirant" || roleCodes.includes("aspirant"));
+  const isPartnerActive = isPartner && partnerStatus === "active";
+
+  let defaultDashboard: string;
+  const availableDashboards: string[] = [];
+
+  if (isAdmin) {
+    // Rule A: Admin Dashboard is always default for Admin
+    defaultDashboard = "admin";
+    availableDashboards.push("admin");
+    if (isPartnerActive) availableDashboards.push("partner");
+  } else if (isExpert) {
+    // Rule D: Expert + Partner -> Expert Dashboard MUST remain default login destination
+    // Rule B: Expert only -> Expert Dashboard
+    defaultDashboard = "expert";
+    availableDashboards.push("expert");
+    if (isPartnerActive) availableDashboards.push("partner");
+  } else if (partnerOnlyAccount && isPartner) {
+    // Rule C: Mode A Partner-Only user -> Dedicated Partner Dashboard without Student/Expert leakage
+    defaultDashboard = "partner";
+    if (isPartnerActive) {
+      availableDashboards.push("partner");
+    }
+  } else if (isPartnerActive) {
+    // Rule C: Active Partner without Expert role -> Dedicated Partner Dashboard
+    defaultDashboard = "partner";
+    availableDashboards.push("partner");
+    if (isStudent) availableDashboards.push("student");
+    if (isAspirant) availableDashboards.push("aspirant");
+  } else if (isStudent) {
+    defaultDashboard = "student";
+    availableDashboards.push("student");
+  } else if (isAspirant) {
+    defaultDashboard = "aspirant";
+    availableDashboards.push("aspirant");
+  } else {
+    defaultDashboard = sessionRole || "student";
+    availableDashboards.push(defaultDashboard);
+  }
+
+  return {
+    activeRole: partnerOnlyAccount && isPartner ? "partner" : sessionRole || defaultDashboard,
+    defaultDashboard,
+    availableDashboards,
+  };
+}
 
 export class AuthController {
   /**
@@ -574,42 +638,13 @@ export class AuthController {
 
       // Resolve dashboard routing precedence (Rules A, B, C, D, E)
       const roleCodes = parsedRoles.map((r: any) => r.role_code);
-      const isAdmin = req.user.role === "admin" || roleCodes.includes("admin");
-      const isExpert = req.user.role === "expert" || roleCodes.includes("expert");
-      const isStudent = req.user.role === "student" || roleCodes.includes("student");
-      const isAspirant = req.user.role === "aspirant" || roleCodes.includes("aspirant");
-      const isPartnerActive = partnerContext.isPartner && partnerContext.partnerStatus === "active";
-
-      let defaultDashboard: string;
-      const availableDashboards: string[] = [];
-
-      if (isAdmin) {
-        // Rule A: Admin Dashboard is always default for Admin
-        defaultDashboard = "admin";
-        availableDashboards.push("admin");
-        if (isPartnerActive) availableDashboards.push("partner");
-      } else if (isExpert) {
-        // Rule D: Expert + Partner -> Expert Dashboard MUST be default login destination!
-        // Rule B: Expert only -> Expert Dashboard
-        defaultDashboard = "expert";
-        availableDashboards.push("expert");
-        if (isPartnerActive) availableDashboards.push("partner");
-      } else if (isPartnerActive) {
-        // Rule C: Active Partner without Expert role -> Dedicated Partner Dashboard
-        defaultDashboard = "partner";
-        availableDashboards.push("partner");
-        if (isStudent) availableDashboards.push("student");
-        if (isAspirant) availableDashboards.push("aspirant");
-      } else if (isStudent) {
-        defaultDashboard = "student";
-        availableDashboards.push("student");
-      } else if (isAspirant) {
-        defaultDashboard = "aspirant";
-        availableDashboards.push("aspirant");
-      } else {
-        defaultDashboard = req.user.role || "student";
-        availableDashboards.push(defaultDashboard);
-      }
+      const { activeRole, defaultDashboard, availableDashboards } = resolveAuthDashboardContext({
+        sessionRole: req.user.role,
+        isPartnerOnly: req.user.isPartnerOnly,
+        roleCodes,
+        isPartner: partnerContext.isPartner,
+        partnerStatus: partnerContext.partnerStatus,
+      });
 
       // Resolve authentic identity provider for Last Used auth method
       let authMethod: "google" | "email_otp" | "phone_otp" = "email_otp";
@@ -628,24 +663,42 @@ export class AuthController {
         }
       } catch (_) {}
 
+      // Resolve fine-grained financial RBAC capabilities strictly for Admin sessions (fail-closed)
+      let payoutCapabilities: string[] = [];
+      let payoutRoles: string[] = [];
+      if (activeRole === "admin") {
+        try {
+          const payoutAuth = await PayoutRbacService.getUserAuthorizationContext(req.user.id);
+          payoutCapabilities = payoutAuth.capabilities;
+          payoutRoles = payoutAuth.roles;
+        } catch (rbacErr: any) {
+          logger.warn("[getMe] Failed resolving admin payout capabilities (failing closed):", rbacErr?.message || rbacErr);
+          payoutCapabilities = [];
+          payoutRoles = [];
+        }
+      }
+
       sendSuccess(
         res,
         {
           user: req.user,
           profile: profileRes.rows[0] || null,
           roles: parsedRoles,
-          activeRole: req.user.role,
+          activeRole,
           authType: req.authType,
           authMethod,
           sessionId: req.sessionId,
           token: req.token,
           // Partner & Dashboard context
           isPartner: partnerContext.isPartner,
+          partnerId: partnerContext.partnerProfile?.id || null,
+          partnerCode: partnerContext.partnerProfile?.partnerCode || null,
           partnerStatus: partnerContext.partnerStatus,
           partnerProfile: partnerContext.partnerProfile,
           partnerDashboardEligible: partnerContext.partnerDashboardEligible,
           defaultDashboard,
           availableDashboards,
+          ...(activeRole === "admin" ? { payoutCapabilities, payoutRoles } : {}),
         },
         "Active session retrieved."
       );

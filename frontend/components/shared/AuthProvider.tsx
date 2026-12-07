@@ -58,6 +58,7 @@ interface AuthContextValue {
   partnerDashboardEligible: boolean;
   defaultDashboard: string | null;
   availableDashboards: string[];
+  payoutCapabilities?: string[];
   registrationDraftExists: boolean;
   registrationDraftStep: number | null;
   onboardingCompleted: boolean;
@@ -77,7 +78,7 @@ interface AuthContextValue {
 
 // ─── Context ──────────────────────────────────────────────────────────────────
 
-const AuthContext = createContext<AuthContextValue | null>(null);
+export const AuthContext = createContext<AuthContextValue | null>(null);
 
 function getAccountAccessState({
   session,
@@ -194,6 +195,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [partnerDashboardEligible, setPartnerDashboardEligible] = useState<boolean>(false);
   const [defaultDashboard, setDefaultDashboard] = useState<string | null>(null);
   const [availableDashboards, setAvailableDashboards] = useState<string[]>([]);
+  const [payoutCapabilities, setPayoutCapabilities] = useState<string[] | undefined>(undefined);
 
   // Helper to resolve last used authentication method
   const resolveLastAuthMethod = useCallback((currentUser: User) => {
@@ -280,6 +282,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setPartnerDashboardEligible(Boolean(data.partnerDashboardEligible));
           setDefaultDashboard(data.defaultDashboard || null);
           setAvailableDashboards(Array.isArray(data.availableDashboards) ? data.availableDashboards : []);
+          setPayoutCapabilities(Array.isArray(data.payoutCapabilities) ? data.payoutCapabilities : undefined);
 
           const resolvedRole = data.activeRole || data.user.role || null;
           setActiveRole(resolvedRole);
@@ -328,6 +331,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setProfile(null);
       setRoles([]);
       setActiveRole(null);
+      setPayoutCapabilities(undefined);
       setIsRegistered(false);
       setAccountStatus(null);
       setRegistrationDraftExists(false);
@@ -389,6 +393,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setProfile(null);
     setRoles([]);
     setActiveRole(null);
+    setPayoutCapabilities(undefined);
     setIsRegistered(false);
     setAccountStatus(null);
     setRegistrationDraftExists(false);
@@ -419,6 +424,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setProfile(null);
     setRoles([]);
     setActiveRole(null);
+    setPayoutCapabilities(undefined);
     setIsRegistered(false);
     setAccountStatus(null);
     setRegistrationDraftExists(false);
@@ -555,6 +561,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     partnerDashboardEligible,
     defaultDashboard,
     availableDashboards,
+    payoutCapabilities,
     registrationDraftExists,
     registrationDraftStep,
     onboardingCompleted: profile?.onboarding_completed === true,

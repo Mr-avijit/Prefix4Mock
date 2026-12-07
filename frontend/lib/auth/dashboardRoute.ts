@@ -15,6 +15,8 @@ export function getDashboardRoute(roleCode: string | null | undefined): string |
       return "/admin/dashboard";
     case "expert":
       return "/expert/dashboard";
+    case "partner":
+      return "/partner";
     case "aspirant":
       return "/aspirant/dashboard";
     case "student":

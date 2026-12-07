@@ -99,6 +99,10 @@ export function resolveAccountAccess({
     }
 
     const activeRole = role;
+    const activeFallbackDestination =
+      activeRole === "partner" || (defaultDashboard === "partner" && activeRole === "partner")
+        ? "/partner"
+        : `/${activeRole}/dashboard`;
 
     // Admins bypass onboarding requirements completely
     if (activeRole !== "admin" && !onboardingCompleted) {
@@ -115,7 +119,7 @@ export function resolveAccountAccess({
       pathname.startsWith("/auth/rejected") ||
       pathname.startsWith("/auth/suspended")
     ) {
-      return { action: "REDIRECT", destination: `/${activeRole}/dashboard` };
+      return { action: "REDIRECT", destination: activeFallbackDestination };
     }
 
     // Enforce role-based prefix check:
@@ -123,11 +127,14 @@ export function resolveAccountAccess({
     const rolePrefixes = ["/student", "/aspirant", "/expert", "/admin"];
     const targetRolePrefix = rolePrefixes.find((prefix) => pathname.startsWith(prefix));
     if (targetRolePrefix && !pathname.startsWith(`/${activeRole}`)) {
-      return { action: "REDIRECT", destination: `/${activeRole}/dashboard` };
+      return { action: "REDIRECT", destination: activeFallbackDestination };
     }
 
-    // Enforce partner prefix check: non-partners cannot access /partner routes
+    // Enforce partner prefix check: non-partners (or inactive partners) cannot access /partner routes
     if (pathname.startsWith("/partner") && !isPartner) {
+      if (activeRole === "partner") {
+        return { action: "REDIRECT", destination: "/" };
+      }
       return { action: "REDIRECT", destination: `/${activeRole}/dashboard` };
     }
   }

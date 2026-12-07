@@ -4,6 +4,7 @@ import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion } from "framer-motion";
+import { isDashboardNavItemActive } from "../navigationConfig";
 
 interface SidebarNavItemProps {
   label: string;
@@ -12,6 +13,7 @@ interface SidebarNavItemProps {
   badge?: string;
   isCollapsed: boolean;
   animateClass?: string;
+  searchQuery?: string;
 }
 
 export default function SidebarNavItem({
@@ -21,9 +23,10 @@ export default function SidebarNavItem({
   badge,
   isCollapsed,
   animateClass,
+  searchQuery = "",
 }: SidebarNavItemProps) {
   const pathname = usePathname();
-  const isActive = pathname === href || pathname.startsWith(href + "/");
+  const isActive = isDashboardNavItemActive(pathname, searchQuery, href);
 
   return (
     <Link

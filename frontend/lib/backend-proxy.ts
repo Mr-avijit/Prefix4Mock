@@ -34,10 +34,15 @@ export async function forwardToBackend(
       });
     }
 
-    const cookieStore = await cookies();
-    const accessToken =
-      cookieStore.get("app_access_token")?.value ||
-      cookieStore.get("app_session")?.value;
+    let accessToken: string | undefined;
+    try {
+      const cookieStore = await cookies();
+      accessToken =
+        cookieStore.get("app_access_token")?.value ||
+        cookieStore.get("app_session")?.value;
+    } catch {
+      // Called outside React Server Component / Route Handler AsyncLocalStorage context
+    }
 
     const headers: Record<string, string> = {
       ...options.extraHeaders,
@@ -63,14 +68,24 @@ export async function forwardToBackend(
       headers["content-type"] = contentType;
     }
 
-    // Forward client tracing headers
-    const forwardedFor = req.headers.get("x-forwarded-for");
-    if (forwardedFor) {
-      headers["x-forwarded-for"] = forwardedFor;
-    }
-    const userAgent = req.headers.get("user-agent");
-    if (userAgent) {
-      headers["user-agent"] = userAgent;
+    // Forward client tracing, CSRF origin, idempotency, and gateway signature headers
+    const forwardHeaders = [
+      "x-forwarded-for",
+      "user-agent",
+      "idempotency-key",
+      "origin",
+      "referer",
+      "x-request-id",
+      "x-correlation-id",
+      "x-razorpay-signature",
+      "x-provider-signature",
+      "x-mock-signature",
+    ];
+    for (const headerName of forwardHeaders) {
+      const value = req.headers.get(headerName);
+      if (value && !headers[headerName]) {
+        headers[headerName] = value;
+      }
     }
 
     let body: any = undefined;
@@ -124,17 +139,34 @@ export async function forwardToBackend(
 
     // Non-JSON response (e.g. PDF, CSV, stream)
     const arrayBuffer = await res.arrayBuffer();
+    const passthroughHeaders: Record<string, string> = {
+      "content-type": resContentType,
+    };
+    const binaryHeaderNames = [
+      "content-disposition",
+      "cache-control",
+      "pragma",
+      "expires",
+      "x-content-type-options",
+    ];
+    for (const headerName of binaryHeaderNames) {
+      const val = res.headers.get(headerName);
+      if (val) {
+        passthroughHeaders[headerName] = val;
+      }
+    }
+    if (!passthroughHeaders["cache-control"]) {
+      passthroughHeaders["cache-control"] = "no-store, private";
+    }
     return new NextResponse(arrayBuffer, {
       status: res.status,
-      headers: {
-        "content-type": resContentType,
-      },
+      headers: passthroughHeaders,
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
       {
         success: false,
-        error: err?.message || "Failed to communicate with application backend service.",
+        error: "Failed to communicate with application backend service.",
       },
       { status: 502 }
     );

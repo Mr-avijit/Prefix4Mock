@@ -430,11 +430,12 @@ export class ReferralService {
 
     const pool = getDbPool();
 
-    // Check if user is a partner
+    // Check if user is an ACTIVE partner (paused/suspended/terminated partners are restricted)
     const partnerRes = await pool.query(`
       SELECT id, partner_code, display_name, status
       FROM public.partners
       WHERE user_id = $1
+        AND status = 'active'
       LIMIT 1
     `, [userId]).catch(() => ({ rows: [] }));
 
@@ -545,7 +546,7 @@ export class ReferralService {
 
     const pool = getDbPool();
     const result = await pool.query(`
-      SELECT rc.*, p.display_name AS partner_name
+      SELECT rc.*, p.display_name AS partner_name, p.status AS partner_status
       FROM public.referral_codes rc
       LEFT JOIN public.partners p ON rc.partner_id = p.id
       WHERE rc.code = $1
@@ -570,6 +571,16 @@ export class ReferralService {
         status: row.status,
         referrerType: row.referrer_type,
         message: `Referral code is ${row.status}.`,
+      };
+    }
+
+    if (row.partner_id && row.partner_status && row.partner_status !== "active") {
+      return {
+        valid: false,
+        code,
+        status: "paused",
+        referrerType: row.referrer_type,
+        message: `Referral code partner account is ${row.partner_status}.`,
       };
     }
 
@@ -650,11 +661,12 @@ export class ReferralService {
 
     const pool = getDbPool();
 
-    // 1. Validate code exists and is active
+    // 1. Validate code exists and owning partner (if partner-owned) is active
     const codeCheck = await pool.query(`
-      SELECT id, status
-      FROM public.referral_codes
-      WHERE code = $1
+      SELECT rc.id, rc.status, rc.partner_id, p.status AS partner_status
+      FROM public.referral_codes rc
+      LEFT JOIN public.partners p ON rc.partner_id = p.id
+      WHERE rc.code = $1
       LIMIT 1
     `, [code]);
 
@@ -665,6 +677,9 @@ export class ReferralService {
     const codeRow = codeCheck.rows[0];
     if (codeRow.status !== "active") {
       throw new ReferralInactiveError(`Referral code '${code}' is ${codeRow.status}.`);
+    }
+    if (codeRow.partner_id && codeRow.partner_status && codeRow.partner_status !== "active") {
+      throw new ReferralInactiveError(`Referral code '${code}' belongs to a ${codeRow.partner_status} partner.`);
     }
 
     // 2. Increment click count and insert visit in transaction
@@ -819,9 +834,9 @@ export class ReferralService {
         throw new ReferralConflictError("User is already attributed to a referrer.");
       }
 
-      // 2. Fetch code details and partner info
+      // 2. Fetch code details and partner info (enforce active partner status)
       const codeRes = await client.query(`
-        SELECT rc.*, p.user_id AS partner_user_id
+        SELECT rc.*, p.user_id AS partner_user_id, p.status AS partner_status
         FROM public.referral_codes rc
         LEFT JOIN public.partners p ON rc.partner_id = p.id
         WHERE rc.code = $1
@@ -835,6 +850,9 @@ export class ReferralService {
       const codeRow = codeRes.rows[0];
       if (codeRow.status !== "active") {
         throw new ReferralInactiveError(`Referral code '${code}' is ${codeRow.status}.`);
+      }
+      if (codeRow.partner_id && codeRow.partner_status && codeRow.partner_status !== "active") {
+        throw new ReferralInactiveError(`Referral code '${code}' partner account is ${codeRow.partner_status}.`);
       }
 
       // 3. Prevent self-referral
@@ -1036,10 +1054,11 @@ export class ReferralService {
           ra.attribution_status,
           ra.captured_at,
           ra.attributed_at,
-          u.display_name,
+          up.display_name,
           u.email
         FROM public.referral_attributions ra
         LEFT JOIN public.users u ON ra.referred_user_id = u.id
+        LEFT JOIN public.user_profiles up ON up.user_id = ra.referred_user_id
         WHERE ra.partner_id = $1
         ORDER BY ra.attributed_at DESC
         LIMIT $2 OFFSET $3
@@ -1052,12 +1071,16 @@ export class ReferralService {
     ]);
 
     const attributions = rowsRes.rows.map((row: any) => {
-      let maskedUser = "Referred Student";
-      if (row.display_name) {
-        maskedUser = row.display_name;
-      } else if (row.email) {
+      let maskedUser = "Referred Learner";
+      if (row.email && typeof row.email === "string" && row.email.includes("@")) {
         const [name, domain] = row.email.split("@");
-        maskedUser = `${name.slice(0, 2)}***@${domain || ""}`;
+        const prefix = name.length <= 2 ? `${name[0] || "*"}*` : `${name.slice(0, 2)}***`;
+        maskedUser = `${prefix}@${domain}`;
+      } else if (row.display_name && typeof row.display_name === "string") {
+        const trimmed = row.display_name.trim();
+        if (trimmed.length > 0) {
+          maskedUser = trimmed.length <= 2 ? `${trimmed[0]}***` : `${trimmed.slice(0, 2)}***`;
+        }
       }
       return {
         id: row.id,
@@ -1078,31 +1101,59 @@ export class ReferralService {
   }
 
   /**
-   * Get partner referral summary metrics (clicks, signups, conversion rate)
+   * Get partner referral summary metrics (clicks, unique visitors, signups by status, conversion rate)
    */
   static async getPartnerReferralSummary(partnerId: string): Promise<{
     referralCode: string;
     totalClicks: number;
+    uniqueVisitors: number;
     totalSignups: number;
+    pendingAttributions: number;
+    invalidOrRevokedAttributions: number;
     conversionRatePercent: number;
   }> {
     if (ReferralService.mockStoreOverride) {
+      let referralCode = "";
+      let totalClicks = 0;
+      const uniqueSessions = new Set<string>();
+
       for (const rec of ReferralService.mockStoreOverride.codes.values()) {
         if (rec.partner_id === partnerId) {
-          const rate = rec.click_count > 0 ? (rec.signup_count / rec.click_count) * 100 : 0;
-          return {
-            referralCode: rec.code,
-            totalClicks: rec.click_count,
-            totalSignups: rec.signup_count,
-            conversionRatePercent: Math.round(rate * 100) / 100,
-          };
+          if (!referralCode || rec.status === "active") {
+            referralCode = rec.code;
+          }
+          totalClicks += Number(rec.click_count || 0);
         }
       }
+
+      for (const visit of ReferralService.mockStoreOverride.visits.values()) {
+        if (
+          ReferralService.mockStoreOverride.codes.get(visit.referral_code_id)?.partner_id === partnerId
+        ) {
+          uniqueSessions.add(visit.visitor_session_id);
+        }
+      }
+
+      let attributedCount = 0;
+      let pendingCount = 0;
+      let invalidCount = 0;
+      for (const attr of ReferralService.mockStoreOverride.attributions.values()) {
+        if (attr.partner_id === partnerId) {
+          if (attr.attribution_status === "attributed") attributedCount++;
+          else if (attr.attribution_status === "pending_verification") pendingCount++;
+          else invalidCount++;
+        }
+      }
+
+      const rate = totalClicks > 0 ? (attributedCount / totalClicks) * 100 : 0;
       return {
-        referralCode: "",
-        totalClicks: 0,
-        totalSignups: 0,
-        conversionRatePercent: 0,
+        referralCode,
+        totalClicks,
+        uniqueVisitors: uniqueSessions.size,
+        totalSignups: attributedCount,
+        pendingAttributions: pendingCount,
+        invalidOrRevokedAttributions: invalidCount,
+        conversionRatePercent: Math.round(rate * 100) / 100,
       };
     }
 
@@ -1111,35 +1162,60 @@ export class ReferralService {
       return {
         referralCode: "",
         totalClicks: 0,
+        uniqueVisitors: 0,
         totalSignups: 0,
+        pendingAttributions: 0,
+        invalidOrRevokedAttributions: 0,
         conversionRatePercent: 0,
       };
     }
 
     const pool = getDbPool();
-    const res = await pool.query(`
-      SELECT code, click_count, signup_count
-      FROM public.referral_codes
-      WHERE partner_id = $1 AND status = 'active'
-      LIMIT 1
-    `, [partnerId]);
+    const [codeRes, visitRes, attrRes] = await Promise.all([
+      pool.query(`
+        SELECT code, click_count, signup_count
+        FROM public.referral_codes
+        WHERE partner_id = $1
+        ORDER BY (status = 'active') DESC, created_at DESC
+        LIMIT 1
+      `, [partnerId]),
+      pool.query(`
+        SELECT
+          COUNT(rv.id)::int AS total_clicks,
+          COUNT(DISTINCT rv.visitor_session_id)::int AS unique_visitors
+        FROM public.referral_visits rv
+        JOIN public.referral_codes rc ON rc.id = rv.referral_code_id
+        WHERE rc.partner_id = $1
+      `, [partnerId]),
+      pool.query(`
+        SELECT
+          COUNT(*) FILTER (WHERE attribution_status = 'attributed')::int AS attributed_signups,
+          COUNT(*) FILTER (WHERE attribution_status = 'pending_verification')::int AS pending_attributions,
+          COUNT(*) FILTER (WHERE attribution_status IN ('invalid', 'revoked'))::int AS invalid_or_revoked_attributions
+        FROM public.referral_attributions
+        WHERE partner_id = $1
+      `, [partnerId]),
+    ]);
 
-    if (res.rows.length === 0) {
-      return {
-        referralCode: "",
-        totalClicks: 0,
-        totalSignups: 0,
-        conversionRatePercent: 0,
-      };
-    }
+    const codeRow = codeRes.rows[0];
+    const visitRow = visitRes.rows[0];
+    const attrRow = attrRes.rows[0];
 
-    const row = res.rows[0];
-    const rate = row.click_count > 0 ? (row.signup_count / row.click_count) * 100 : 0;
+    const totalClicks = Number(visitRow?.total_clicks ?? codeRow?.click_count ?? 0);
+    const uniqueVisitors = Number(visitRow?.unique_visitors ?? 0);
+    const totalSignups = Number(attrRow?.attributed_signups ?? codeRow?.signup_count ?? 0);
+    const pendingAttributions = Number(attrRow?.pending_attributions ?? 0);
+    const invalidOrRevokedAttributions = Number(attrRow?.invalid_or_revoked_attributions ?? 0);
+
+    const rate = totalClicks > 0 ? (totalSignups / totalClicks) * 100 : 0;
 
     return {
-      referralCode: row.code,
-      totalClicks: row.click_count,
-      totalSignups: row.signup_count,
+      referralCode: codeRow?.code || "",
+      totalClicks,
+      uniqueVisitors,
+      totalSignups,
+      pendingAttributions,
+      invalidOrRevokedAttributions,
       conversionRatePercent: Math.round(rate * 100) / 100,
     };
   }

@@ -43,7 +43,18 @@ export default function Navbar() {
   const mobileLogoutIconRef = useRef<LogOutIconHandle>(null);
   
   // User Session state
-  const { isAuthenticated, isRegistered, accountStatus, profile, roles, logout } = useAuth();
+  const {
+    isAuthenticated,
+    isRegistered,
+    accountStatus,
+    profile,
+    roles,
+    activeRole,
+    defaultDashboard,
+    isPartner,
+    partnerDashboardEligible,
+    logout,
+  } = useAuth();
   
   // Computed user object matching existing structure
   // Show authenticated header ONLY if fully registered, approved, and onboarding completed
@@ -53,10 +64,16 @@ export default function Navbar() {
     (accountStatus === "approved" || accountStatus === "active") &&
     profile?.onboarding_completed === true;
 
+  const resolvedUserRole =
+    defaultDashboard ||
+    (roles.length > 0 ? roles[0].role_code : null) ||
+    activeRole ||
+    (isPartner && partnerDashboardEligible ? "partner" : "student");
+
   const user = isPlatformUser
     ? {
         name: profile?.full_name || "User",
-        role: roles.length > 0 ? roles[0].role_code : "student",
+        role: resolvedUserRole,
       }
     : null;
 
@@ -181,6 +198,8 @@ export default function Navbar() {
         return "Administrator";
       case "expert":
         return "Expert";
+      case "partner":
+        return "Partner";
       case "student":
         return "Student";
       case "aspirant":

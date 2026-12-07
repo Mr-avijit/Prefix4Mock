@@ -44,12 +44,26 @@ export default function PartnerCouponsTab({
 
   // Filtering
   const filteredCoupons = coupons.filter((coupon) => {
+    const q = searchTerm.trim().toLowerCase();
     const code = (coupon.coupon_code || coupon.coupon_id || "").toLowerCase();
-    const matchesSearch = code.includes(searchTerm.trim().toLowerCase());
+    const title = (coupon.display_title || coupon.campaign_name || "").toLowerCase();
+    const matchesSearch = !q || code.includes(q) || title.includes(q);
     const status = (coupon.coupon_status || "active").toLowerCase();
     const matchesStatus = statusFilter === "all" || status === statusFilter;
     return matchesSearch && matchesStatus;
   });
+
+  const formatValidity = (startsAt?: string | null, endsAt?: string | null) => {
+    if (!startsAt && !endsAt) return "No expiry set";
+    const startLabel = startsAt ? new Date(startsAt).toLocaleDateString() : "Active";
+    const endLabel = endsAt ? new Date(endsAt).toLocaleDateString() : "No end date";
+    return `${startLabel} – ${endLabel}`;
+  };
+
+  const formatUsage = (timesRedeemed?: number, usageLimit?: number | null) => {
+    const used = typeof timesRedeemed === "number" ? timesRedeemed : 0;
+    return usageLimit ? `${used} / ${usageLimit} used` : `${used} redeemed`;
+  };
 
   return (
     <div className="space-y-4">
@@ -190,6 +204,22 @@ export default function PartnerCouponsTab({
                     </button>
                   </div>
 
+                  {(coupon.display_title || coupon.campaign_name) && (
+                    <p className="text-xs font-semibold text-foreground truncate">
+                      {coupon.display_title || coupon.campaign_name}
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                    <span className="inline-flex items-center gap-1">
+                      <Calendar className="w-3 h-3" />
+                      {formatValidity(coupon.starts_at, coupon.ends_at)}
+                    </span>
+                    <span className="font-medium text-foreground">
+                      {formatUsage(coupon.times_redeemed, coupon.usage_limit)}
+                    </span>
+                  </div>
+
                   <p className="text-[11px] text-muted-foreground">
                     Students apply this code at checkout to receive discount benefits.
                   </p>
@@ -240,6 +270,8 @@ export default function PartnerCouponsTab({
                   <th className="px-4 py-3">Coupon Code</th>
                   <th className="px-4 py-3">Discount</th>
                   <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Validity</th>
+                  <th className="px-4 py-3">Redemptions</th>
                   <th className="px-4 py-3">Assigned Date</th>
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
@@ -277,6 +309,12 @@ export default function PartnerCouponsTab({
                         >
                           {status}
                         </span>
+                      </td>
+                      <td className="px-4 py-3 text-muted-foreground">
+                        {formatValidity(coupon.starts_at, coupon.ends_at)}
+                      </td>
+                      <td className="px-4 py-3 text-foreground font-medium">
+                        {formatUsage(coupon.times_redeemed, coupon.usage_limit)}
                       </td>
                       <td className="px-4 py-3 text-muted-foreground">
                         {coupon.assigned_at

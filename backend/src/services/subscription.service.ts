@@ -10,6 +10,12 @@ import { MinorSubscriptionEligibilityService } from './minor-subscription-eligib
 import { MockPaymentProvider } from './mock-payment-provider.service';
 import { PaymentLifecycleService } from './payment-lifecycle.service';
 import { PaymentIdempotencyService } from './payment-idempotency.service';
+import {
+  SubscriptionLifecycleError,
+  SubscriptionLifecycleStateMachine,
+  WebhookSecurityError,
+} from './subscription-lifecycle-state-machine.service';
+import { parseAmountToPaise } from './billing-invoice-integrity.service';
 import crypto from 'crypto';
 
 export interface PlanDuration {
@@ -151,6 +157,23 @@ export class SubscriptionService {
         gracePeriodStarted: false,
         status: 'payment_failed_no_subscription',
         reason: 'Payment failure recorded, but no associated subscription found.',
+      };
+    }
+
+    // 4b. State Machine Guard: Never reopen terminal expired/cancelled subscriptions into grace_period
+    if (SubscriptionLifecycleStateMachine.isTerminalStatus(sub.status)) {
+      await supabase.from('subscription_audit_logs').insert({
+        user_id: targetUserId,
+        subscription_id: sub.id,
+        action: 'payment_failure_ignored_terminal_subscription',
+        details: `Payment failure recorded while subscription remained terminal (${sub.status}). Terminal state preserved.`,
+      });
+      return {
+        success: true,
+        subscriptionId: sub.id,
+        gracePeriodStarted: false,
+        status: `ignored_terminal_${sub.status}`,
+        reason: `Subscription is already terminal (${sub.status}) and cannot re-enter grace_period.`,
       };
     }
 
@@ -620,24 +643,40 @@ export class SubscriptionService {
         await CouponService.redeemCoupon(userId, couponCode, pRecord.id, discount);
       }
 
-      // Generate invoice
-      const invoiceId = await this.generateUniqueInvoiceId(sysSettings.invoice_prefix || 'PRFX');
-      await supabase
-        .from('billing_invoices')
-        .insert({
-          invoice_id: invoiceId,
-          user_id: userId,
-          subscription_id: newSub.id,
-          payment_id: pRecord?.id || null,
-          plan_name: plan.name,
-          amount: 0.00,
-          gst: 0.00,
-          discount,
-          final_amount: 0.00,
-          status: 'paid',
-          invoice_date: now.toISOString(),
-          coupon_code: couponCode || null
-        });
+      // Generate invoice (idempotent by payment_id when payment exists)
+      let existingBypassInv: any = null;
+      if (pRecord?.id) {
+        const { data: exInv } = await supabase
+          .from('billing_invoices')
+          .select('id')
+          .eq('payment_id', pRecord.id)
+          .maybeSingle();
+        existingBypassInv = exInv;
+      }
+
+      if (!existingBypassInv) {
+        const invoiceId = await this.generateUniqueInvoiceId(sysSettings.invoice_prefix || 'PRFX');
+        const { error: bypassInvErr } = await supabase
+          .from('billing_invoices')
+          .insert({
+            invoice_id: invoiceId,
+            user_id: userId,
+            subscription_id: newSub.id,
+            payment_id: pRecord?.id || null,
+            plan_name: plan.name,
+            amount: basePrice,
+            gst: 0.00,
+            discount,
+            final_amount: 0.00,
+            status: 'paid',
+            invoice_date: now.toISOString(),
+            coupon_code: couponCode || null
+          });
+
+        if (bypassInvErr && !bypassInvErr.message?.includes('duplicate') && !bypassInvErr.message?.includes('unique')) {
+          console.error('[createCheckout] Zero-amount invoice insert failed:', bypassInvErr.message);
+        }
+      }
 
       // Audit Logging
       await supabase.from('subscription_audit_logs').insert({
@@ -1063,15 +1102,20 @@ export class SubscriptionService {
     }
 
     const isMockOrder = Boolean(orderId?.startsWith('mock_'));
-    const secret = isMockOrder ? MockPaymentProvider.getSimulatedSecret() : (process.env.RAZORPAY_KEY_SECRET || 'test_secret');
+    const secret = isMockOrder
+      ? MockPaymentProvider.getSimulatedSecret()
+      : (process.env.RAZORPAY_KEY_SECRET || '').trim();
 
-    const expectedSignature = crypto
-      .createHmac('sha256', secret)
-      .update(textToHash)
-      .digest('hex');
+    if (!secret) {
+      throw new WebhookSecurityError(
+        'Gateway payment verification secret is not configured.',
+        503,
+        'GATEWAY_SECRET_UNCONFIGURED'
+      );
+    }
 
-    if (expectedSignature !== signature) {
-      throw new Error('Cryptographic signature verification failed.');
+    if (!SubscriptionLifecycleStateMachine.verifyHmacSha256TimingSafe(textToHash, signature, secret)) {
+      throw new WebhookSecurityError('Cryptographic signature verification failed.', 401, 'INVALID_SIGNATURE');
     }
 
     // 2. Fetch pending payment
@@ -1090,7 +1134,12 @@ export class SubscriptionService {
     }
 
     if (pRecord.user_id !== userId) {
-      throw new Error('Forbidden. Access denied.');
+      throw new WebhookSecurityError('Forbidden. Access denied.', 403, 'PAYMENT_OWNERSHIP_MISMATCH');
+    }
+
+    // Idempotency: If already paid/captured, return immediately before recording duplicate transitions
+    if (pRecord.status === 'paid' || pRecord.status === 'captured') {
+      return { success: true, alreadyProcessed: true, message: 'Payment verified and subscription is already active.' };
     }
 
     // Phase 8: Authoritative State Transition to CAPTURED
@@ -1103,15 +1152,10 @@ export class SubscriptionService {
       reason: isMockOrder ? 'Client mock payment verification' : 'Client gateway payment verification'
     });
 
-    // Idempotency: If already paid/captured, return success immediately
-    if (pRecord.status === 'paid' || pRecord.status === 'captured') {
-      return { success: true, message: 'Payment verified and subscription is already active.' };
-    }
-
     // Call shared activation helper
-    await this.confirmPaymentAndActivate(supabase, pRecord, paymentId);
+    const activationResult = await this.confirmPaymentAndActivate(supabase, pRecord, paymentId);
 
-    return { success: true };
+    return { success: true, alreadyProcessed: Boolean((activationResult as any)?.alreadyProcessed) };
   }
 
   /**
@@ -1195,7 +1239,38 @@ export class SubscriptionService {
 
     const finalPaymentMethod = paymentMethod || pRecord.payment_method || 'unknown';
 
-    // 1. Update payment record to paid (utilizing optimistic locking to prevent concurrent double activations)
+    // 0. Pre-fetch subscription & validate state machine transition before marking payment active
+    const fetchSubStart = Date.now();
+    const { data: sub } = await supabase
+      .from('user_subscriptions')
+      .select('*, subscription_plans(*)')
+      .eq('id', pRecord.subscription_id)
+      .single();
+
+    if (!sub) {
+      throw new Error('Associated user subscription record is missing.');
+    }
+
+    const transitionCheck = SubscriptionLifecycleStateMachine.validateTransition({
+      currentStatus: sub.status,
+      targetStatus: 'active',
+      trigger: 'payment_verified',
+      now,
+      endsAt: sub.ends_at,
+    });
+
+    if (!transitionCheck.allowed) {
+      await supabase.from('subscription_audit_logs').insert({
+        user_id: userId,
+        subscription_id: sub.id,
+        action: 'activation_rejected_terminal_state',
+        details: `Rejected activation for payment ${paymentId}: ${transitionCheck.reason}`,
+      });
+      throw new SubscriptionLifecycleError(transitionCheck.reason, 409, transitionCheck.code);
+    }
+    const fetchSubMs = Date.now() - fetchSubStart;
+
+    // 1. Update payment record to paid (optimistic locking prevents concurrent double activations)
     const updatePaymentStart = Date.now();
     const { data: updatedPayments, error: pUpdErr } = await supabase
       .from('payments')
@@ -1216,19 +1291,6 @@ export class SubscriptionService {
       return { success: true, alreadyProcessed: true };
     }
     const updatePaymentMs = Date.now() - updatePaymentStart;
-
-    // 2. Fetch related user subscription
-    const fetchSubStart = Date.now();
-    const { data: sub } = await supabase
-      .from('user_subscriptions')
-      .select('*, subscription_plans(*)')
-      .eq('id', pRecord.subscription_id)
-      .single();
-
-    if (!sub) {
-      throw new Error('Associated user subscription record is missing.');
-    }
-    const fetchSubMs = Date.now() - fetchSubStart;
 
     // 3. Activate Entitlements & Expiries
     const activateSubStart = Date.now();
@@ -1262,7 +1324,7 @@ export class SubscriptionService {
 
     // Update Subscription Status to active (clearing any grace period or failure locks)
     const wasInGraceOrFailed = sub.status === 'grace_period' || sub.payment_status === 'failed';
-    await supabase
+    const { error: subUpdErr } = await supabase
       .from('user_subscriptions')
       .update({
         status: 'active',
@@ -1273,6 +1335,21 @@ export class SubscriptionService {
         updated_at: now.toISOString()
       })
       .eq('id', sub.id);
+
+    if (subUpdErr) {
+      await supabase.from('payment_reconciliation_findings').insert({
+        discrepancy_type: 'STATUS_INCONSISTENCY',
+        order_id: pRecord.gateway_order_id || null,
+        payment_id: pRecord.id,
+        expected_state: 'active',
+        actual_state: String(sub.status),
+        details: {
+          reason: 'payment_paid_subscription_activation_failed',
+          subscriptionId: sub.id,
+        },
+      });
+      throw new Error('Failed to activate user subscription after payment confirmation.');
+    }
 
     if (wasInGraceOrFailed) {
       await supabase.from('subscription_audit_logs').insert({
@@ -1330,6 +1407,11 @@ export class SubscriptionService {
       const settings = await this.getSettings();
       const invoiceId = await this.generateUniqueInvoiceId(settings.invoice_prefix || 'PRFX');
 
+      const grossRecorded =
+        metadata.base_amount !== undefined && metadata.base_amount !== null
+          ? Number(metadata.base_amount) + Number(metadata.gst_amount || 0)
+          : Number(pRecord.amount) + Number(metadata.discount || 0);
+
       const { error: invErr } = await supabase
         .from('billing_invoices')
         .insert({
@@ -1338,7 +1420,7 @@ export class SubscriptionService {
           subscription_id: sub.id,
           payment_id: pRecord.id,
           plan_name: sub.subscription_plans?.name || 'Subscription Package',
-          amount: Number(pRecord.amount),
+          amount: Number.isFinite(grossRecorded) ? Number(grossRecorded.toFixed(2)) : Number(pRecord.amount),
           gst: Number(metadata.gst_amount || 0.00),
           discount: Number(metadata.discount || 0.00),
           final_amount: Number(pRecord.amount),
@@ -1466,16 +1548,36 @@ export class SubscriptionService {
    */
   private static async generateUniqueInvoiceId(prefix: string): Promise<string> {
     const supabase = getAdminClient();
+    const safePrefix = String(prefix || 'PRFX').replace(/[^A-Za-z0-9]/g, '').toUpperCase() || 'PRFX';
     const year = new Date().getFullYear();
 
-    // Fetch overall count of invoices for serial sequencing
+    // Fetch overall count and latest matching invoice serial to avoid collisions after deletions
     const { count } = await supabase
       .from('billing_invoices')
       .select('id', { count: 'exact', head: true });
 
-    const serialNum = (count || 0) + 1;
+    const { data: latest } = await supabase
+      .from('billing_invoices')
+      .select('invoice_id')
+      .ilike('invoice_id', `${safePrefix}-${year}-%`)
+      .order('created_at', { ascending: false })
+      .limit(1);
+
+    let maxSerial = count || 0;
+    const latestCode = latest?.[0]?.invoice_id;
+    if (typeof latestCode === 'string') {
+      const m = latestCode.match(new RegExp(`^${safePrefix}-${year}-(\\d+)`, 'i'));
+      if (m) {
+        const parsed = parseInt(m[1], 10);
+        if (Number.isFinite(parsed) && parsed > maxSerial) {
+          maxSerial = parsed;
+        }
+      }
+    }
+
+    const serialNum = maxSerial + 1;
     const serialStr = String(serialNum).padStart(6, '0');
-    const candidateId = `${prefix}-${year}-${serialStr}`;
+    const candidateId = `${safePrefix}-${year}-${serialStr}`;
 
     // Collision safety: check if this ID is already taken (concurrent writes)
     const { data: existing } = await supabase
@@ -1485,9 +1587,8 @@ export class SubscriptionService {
       .maybeSingle();
 
     if (existing) {
-      // Fallback: append a short random suffix to guarantee uniqueness
-      const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
-      return `${prefix}-${year}-${serialStr}-${suffix}`;
+      const suffix = crypto.randomBytes(3).toString('hex').toUpperCase();
+      return `${safePrefix}-${year}-${serialStr}-${suffix}`;
     }
 
     return candidateId;
@@ -1750,11 +1851,15 @@ export class SubscriptionService {
     let targetPaymentId = paymentId;
 
     if (!targetPaymentId && invoiceId) {
-      const { data: inv } = await supabase
+      const trimmedInvoiceId = String(invoiceId).trim();
+      const isInvUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmedInvoiceId);
+      const invQuery = supabase
         .from('billing_invoices')
-        .select('*, payments(*)')
-        .eq('invoice_id', invoiceId)
-        .maybeSingle();
+        .select('*, payments(*)');
+      const { data: inv } = await (isInvUuid
+        ? invQuery.eq('id', trimmedInvoiceId)
+        : invQuery.eq('invoice_id', trimmedInvoiceId)
+      ).maybeSingle();
 
       if (inv) {
         targetPaymentId = inv.payment_id || inv.payments?.id;
@@ -1788,31 +1893,43 @@ export class SubscriptionService {
       throw new Error('PAYMENT_NOT_FOUND: Target payment record does not exist.');
     }
 
-    // Fetch existing refunds
+    // Fetch existing refunds using exact integer paise math via MathGuard
     const { data: existingRefunds } = await supabase
       .from('payment_refunds')
       .select('*')
       .eq('payment_id', targetPaymentId);
 
-    const totalProcessed = (existingRefunds || [])
+    const paymentPaise = MathGuard.toPaise(Number(payment.amount));
+    const totalProcessedPaise = (existingRefunds || [])
       .filter((r) => r.status === 'processed')
-      .reduce((sum, r) => sum + Number(r.amount), 0);
+      .reduce((sum, r) => sum + MathGuard.toPaise(Number(r.amount)), 0n);
 
-    const maxRefundable = Number(payment.amount) - totalProcessed;
-    if (maxRefundable <= 0) {
-      throw new Error('This payment has already been fully refunded.');
+    const inFlightPendingPaise = (existingRefunds || [])
+      .filter((r) => r.status === 'pending' || r.status === 'processing')
+      .reduce((sum, r) => sum + MathGuard.toPaise(Number(r.amount)), 0n);
+
+    const maxRefundablePaise = paymentPaise - totalProcessedPaise - inFlightPendingPaise;
+    if (maxRefundablePaise <= 0n) {
+      throw new Error('This payment has already been fully refunded or has full in-flight refunds.');
     }
 
+    let requestedRefundPaise = maxRefundablePaise;
     if (params.amount !== undefined) {
-      if (typeof params.amount !== 'number' || isNaN(params.amount) || params.amount <= 0) {
+      if (typeof params.amount !== 'number' || !Number.isFinite(params.amount) || params.amount <= 0) {
         throw new Error('Refund amount must be a valid positive number.');
       }
-      if (params.amount > maxRefundable) {
-        throw new Error(`REFUND_EXCEEDS_BALANCE: Requested refund amount (₹${params.amount}) exceeds remaining refundable balance (₹${maxRefundable}).`);
+      requestedRefundPaise = MathGuard.toPaise(params.amount);
+      if (requestedRefundPaise <= 0n) {
+        throw new Error('Refund amount must be positive.');
+      }
+      if (requestedRefundPaise > maxRefundablePaise) {
+        throw new Error(
+          `REFUND_EXCEEDS_BALANCE: Requested refund amount (₹${MathGuard.toINR(requestedRefundPaise).toFixed(2)}) exceeds remaining refundable balance (₹${MathGuard.toINR(maxRefundablePaise).toFixed(2)}).`
+        );
       }
     }
 
-    const refundAmount = params.amount && params.amount > 0 ? Number(params.amount) : maxRefundable;
+    const refundAmount = MathGuard.toINR(requestedRefundPaise);
 
     // Call Razorpay API if gateway is razorpay and payment has gateway_payment_id
     let rzpRefundId: string | null = null;
@@ -1889,7 +2006,7 @@ export class SubscriptionService {
       refundRecordId = newRef.id;
     }
 
-    const isFullRefund = (totalProcessed + refundAmount) >= Number(payment.amount);
+    const isFullRefund = (totalProcessedPaise + requestedRefundPaise) >= paymentPaise;
 
     // Update payment status
     await supabase
@@ -1905,6 +2022,7 @@ export class SubscriptionService {
       .from('billing_invoices')
       .update({
         status: isFullRefund ? 'refunded' : 'partially_refunded',
+        updated_at: now,
       })
       .eq('payment_id', payment.id);
 
@@ -2005,24 +2123,29 @@ export class SubscriptionService {
    */
   static async persistWebhookEvent(rawBody: string, signature: string, eventId: string): Promise<{ duplicated: boolean; eventId: string }> {
     const supabase = getAdminClient();
-    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || '';
+    const webhookSecret = (process.env.RAZORPAY_WEBHOOK_SECRET || '').trim();
 
-    // Verify cryptographic webhook signature using raw bytes
-    const expectedSig = crypto
-      .createHmac('sha256', webhookSecret)
-      .update(rawBody)
-      .digest('hex');
-
-    if (expectedSig !== signature) {
-      throw new Error('Invalid Razorpay webhook signature header.');
+    if (!webhookSecret) {
+      throw new WebhookSecurityError(
+        'Razorpay webhook secret is not configured.',
+        503,
+        'WEBHOOK_SECRET_UNCONFIGURED'
+      );
     }
 
-    if (!eventId) {
-      throw new Error('Webhook request missing unique event ID.');
+    if (!SubscriptionLifecycleStateMachine.verifyHmacSha256TimingSafe(rawBody, signature, webhookSecret)) {
+      throw new WebhookSecurityError('Invalid Razorpay webhook signature header.', 401, 'INVALID_WEBHOOK_SIGNATURE');
+    }
+
+    if (!eventId || !String(eventId).trim()) {
+      throw new WebhookSecurityError('Webhook request missing unique event ID.', 400, 'MISSING_EVENT_ID');
     }
 
     const payload = JSON.parse(rawBody);
-    const eventType = payload.event as string;
+    const eventType = typeof payload?.event === 'string' ? payload.event.trim() : '';
+    if (!eventType) {
+      throw new WebhookSecurityError('Webhook payload missing event type.', 400, 'MISSING_EVENT_TYPE');
+    }
 
     // Idempotency: check if already processed or received
     const { data: existingEvent } = await supabase
@@ -2122,29 +2245,68 @@ export class SubscriptionService {
 
       switch (eventType) {
         case 'order.paid': {
-          const entity = payload.payload.order.entity;
+          const entity = payload.payload?.order?.entity || {};
           const rzpOrderId = entity.id as string;
+          const payEntity = payload.payload?.payment?.entity;
           const { data: pRecord } = await supabase
             .from('payments')
             .select('*')
             .eq('gateway_order_id', rzpOrderId)
             .maybeSingle();
 
-          if (pRecord) {
-            if (pRecord.status !== 'paid' && pRecord.status !== 'captured') {
-              const rzpPaymentId = payload.payload.payment?.entity?.id as string;
-              const method = payload.payload.payment?.entity?.method as string;
-              await this.confirmPaymentAndActivate(supabase, pRecord, rzpPaymentId || `pay_wh_${Date.now()}`, method);
+          if (pRecord && pRecord.status !== 'paid' && pRecord.status !== 'captured') {
+            const amtCheck = SubscriptionLifecycleStateMachine.validateGatewayAmountAndCurrency({
+              gatewayAmountPaise: payEntity?.amount ?? entity.amount,
+              gatewayCurrency: payEntity?.currency ?? entity.currency,
+              expectedAmountValue: pRecord.amount,
+              expectedCurrency: pRecord.currency || 'INR',
+            });
+
+            if (!amtCheck.valid) {
+              await supabase.from('payment_reconciliation_findings').insert({
+                discrepancy_type: amtCheck.code || 'AMOUNT_MISMATCH',
+                order_id: rzpOrderId,
+                payment_id: pRecord.id,
+                expected_state: `${amtCheck.expectedPaise?.toString() || '0'} INR`,
+                actual_state: `${amtCheck.gatewayPaise?.toString() || 'invalid'} ${String(payEntity?.currency ?? entity.currency ?? '')}`,
+                details: { eventId, eventType, reason: amtCheck.reason },
+              });
+              await supabase.from('subscription_audit_logs').insert({
+                user_id: pRecord.user_id,
+                subscription_id: pRecord.subscription_id,
+                action: 'webhook_reconciliation_hold',
+                details: `Held order.paid (${eventId}) due to gateway validation mismatch: ${amtCheck.reason}`,
+              });
+              break;
+            }
+
+            const rzpPaymentId = (payEntity?.id as string) || `pay_wh_${Date.now()}`;
+            const method = payEntity?.method as string | undefined;
+            try {
+              await this.confirmPaymentAndActivate(supabase, pRecord, rzpPaymentId, method);
+            } catch (actErr: any) {
+              if (actErr instanceof SubscriptionLifecycleError) {
+                await supabase.from('payment_reconciliation_findings').insert({
+                  discrepancy_type: 'STATUS_INCONSISTENCY',
+                  order_id: rzpOrderId,
+                  payment_id: pRecord.id,
+                  expected_state: 'active',
+                  actual_state: actErr.code,
+                  details: { eventId, eventType, reason: actErr.message },
+                });
+              } else {
+                throw actErr;
+              }
             }
           }
           break;
         }
 
         case 'payment.captured': {
-          const entity = payload.payload.payment.entity;
+          const entity = payload.payload?.payment?.entity || {};
           const rzpPaymentId = entity.id as string;
           const rzpOrderId = entity.order_id as string;
-          const method = entity.method as string;
+          const method = entity.method as string | undefined;
           if (rzpOrderId) {
             const { data: pRecord } = await supabase
               .from('payments')
@@ -2152,10 +2314,78 @@ export class SubscriptionService {
               .eq('gateway_order_id', rzpOrderId)
               .maybeSingle();
 
-            if (pRecord) {
-              if (pRecord.status !== 'paid' && pRecord.status !== 'captured') {
-                await this.confirmPaymentAndActivate(supabase, pRecord, rzpPaymentId, method);
+            if (pRecord && pRecord.status !== 'paid' && pRecord.status !== 'captured') {
+              const amtCheck = SubscriptionLifecycleStateMachine.validateGatewayAmountAndCurrency({
+                gatewayAmountPaise: entity.amount,
+                gatewayCurrency: entity.currency,
+                expectedAmountValue: pRecord.amount,
+                expectedCurrency: pRecord.currency || 'INR',
+              });
+
+              if (!amtCheck.valid) {
+                await supabase.from('payment_reconciliation_findings').insert({
+                  discrepancy_type: amtCheck.code || 'AMOUNT_MISMATCH',
+                  order_id: rzpOrderId,
+                  payment_id: pRecord.id,
+                  expected_state: `${amtCheck.expectedPaise?.toString() || '0'} INR`,
+                  actual_state: `${amtCheck.gatewayPaise?.toString() || 'invalid'} ${String(entity.currency ?? '')}`,
+                  details: { eventId, eventType, reason: amtCheck.reason },
+                });
+                await supabase.from('subscription_audit_logs').insert({
+                  user_id: pRecord.user_id,
+                  subscription_id: pRecord.subscription_id,
+                  action: 'webhook_reconciliation_hold',
+                  details: `Held payment.captured (${eventId}) due to gateway validation mismatch: ${amtCheck.reason}`,
+                });
+                break;
               }
+
+              try {
+                await this.confirmPaymentAndActivate(supabase, pRecord, rzpPaymentId, method);
+              } catch (actErr: any) {
+                if (actErr instanceof SubscriptionLifecycleError) {
+                  await supabase.from('payment_reconciliation_findings').insert({
+                    discrepancy_type: 'STATUS_INCONSISTENCY',
+                    order_id: rzpOrderId,
+                    payment_id: pRecord.id,
+                    expected_state: 'active',
+                    actual_state: actErr.code,
+                    details: { eventId, eventType, reason: actErr.message },
+                  });
+                } else {
+                  throw actErr;
+                }
+              }
+            }
+          }
+          break;
+        }
+
+        case 'payment.authorized': {
+          const entity = payload.payload?.payment?.entity || {};
+          const rzpOrderId = entity.order_id as string;
+          if (rzpOrderId) {
+            const { data: pRecord } = await supabase
+              .from('payments')
+              .select('id, user_id, subscription_id, status')
+              .eq('gateway_order_id', rzpOrderId)
+              .maybeSingle();
+            if (pRecord && pRecord.status !== 'paid' && pRecord.status !== 'captured') {
+              await PaymentLifecycleService.transition({
+                paymentId: pRecord.id,
+                fromStatus: (pRecord.status || 'pending').toUpperCase() as any,
+                toStatus: 'AUTHORIZED',
+                actorType: 'PROVIDER_WEBHOOK',
+                actorId: 'razorpay',
+                reason: `payment.authorized pending capture reconciliation (${eventId})`,
+                metadata: { eventId },
+              });
+              await supabase.from('subscription_audit_logs').insert({
+                user_id: pRecord.user_id,
+                subscription_id: pRecord.subscription_id,
+                action: 'webhook_payment_authorized_pending_capture',
+                details: `Payment authorized (${eventId}); awaiting capture confirmation.`,
+              });
             }
           }
           break;
@@ -2233,11 +2463,6 @@ export class SubscriptionService {
           const entity = payload.payload.subscription.entity;
           const rzpSubId = entity.id as string;
 
-          await supabase
-            .from('razorpay_subscriptions')
-            .update({ auto_renew_status: 'active', updated_at: new Date().toISOString() })
-            .eq('razorpay_subscription_id', rzpSubId);
-
           const { data: subMap } = await supabase
             .from('razorpay_subscriptions')
             .select('subscription_id, user_id')
@@ -2245,6 +2470,36 @@ export class SubscriptionService {
             .maybeSingle();
 
           if (subMap) {
+            const { data: existingSub } = await supabase
+              .from('user_subscriptions')
+              .select('id, status, ends_at')
+              .eq('id', subMap.subscription_id)
+              .maybeSingle();
+
+            const check = existingSub
+              ? SubscriptionLifecycleStateMachine.validateTransition({
+                  currentStatus: existingSub.status,
+                  targetStatus: 'active',
+                  trigger: 'webhook_subscription_activated',
+                  endsAt: existingSub.ends_at,
+                })
+              : { allowed: false, code: 'SUBSCRIPTION_NOT_FOUND', reason: 'Missing subscription record' };
+
+            if (!check.allowed) {
+              await supabase.from('subscription_audit_logs').insert({
+                user_id: subMap.user_id,
+                subscription_id: subMap.subscription_id,
+                action: 'webhook_activation_ignored',
+                details: `Ignored stale/invalid subscription.activated webhook (${rzpSubId}): ${check.reason}`,
+              });
+              break;
+            }
+
+            await supabase
+              .from('razorpay_subscriptions')
+              .update({ auto_renew_status: 'active', updated_at: new Date().toISOString() })
+              .eq('razorpay_subscription_id', rzpSubId);
+
             await supabase
               .from('user_subscriptions')
               .update({ status: 'active', payment_status: 'paid', updated_at: new Date().toISOString() })
@@ -2263,10 +2518,24 @@ export class SubscriptionService {
         case 'subscription.charged': {
           const entity = payload.payload.subscription.entity;
           const rzpSubId = entity.id as string;
-          const rzpPaymentId = payload.payload.payment.entity.id as string;
-          const method = payload.payload.payment.entity.method as string;
-          const amountPaise = payload.payload.payment.entity.amount as number;
-          const amount = amountPaise / 100;
+          const payEntity = payload.payload.payment.entity;
+          const rzpPaymentId = payEntity.id as string;
+          const method = payEntity.method as string;
+          const rawAmountPaise = Number(payEntity.amount || 0);
+          const currency = String(payEntity.currency || 'INR').toUpperCase();
+
+          if (!Number.isSafeInteger(rawAmountPaise) || rawAmountPaise <= 0 || currency !== 'INR') {
+            await supabase.from('payment_reconciliation_findings').insert({
+              discrepancy_type: currency !== 'INR' ? 'CURRENCY_MISMATCH' : 'AMOUNT_MISMATCH',
+              order_id: rzpSubId,
+              payment_id: rzpPaymentId,
+              expected_state: 'positive INR integer paise',
+              actual_state: `${String(payEntity.amount)} ${currency}`,
+              details: { eventId, eventType },
+            });
+            break;
+          }
+          const amount = Number((BigInt(rawAmountPaise) / 100n).toString()) + Number(BigInt(rawAmountPaise) % 100n) / 100;
 
           const { data: rzpSub } = await supabase
             .from('razorpay_subscriptions')
@@ -2276,6 +2545,43 @@ export class SubscriptionService {
 
           if (rzpSub && rzpSub.user_subscriptions) {
             const sub = rzpSub.user_subscriptions;
+
+            if (String(sub.user_id) !== String(rzpSub.user_id)) {
+              await supabase.from('payment_reconciliation_findings').insert({
+                discrepancy_type: 'STATUS_INCONSISTENCY',
+                order_id: rzpSubId,
+                payment_id: rzpPaymentId,
+                expected_state: `user_id=${rzpSub.user_id}`,
+                actual_state: `user_id=${sub.user_id}`,
+                details: { eventId, reason: 'subscription_user_ownership_mismatch' },
+              });
+              break;
+            }
+
+            const renewalAllowed = SubscriptionLifecycleStateMachine.validateTransition({
+              currentStatus: sub.status,
+              targetStatus: 'active',
+              trigger: 'webhook_subscription_charged',
+              endsAt: sub.ends_at,
+            });
+            if (!renewalAllowed.allowed) {
+              await supabase.from('subscription_audit_logs').insert({
+                user_id: rzpSub.user_id,
+                subscription_id: sub.id,
+                action: 'webhook_renewal_rejected_terminal_state',
+                details: `Renewal charge ${rzpPaymentId} rejected for terminal subscription (${sub.status}). Requires reconciliation.`,
+              });
+              await supabase.from('payment_reconciliation_findings').insert({
+                discrepancy_type: 'STATUS_INCONSISTENCY',
+                order_id: rzpSubId,
+                payment_id: rzpPaymentId,
+                expected_state: 'renewable subscription',
+                actual_state: String(sub.status),
+                details: { eventId, subscriptionId: sub.id, amountPaise: rawAmountPaise },
+              });
+              break;
+            }
+
             const now = new Date();
             const startsAt = new Date(sub.ends_at || now.toISOString());
 
@@ -2356,25 +2662,34 @@ export class SubscriptionService {
                 .single();
 
               if (pRecord) {
-                const settings = await this.getSettings();
-                const invoiceId = await this.generateUniqueInvoiceId(settings.invoice_prefix || 'PRFX');
-                const gstPercent = Number(settings.gst || 18);
-                const base = amount / (1 + (gstPercent / 100));
-                const gst = amount - base;
+                const { data: existingRenewInv } = await supabase
+                  .from('billing_invoices')
+                  .select('id, invoice_id')
+                  .eq('payment_id', pRecord.id)
+                  .maybeSingle();
 
-                await supabase.from('billing_invoices').insert({
-                  invoice_id: invoiceId,
-                  user_id: rzpSub.user_id,
-                  subscription_id: sub.id,
-                  payment_id: pRecord.id,
-                  plan_name: plan?.name || 'Extended Subscription Package',
-                  amount,
-                  gst: Number(gst.toFixed(2)),
-                  discount: 0.00,
-                  final_amount: amount,
-                  status: 'paid',
-                  invoice_date: now.toISOString()
-                });
+                let invoiceId = existingRenewInv?.invoice_id;
+                const settings = await this.getSettings();
+                if (!existingRenewInv) {
+                  invoiceId = await this.generateUniqueInvoiceId(settings.invoice_prefix || 'PRFX');
+                  const gstPercent = Number(settings.gst || 18);
+                  const base = amount / (1 + (gstPercent / 100));
+                  const gst = amount - base;
+
+                  await supabase.from('billing_invoices').insert({
+                    invoice_id: invoiceId,
+                    user_id: rzpSub.user_id,
+                    subscription_id: sub.id,
+                    payment_id: pRecord.id,
+                    plan_name: plan?.name || 'Extended Subscription Package',
+                    amount,
+                    gst: Number(gst.toFixed(2)),
+                    discount: 0.00,
+                    final_amount: amount,
+                    status: 'paid',
+                    invoice_date: now.toISOString()
+                  });
+                }
 
                 // Send success email for auto-renewal
                 try {
@@ -2609,7 +2924,20 @@ export class SubscriptionService {
           const entity = payload.payload.refund.entity;
           const rzpPaymentId = entity.payment_id;
           const rzpRefundId = entity.id;
-          const amount = (entity.amount || 0) / 100;
+          const rawRefPaise = Number(entity.amount || 0);
+          const refCurrency = String(entity.currency || 'INR').toUpperCase();
+          if (!Number.isSafeInteger(rawRefPaise) || rawRefPaise <= 0 || refCurrency !== 'INR') {
+            await supabase.from('payment_reconciliation_findings').insert({
+              discrepancy_type: refCurrency !== 'INR' ? 'CURRENCY_MISMATCH' : 'AMOUNT_MISMATCH',
+              payment_id: rzpPaymentId,
+              expected_state: 'positive INR refund paise',
+              actual_state: `${String(entity.amount)} ${refCurrency}`,
+              details: { eventId, rzpRefundId },
+            });
+            break;
+          }
+          const refundPaise = BigInt(rawRefPaise);
+          const amount = Number(refundPaise / 100n) + Number(refundPaise % 100n) / 100;
           const now = new Date().toISOString();
 
           const { data: payment } = await supabase
@@ -2637,7 +2965,7 @@ export class SubscriptionService {
                 razorpay_payment_id: rzpPaymentId,
                 razorpay_refund_id: rzpRefundId,
                 amount,
-                currency: entity.currency || 'INR',
+                currency: refCurrency,
                 status: 'processed',
                 idempotency_key: `webhook_ref_${rzpRefundId}`,
                 reason: entity.notes?.reason || 'Razorpay refund processed webhook',
@@ -2647,17 +2975,28 @@ export class SubscriptionService {
               });
             }
 
-            // Check total refunded
+            // Check total refunded in exact integer paise
             const { data: allRefunds } = await supabase
               .from('payment_refunds')
               .select('amount, status')
               .eq('payment_id', payment.id);
 
-            const totalRefunded = (allRefunds || [])
+            const totalRefundedPaise = (allRefunds || [])
               .filter((r) => r.status === 'processed')
-              .reduce((sum, r) => sum + Number(r.amount), 0);
+              .reduce((sum, r) => sum + (parseAmountToPaise(r.amount) ?? 0n), 0n);
 
-            const isFullRefund = totalRefunded >= Number(payment.amount);
+            const paymentPaise = parseAmountToPaise(payment.amount) ?? 0n;
+            if (totalRefundedPaise > paymentPaise) {
+              await supabase.from('payment_reconciliation_findings').insert({
+                discrepancy_type: 'AMOUNT_MISMATCH',
+                payment_id: payment.id,
+                expected_state: `<= ${paymentPaise.toString()} paise`,
+                actual_state: `${totalRefundedPaise.toString()} paise refunded`,
+                details: { eventId, rzpRefundId, reason: 'webhook_refund_exceeds_payment' },
+              });
+            }
+
+            const isFullRefund = paymentPaise > 0n && totalRefundedPaise >= paymentPaise;
 
             await supabase
               .from('payments')
@@ -2671,6 +3010,7 @@ export class SubscriptionService {
               .from('billing_invoices')
               .update({
                 status: isFullRefund ? 'refunded' : 'partially_refunded',
+                updated_at: now,
               })
               .eq('payment_id', payment.id);
 
@@ -2695,11 +3035,10 @@ export class SubscriptionService {
 
             // Partner Revenue Attribution & Commission Reversal (Phase 15 - Completely non-blocking safe execution)
             try {
-              const refundAmountPaise = MathGuard.toPaise(amount);
               await RefundReversalService.processRefundReversal({
                 paymentId: payment.id,
                 razorpayRefundId: rzpRefundId,
-                refundAmountPaise: refundAmountPaise,
+                refundAmountPaise: refundPaise,
                 isFullRefund: isFullRefund,
                 refundId: existingRefund?.id || null,
                 reason: entity.notes?.reason || 'Razorpay webhook refund.processed'

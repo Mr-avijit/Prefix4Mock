@@ -1,21 +1,32 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, Suspense } from "react";
 import DashboardSidebar from "../sidebar/DashboardSidebar";
 import DashboardWorkspace from "./DashboardWorkspace";
 import DashboardHeader from "../header/DashboardHeader";
 import MainContent from "./MainContent";
 import ShortLogo from "@/components/shared/ShortLogo";
-import { getNavigationConfig } from "../navigationConfig";
+import { isDashboardNavItemActive } from "../navigationConfig";
+import { resolveSidebarNavigationSections } from "../sidebar/SidebarNavigation";
+import { useAuth } from "@/components/shared/AuthProvider";
 import { motion, AnimatePresence } from "framer-motion";
 import { X } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import TrialExpiryModal from "@/components/subscription/TrialExpiryModal";
 import { UserWallet } from "@/lib/services/wallet.service";
 
+function SearchQuerySync({ onChange }: { onChange: (q: string) => void }) {
+  const sp = useSearchParams();
+  const str = sp.toString();
+  useEffect(() => {
+    onChange(str);
+  }, [str, onChange]);
+  return null;
+}
+
 interface DashboardShellProps {
-  role: "student" | "aspirant" | "expert" | "admin";
+  role: "student" | "aspirant" | "expert" | "admin" | "partner";
   children: React.ReactNode;
   initialWallet?: UserWallet | null;
 }
@@ -25,8 +36,29 @@ export default function DashboardShell({ role, children, initialWallet = null }:
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [showTrialExpiryModal, setShowTrialExpiryModal] = useState(false);
   const [isQuotaLocked, setIsQuotaLocked] = useState(false);
+  const [searchQueryString, setSearchQueryString] = useState("");
   const pathname = usePathname();
-  const menuItems = getNavigationConfig(role);
+  const {
+    isPartner,
+    isExpert,
+    partnerStatus,
+    partnerDashboardEligible,
+    availableDashboards,
+    payoutCapabilities,
+  } = useAuth();
+  const { mainItems, secondaryItems } = resolveSidebarNavigationSections({
+    role,
+    isPartner,
+    isExpert,
+    partnerStatus,
+    partnerDashboardEligible,
+    availableDashboards,
+    payoutCapabilities,
+  });
+  const menuItems = [...mainItems, ...secondaryItems];
+  const isPartnerRole = role.toLowerCase() === "partner";
+  const mobileHelpHref = isPartnerRole ? "/help-and-support" : `/${role}/help`;
+  const mobileProfileHref = isPartnerRole ? "/partner?tab=profile" : `/${role}/profile`;
 
   // Check trial expiration state for students and aspirants
   useEffect(() => {
@@ -113,6 +145,9 @@ export default function DashboardShell({ role, children, initialWallet = null }:
 
   return (
     <div className="min-h-screen flex bg-dashboard-bg text-text-primary transition-colors duration-300">
+      <Suspense fallback={null}>
+        <SearchQuerySync onChange={setSearchQueryString} />
+      </Suspense>
       {/* 1. Desktop Sidebar */}
       <DashboardSidebar
         role={role}
@@ -180,7 +215,7 @@ export default function DashboardShell({ role, children, initialWallet = null }:
                 {/* Navigation list */}
                 <div className="flex-1 space-y-1">
                   {menuItems.map((item) => {
-                    const isActive = pathname === item.href || pathname.startsWith(item.href + "/");
+                    const isActive = isDashboardNavItemActive(pathname, searchQueryString, item.href);
                     const Icon = item.icon;
 
                     return (
@@ -213,10 +248,10 @@ export default function DashboardShell({ role, children, initialWallet = null }:
                 {/* Footer / Mobile Support Links */}
                 <div className="border-t border-border/10 pt-4 mt-6 space-y-1">
                   <Link
-                    href={`/${role}/help`}
+                    href={mobileHelpHref}
                     className={`flex items-center gap-3.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all ${
-                      pathname === `/${role}/help` ||
-                      pathname.startsWith(`/${role}/help/`) ||
+                      pathname === mobileHelpHref ||
+                      pathname.startsWith(mobileHelpHref + "/") ||
                       pathname === "/help-and-support"
                         ? "text-sky-400 bg-sky-500/10 font-bold border border-sky-500/20"
                         : "text-slate-400 hover:bg-slate-900 hover:text-white"
@@ -225,7 +260,7 @@ export default function DashboardShell({ role, children, initialWallet = null }:
                     <span>Help & Support</span>
                   </Link>
                   <Link
-                    href={`/${role}/profile`}
+                    href={mobileProfileHref}
                     className="flex items-center gap-3.5 px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-400 hover:bg-slate-900 hover:text-white transition-all"
                   >
                     <span>Settings</span>
@@ -251,12 +286,14 @@ export default function DashboardShell({ role, children, initialWallet = null }:
       </AnimatePresence>
 
       {/* Trial Expiry / Quota Lock Notification Modal */}
-      <TrialExpiryModal
-        isOpen={showTrialExpiryModal}
-        onClose={() => setShowTrialExpiryModal(false)}
-        role={role}
-        isQuotaLocked={isQuotaLocked}
-      />
+      {(role === "student" || role === "aspirant") && (
+        <TrialExpiryModal
+          isOpen={showTrialExpiryModal}
+          onClose={() => setShowTrialExpiryModal(false)}
+          role={role}
+          isQuotaLocked={isQuotaLocked}
+        />
+      )}
     </div>
   );
 }

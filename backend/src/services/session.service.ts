@@ -573,6 +573,9 @@ export class SessionService {
               admin_profiles: {
                 select: { id: true, admin_level: true },
               },
+              partners_user: {
+                select: { id: true, status: true },
+              },
               user_roles: {
                 orderBy: { is_primary: "desc" },
                 select: {
@@ -607,23 +610,31 @@ export class SessionService {
       }
 
       const userRoles = userRecord.user_roles || [];
-      if (userRoles.length === 0) {
-        logger.warn(`[verifySessionToken] User ${decoded.sub} has no assigned roles in public.user_roles`);
-        return null;
-      }
+      let isPartnerOnly = false;
+      let activeRoleCode: string | undefined;
 
-      // Resolve matching or primary role
-      const matchedRole = decoded.role ? userRoles.find((r) => r.roles?.code === decoded.role) : null;
-      const activeRoleCode = matchedRole?.roles?.code || userRoles[0]?.roles?.code;
-      if (!activeRoleCode) {
-        logger.warn(`[verifySessionToken] User ${decoded.sub} has no resolvable role code`);
-        return null;
+      if (userRoles.length === 0) {
+        if (!userRecord.partners_user) {
+          logger.warn(`[verifySessionToken] User ${decoded.sub} has no assigned roles in public.user_roles`);
+          return null;
+        }
+        // Mode A Partner-only user: authenticated strictly via Partner designation overlay without Student/Expert roles
+        isPartnerOnly = true;
+        activeRoleCode = "student";
+      } else {
+        // Resolve matching or primary role
+        const matchedRole = decoded.role ? userRoles.find((r) => r.roles?.code === decoded.role) : null;
+        activeRoleCode = matchedRole?.roles?.code || userRoles[0]?.roles?.code;
+        if (!activeRoleCode) {
+          logger.warn(`[verifySessionToken] User ${decoded.sub} has no resolvable role code`);
+          return null;
+        }
       }
 
       const role: UserRole = activeRoleCode as UserRole;
       const onboardingCompleted = userRecord.onboarding_completed ?? decoded.onboardingCompleted ?? false;
-      const adminProfile = userRecord.admin_profiles || null;
-      const hasAdminRole = userRoles.some((r) => r.roles?.code === "admin");
+      const adminProfile = isPartnerOnly ? null : userRecord.admin_profiles || null;
+      const hasAdminRole = !isPartnerOnly && userRoles.some((r) => r.roles?.code === "admin");
       const isAdminVerified = Boolean(adminProfile || hasAdminRole);
 
       // Touch last_seen_at asynchronously via Prisma (updateMany prevents P2025 error if session was cleaned up)
@@ -640,6 +651,7 @@ export class SessionService {
         role,
         accountStatus,
         onboardingCompleted,
+        isPartnerOnly,
         isAdminVerified,
         adminProfile,
       };

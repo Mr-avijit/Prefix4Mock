@@ -6,6 +6,8 @@ import { logger } from "../utils/logger";
 import { AdminSubscriptionService } from "../services/admin-subscription.service";
 import { PaymentReconciliationService } from "../services/payment-reconciliation.service";
 import { PaymentLifecycleService } from "../services/payment-lifecycle.service";
+import { SubscriptionPaymentRecoveryService } from "../services/subscription-payment-recovery.service";
+import { AdminFinancialSubscriptionOpsQuerySchema } from "../validators/admin-financial-operations.schema";
 import {
   PublishTrialPolicySchema,
   DeactivateTrialPolicySchema,
@@ -651,6 +653,29 @@ export class AdminSubscriptionController {
     } catch (err: any) {
       logger.error("[AdminSubscriptionController.getPaymentLifecycle] Error:", err.message || err);
       sendError(res, err.message || "Failed to retrieve payment lifecycle", 500);
+    }
+  }
+
+  static async getOperationalHealth(req: AuthenticatedRequest, res: Response): Promise<void> {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+    try {
+      const parsed = AdminFinancialSubscriptionOpsQuerySchema.safeParse(req.query ?? {});
+      if (!parsed.success) {
+        sendError(res, `Validation failed: ${formatZodErrors(parsed.error)}`, 400);
+        return;
+      }
+
+      const report = await SubscriptionPaymentRecoveryService.getOperationsReport(parsed.data);
+      sendSuccess(
+        res,
+        report,
+        "Read-only subscription and payment operational health retrieved successfully"
+      );
+    } catch (err: any) {
+      logger.error("[AdminSubscriptionController.getOperationalHealth] Error:", err?.message || err);
+      sendError(res, "Failed to retrieve subscription operational health", 500);
     }
   }
 }

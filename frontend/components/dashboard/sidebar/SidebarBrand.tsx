@@ -18,10 +18,14 @@ export default function SidebarBrand({
   onToggleCollapse,
   sidebarState,
 }: SidebarBrandProps) {
+  const normalizedRole = role.toLowerCase();
+  const dashboardHref = normalizedRole === "partner" ? "/partner" : `/${role}/dashboard`;
+
   const getRoleDisplayName = () => {
-    switch (role.toLowerCase()) {
+    switch (normalizedRole) {
       case "admin":    return "ADMIN";
       case "expert":   return "EXPERT";
+      case "partner":  return "PARTNER";
       case "aspirant": return "ASPIRANT";
       default:         return "STUDENT";
     }
@@ -58,7 +62,7 @@ export default function SidebarBrand({
           </button>
         ) : (
           <Link
-            href={`/${role}/dashboard`}
+            href={dashboardHref}
             className="w-10 h-10 flex items-center justify-center rounded-lg hover:bg-sky-500/5 dark:hover:bg-sky-450/5 transition-colors"
             title="Go to Dashboard"
           >
@@ -80,7 +84,7 @@ export default function SidebarBrand({
         className="flex-1 flex flex-col leading-none min-w-0"
       >
         <Link
-          href={`/${role}/dashboard`}
+          href={dashboardHref}
           className="font-bold text-sm text-slate-800 dark:text-white tracking-wide hover:text-sky-500 dark:hover:text-sky-400 transition-colors leading-none truncate"
         >
           Prefix

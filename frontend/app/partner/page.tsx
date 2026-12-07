@@ -1,4 +1,5 @@
-import React from "react";
+import React, { Suspense } from "react";
+import { Loader2 } from "lucide-react";
 import PartnerWorkspaceBridgeClient from "@/components/partner/PartnerWorkspaceBridgeClient";
 
 export const metadata = {
@@ -8,8 +9,14 @@ export const metadata = {
 
 export default function PartnerPortalPage() {
   return (
-    <div className="min-h-screen bg-background">
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-background flex items-center justify-center">
+          <Loader2 className="w-6 h-6 text-purple-600 animate-spin" />
+        </div>
+      }
+    >
       <PartnerWorkspaceBridgeClient />
-    </div>
+    </Suspense>
   );
 }

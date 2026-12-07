@@ -2,8 +2,13 @@
 
 import React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Ticket, CreditCard, FileText, ArrowLeft, Wallet, Compass, Handshake, Coins } from "lucide-react";
+import { Ticket, CreditCard, FileText, ArrowLeft, Wallet, Compass, Handshake, Coins, ShieldCheck, Scale } from "lucide-react";
 import GradientCard from "@/components/ui/gradient-card";
+import { useAuth } from "@/components/shared/AuthProvider";
+import {
+  hasAnyFinancialOpsPermission,
+  hasPayoutKycViewPermission,
+} from "@/lib/auth/payoutPermissions";
 import AdminSubscriptionDashboard from "@/components/admin/subscriptions/AdminSubscriptionDashboard";
 import AdminWalletView from "@/components/admin/wallet/AdminWalletView";
 import PartnerManagementClient from "@/components/admin/partners/PartnerManagementClient";
@@ -12,6 +17,9 @@ import AdminFinancialControlCenter from "@/components/admin/financial-controls/A
 export default function AdminMoreClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { payoutCapabilities } = useAuth();
+  const canViewPartnerKyc = hasPayoutKycViewPermission({ payoutCapabilities });
+  const canAccessFinancialOps = hasAnyFinancialOpsPermission({ payoutCapabilities });
   const currentTab = searchParams.get("tab") || searchParams.get("view");
 
   if (currentTab === "subscriptions") {
@@ -198,6 +206,32 @@ export default function AdminMoreClient() {
           icon={Coins}
           colorTheme="purple"
         />
+
+        {/* Card 8: Unified Admin Financial Operations (strictly gated by financial RBAC capabilities) */}
+        {canAccessFinancialOps && (
+          <GradientCard
+            title="Financial Operations"
+            description="Read-only operational workspace uniting KYC inspection, ledger reconciliation, audit history, and policy readiness."
+            href="/admin/financial-operations"
+            badge="Financial RBAC"
+            badgeColor="emerald"
+            icon={Scale}
+            colorTheme="emerald"
+          />
+        )}
+
+        {/* Card 9: Partner KYC Queue (strictly gated by PAYOUT_KYC_VIEW capability) */}
+        {canViewPartnerKyc && (
+          <GradientCard
+            title="Partner KYC Console"
+            description="Read-only operational queue for masked Partner KYC and bank verification status inspection."
+            href="/admin/partners/kyc"
+            badge="PAYOUT_KYC_VIEW"
+            badgeColor="blue"
+            icon={ShieldCheck}
+            colorTheme="blue"
+          />
+        )}
       </div>
     </div>
   );

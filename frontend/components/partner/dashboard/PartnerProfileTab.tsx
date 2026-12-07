@@ -32,7 +32,10 @@ export default function PartnerProfileTab({ partner }: PartnerProfileTabProps) {
     setIsSessionsLoading(true);
     setSessionsError(null);
     try {
-      const res = await fetch("/api/profile/sessions");
+      const res = await fetch("/api/profile/sessions", {
+        credentials: "include",
+        cache: "no-store",
+      });
       const data = await res.json();
       if (res.ok && data.success) {
         setSessions(data.sessions || []);
@@ -54,6 +57,8 @@ export default function PartnerProfileTab({ partner }: PartnerProfileTabProps) {
     try {
       const res = await fetch(`/api/profile/sessions?id=${sessionId}`, {
         method: "DELETE",
+        credentials: "include",
+        cache: "no-store",
       });
       const data = await res.json();
       if (res.ok && data.success !== false) {
@@ -71,6 +76,8 @@ export default function PartnerProfileTab({ partner }: PartnerProfileTabProps) {
     try {
       const res = await fetch("/api/profile/sessions?all_others=true", {
         method: "DELETE",
+        credentials: "include",
+        cache: "no-store",
       });
       const data = await res.json();
       if (res.ok && data.success !== false) {
@@ -135,7 +142,7 @@ export default function PartnerProfileTab({ partner }: PartnerProfileTabProps) {
               </span>
             </div>
             <div className="flex justify-between border-b border-border/60 pb-2">
-              <span className="text-muted-foreground font-medium">Associated User ID</span>
+              <span className="text-muted-foreground font-medium">Partner Profile ID</span>
               <span className="font-mono text-[11px] text-muted-foreground">{partner.id}</span>
             </div>
           </div>

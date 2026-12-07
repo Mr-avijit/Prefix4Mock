@@ -20,16 +20,22 @@ import {
   HelpCircle,
   Layers,
   Compass,
-  Briefcase
+  Briefcase,
+  Handshake,
+  Share2,
+  Ticket,
+  UserCheck,
+  ReceiptText,
 } from "lucide-react";
 
 export type UserRole = "student" | "aspirant" | "expert" | "admin";
+export type DashboardNavigationRole = UserRole | "partner";
 
 export interface DashboardNavItem {
   label: string;
   href: string;
   icon: React.ComponentType<any>;
-  roles?: UserRole[];
+  roles?: DashboardNavigationRole[];
   section?: "main" | "secondary" | string;
   badge?: string;
   animateClass?: string;
@@ -351,12 +357,81 @@ export const dashboardNavigation: DashboardNavItem[] = [
     roles: ["admin"],
     section: "secondary",
     animateClass: "group-hover:animate-kpi-pulse"
-  }
+  },
+
+  // Partner Workspace items
+  {
+    label: "Overview",
+    href: "/partner",
+    icon: LayoutDashboard,
+    roles: ["partner"],
+    section: "main",
+  },
+  {
+    label: "Referrals",
+    href: "/partner?tab=referrals",
+    icon: Share2,
+    roles: ["partner"],
+    section: "main",
+  },
+  {
+    label: "Coupons",
+    href: "/partner?tab=coupons",
+    icon: Ticket,
+    roles: ["partner"],
+    section: "main",
+  },
+  {
+    label: "Performance",
+    href: "/partner?tab=performance",
+    icon: BarChart3,
+    roles: ["partner"],
+    section: "main",
+  },
+  {
+    label: "Earnings Ledger",
+    href: "/partner?tab=earnings",
+    icon: ReceiptText,
+    roles: ["partner"],
+    section: "main",
+  },
+  {
+    label: "Profile & Security",
+    href: "/partner?tab=profile",
+    icon: UserCheck,
+    roles: ["partner"],
+    section: "secondary",
+  },
 ];
 
 export const getNavigationConfig = (role: string): DashboardNavItem[] => {
-  const normRole = role.toLowerCase() as UserRole;
+  const normRole = role.toLowerCase() as DashboardNavigationRole;
   return dashboardNavigation.filter((item) =>
     !item.roles || item.roles.includes(normRole)
   );
 };
+
+export function isDashboardNavItemActive(
+  pathname: string,
+  searchQueryString: string,
+  href: string
+): boolean {
+  const [hrefPath, hrefQuery] = href.split("?");
+  if (hrefQuery) {
+    if (pathname !== hrefPath) return false;
+    const currentParams = new URLSearchParams(searchQueryString);
+    const targetParams = new URLSearchParams(hrefQuery);
+    for (const [key, val] of targetParams.entries()) {
+      if (currentParams.get(key) !== val) return false;
+    }
+    return true;
+  }
+
+  if (hrefPath === "/partner") {
+    if (pathname !== "/partner") return false;
+    const currentTab = new URLSearchParams(searchQueryString).get("tab");
+    return !currentTab || currentTab === "overview";
+  }
+
+  return pathname === hrefPath || pathname.startsWith(hrefPath + "/");
+}

@@ -1216,8 +1216,10 @@ export class AdminController {
 
   static async getBilling(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
+      const limit = Math.min(500, Math.max(1, parseInt(String(req.query.limit || "250"), 10) || 250));
       const invoices = await prisma.billing_invoices.findMany({
         orderBy: { invoice_date: "desc" },
+        take: limit,
       });
 
       const userIds = Array.from(new Set(invoices.map((i) => i.user_id)));
@@ -1251,6 +1253,7 @@ export class AdminController {
           amount: Number(inv.amount),
           gst: Number(inv.gst),
           discount: Number(inv.discount || 0),
+          final_amount: Number(inv.final_amount ?? inv.amount),
           status: inv.status,
           invoice_date: inv.invoice_date,
         };
@@ -1356,8 +1359,15 @@ export class AdminController {
 
   static async getPayments(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
+      const limit = Math.min(500, Math.max(1, parseInt(String(req.query.limit || "250"), 10) || 250));
       const payments = await prisma.payments.findMany({
         include: {
+          billing_invoices: {
+            select: {
+              id: true,
+              invoice_id: true,
+            },
+          },
           user_subscriptions: {
             select: {
               plan_id: true,
@@ -1367,6 +1377,7 @@ export class AdminController {
           },
         },
         orderBy: { created_at: "desc" },
+        take: limit,
       });
 
       const userIds = Array.from(new Set(payments.map((p) => p.user_id)));
@@ -1398,7 +1409,8 @@ export class AdminController {
         return {
           id: p.id,
           transaction_id: p.gateway_payment_id || `trx_${p.id.slice(0, 8).toUpperCase()}`,
-          invoice_id: p.gateway_payment_id ? `PRFX-PAY-${p.id.slice(0, 4).toUpperCase()}` : "None",
+          invoice_record_id: p.billing_invoices?.id || null,
+          invoice_id: p.billing_invoices?.invoice_id || "None",
           full_name: u.full_name,
           email: u.email,
           plan_name: planName,

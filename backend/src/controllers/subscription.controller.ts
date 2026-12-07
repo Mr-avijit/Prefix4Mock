@@ -1,10 +1,15 @@
 import { Response } from "express";
-import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 import { prisma } from "../config/prisma";
+import { BillingInvoiceIntegrityService } from "../services/billing-invoice-integrity.service";
+import { PartnerPayoutDomainError } from "../validators/partner-payout.schema";
 import { SubscriptionService } from "../services/subscription.service";
 import { CouponService } from "../services/coupon.service";
 import { EntitlementService, parseExpertPermissions } from "../services/entitlement.service";
 import { MinorSubscriptionEligibilityService } from "../services/minor-subscription-eligibility.service";
+import {
+  SubscriptionLifecycleError,
+  WebhookSecurityError,
+} from "../services/subscription-lifecycle-state-machine.service";
 import { AuthenticatedRequest } from "../types";
 import { sendSuccess, sendError } from "../utils/response";
 import { logger } from "../utils/logger";
@@ -652,11 +657,15 @@ export class SubscriptionController {
         sendError(res, "Unauthorized", 401);
         return;
       }
-      const { planId, durationType, couponCode, autoRenew } = req.body;
+      const { planId, durationType, couponCode, autoRenew, provider, idempotencyKey: bodyIdempKey } = req.body;
       if (!planId) {
         sendError(res, "Plan ID is required", 400);
         return;
       }
+
+      const idempotencyKey =
+        (typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined) ||
+        (typeof bodyIdempKey === "string" ? bodyIdempKey : undefined);
 
       const result = await SubscriptionService.createCheckoutOrder({
         userId: req.user.id,
@@ -664,6 +673,8 @@ export class SubscriptionController {
         durationType: durationType || "1m",
         couponCode,
         autoRenew: Boolean(autoRenew),
+        provider,
+        idempotencyKey,
       });
 
       if (!result.success) {
@@ -705,11 +716,15 @@ export class SubscriptionController {
         sendError(res, "Unauthorized", 401);
         return;
       }
-      const { planId, durationType, couponCode, autoRenew } = req.body;
+      const { planId, durationType, couponCode, autoRenew, provider, idempotencyKey: bodyIdempKey } = req.body;
       if (!planId) {
         sendError(res, "Plan ID is required", 400);
         return;
       }
+
+      const idempotencyKey =
+        (typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined) ||
+        (typeof bodyIdempKey === "string" ? bodyIdempKey : undefined);
 
       const result = await SubscriptionService.createCheckoutOrder({
         userId: req.user.id,
@@ -717,6 +732,8 @@ export class SubscriptionController {
         durationType: durationType || "1m",
         couponCode,
         autoRenew: Boolean(autoRenew),
+        provider,
+        idempotencyKey,
       });
 
       if (!result.success) {
@@ -775,8 +792,12 @@ export class SubscriptionController {
 
       sendSuccess(res, result, "Payment verified and subscription activated successfully");
     } catch (err: any) {
-      logger.error("[SubscriptionController.verifyPayment] Error:", err.message || err);
-      sendError(res, err.message || "Payment verification failed", 500);
+      if (err instanceof WebhookSecurityError || err instanceof SubscriptionLifecycleError) {
+        sendError(res, err.message, err.statusCode, err.code);
+        return;
+      }
+      logger.error("[SubscriptionController.verifyPayment] Error:", err?.message || err);
+      sendError(res, err?.message || "Payment verification failed", 400);
     }
   }
 
@@ -1017,84 +1038,30 @@ export class SubscriptionController {
    * GET /api/subscription/invoices/:id/pdf
    */
   static async generateInvoicePdf(req: AuthenticatedRequest, res: Response): Promise<void> {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
     try {
-      if (!req.user) {
+      if (!req.user || !req.user.id) {
         sendError(res, "Unauthorized", 401);
         return;
       }
-      const { id } = req.params;
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
-      if (!isUuid) {
-        sendError(res, "Invoice not found", 404);
-        return;
-      }
 
-      const invoice = await prisma.billing_invoices.findUnique({
-        where: { id },
-        include: {
-          users: { select: { email: true, phone: true } },
-          payments: { select: { gateway_payment_id: true, payment_method: true, amount: true } },
-        },
+      const generated = await BillingInvoiceIntegrityService.generateDeterministicInvoicePdf({
+        invoiceIdentifier: String(req.params?.id || ""),
+        actorUserId: req.user.id,
       });
 
-      if (!invoice) {
-        sendError(res, "Invoice not found", 404);
-        return;
-      }
-
-      if (invoice.user_id !== req.user.id && req.user.role !== "admin") {
-        sendError(res, "Forbidden", 403);
-        return;
-      }
-
-      // Generate PDF using pdf-lib
-      const pdfDoc = await PDFDocument.create();
-      const page = pdfDoc.addPage([595.28, 841.89]); // A4
-      const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
-      const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-
-      const { height } = page.getSize();
-      let y = height - 50;
-
-      page.drawText("TAX INVOICE", { x: 50, y, size: 20, font: boldFont, color: rgb(0.1, 0.1, 0.2) });
-      page.drawText(`Invoice No: ${invoice.invoice_id || invoice.id.slice(0, 8)}`, { x: 400, y, size: 10, font });
-      y -= 25;
-
-      page.drawText(`Date: ${new Date(invoice.created_at).toLocaleDateString()}`, { x: 400, y, size: 10, font });
-      y -= 40;
-
-      page.drawText(`Billed To:`, { x: 50, y, size: 12, font: boldFont });
-      y -= 15;
-      page.drawText(`Email: ${invoice.users?.email || "N/A"}`, { x: 50, y, size: 10, font });
-      y -= 15;
-      page.drawText(`Phone: ${invoice.users?.phone || "N/A"}`, { x: 50, y, size: 10, font });
-      y -= 40;
-
-      page.drawText(`Description`, { x: 50, y, size: 11, font: boldFont });
-      page.drawText(`Amount (INR)`, { x: 450, y, size: 11, font: boldFont });
-      y -= 20;
-
-      page.drawLine({ start: { x: 50, y }, end: { x: 545, y }, thickness: 1, color: rgb(0.8, 0.8, 0.8) });
-      y -= 20;
-
-      page.drawText(`Subscription Plan Assessment Access`, { x: 50, y, size: 10, font });
-      page.drawText(`Rs. ${invoice.amount}`, { x: 450, y, size: 10, font });
-      y -= 40;
-
-      page.drawLine({ start: { x: 50, y }, end: { x: 545, y }, thickness: 1, color: rgb(0.8, 0.8, 0.8) });
-      y -= 20;
-
-      page.drawText(`Total Amount Paid:`, { x: 320, y, size: 12, font: boldFont });
-      page.drawText(`Rs. ${invoice.amount}`, { x: 450, y, size: 12, font: boldFont, color: rgb(0.1, 0.6, 0.2) });
-
-      const pdfBytes = await pdfDoc.save();
-
       res.setHeader("Content-Type", "application/pdf");
-      res.setHeader("Content-Disposition", `attachment; filename="Invoice-${invoice.invoice_id || invoice.id.slice(0, 8)}.pdf"`);
-      res.status(200).send(Buffer.from(pdfBytes));
+      res.setHeader("Content-Disposition", `attachment; filename="${generated.filename}"`);
+      res.status(200).send(generated.pdfBytes);
     } catch (err: any) {
-      logger.error("[SubscriptionController.generateInvoicePdf] Error:", err.message || err);
-      sendError(res, err.message || "Failed to generate invoice PDF", 500);
+      if (err instanceof PartnerPayoutDomainError) {
+        sendError(res, err.message, err.statusCode);
+        return;
+      }
+      logger.error("[SubscriptionController.generateInvoicePdf] Error:", err?.message || err);
+      sendError(res, "Failed to generate invoice PDF", 500);
     }
   }
 

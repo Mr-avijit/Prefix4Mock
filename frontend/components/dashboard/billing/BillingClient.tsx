@@ -1224,7 +1224,7 @@ export default function BillingClient({ role }: BillingClientProps) {
                 <button
                   onClick={() => {
                     const latestInv = invoices[0];
-                    if (latestInv) handleDownloadInvoice(latestInv.invoice_id || latestInv.id);
+                    if (latestInv) handleDownloadInvoice(latestInv.id || latestInv.invoice_id);
                     else toast.error("No invoices available to download.");
                   }}
                   disabled={invoices.length === 0}
@@ -1408,7 +1408,9 @@ export default function BillingClient({ role }: BillingClientProps) {
                         <td className="py-3.5 px-4 text-purple-650 dark:text-purple-400">{inv.plan_name}</td>
                         <td className="py-3.5 px-4 text-slate-900 dark:text-white font-bold">₹{Number(inv.final_amount || 0).toFixed(2)}</td>
                         <td className="py-3.5 px-4 text-[10px] text-slate-450 dark:text-slate-500">
-                          GST: ₹{Number(inv.gst || 0).toFixed(2)} ({inv.gst_rate || 18}% incl.)
+                          {inv.gst_rate
+                            ? `GST: ₹${Number(inv.gst || 0).toFixed(2)} (${inv.gst_rate}% incl.)`
+                            : `Tax/GST recorded: ₹${Number(inv.gst || 0).toFixed(2)}`}
                         </td>
                         <td className="py-3.5 px-4">
                           <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider border select-none ${
@@ -1424,7 +1426,7 @@ export default function BillingClient({ role }: BillingClientProps) {
                         </td>
                         <td className="py-3.5 px-4 text-right">
                           <button
-                            onClick={() => handleDownloadInvoice(inv.invoice_id || inv.id)}
+                            onClick={() => handleDownloadInvoice(inv.id || inv.invoice_id)}
                             className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-purple-650 dark:text-purple-400 text-[10px] font-bold border border-slate-200 dark:border-slate-700 transition duration-150 flex items-center gap-1.5 ml-auto cursor-pointer"
                           >
                             <Download size={11} />

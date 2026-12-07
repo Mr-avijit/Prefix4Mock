@@ -90,6 +90,11 @@ export default function CouponDetailsDialog({
               <span className="font-mono text-lg font-black text-purple-600 dark:text-purple-400">
                 {code}
               </span>
+              {(coupon.display_title || coupon.campaign_name) && (
+                <span className="block text-xs text-muted-foreground mt-0.5">
+                  {coupon.display_title || coupon.campaign_name}
+                </span>
+              )}
             </div>
             <button
               type="button"
@@ -116,9 +121,10 @@ export default function CouponDetailsDialog({
             </div>
 
             <div className="p-3 rounded-xl border border-border bg-muted/20 space-y-1">
-              <span className="text-muted-foreground text-[11px] block">Usage Limit</span>
+              <span className="text-muted-foreground text-[11px] block">Redemptions & Limit</span>
               <span className="font-semibold text-foreground">
-                {coupon.usage_limit ? `${coupon.usage_limit} redemptions` : "Standard Limit"}
+                {typeof coupon.times_redeemed === "number" ? `${coupon.times_redeemed} used` : "0 used"}
+                {coupon.usage_limit ? ` / ${coupon.usage_limit} max` : " (No cap)"}
               </span>
             </div>
 
@@ -128,6 +134,32 @@ export default function CouponDetailsDialog({
                 {coupon.per_user_limit ? `${coupon.per_user_limit} per student` : "1 per student"}
               </span>
             </div>
+
+            <div className="col-span-2 p-3 rounded-xl border border-border bg-muted/20 space-y-1">
+              <span className="text-muted-foreground text-[11px] block">Validity Window</span>
+              <span className="font-semibold text-foreground">
+                {coupon.starts_at || coupon.ends_at
+                  ? `${coupon.starts_at ? new Date(coupon.starts_at).toLocaleDateString() : "Immediate"} – ${
+                      coupon.ends_at ? new Date(coupon.ends_at).toLocaleDateString() : "No end date"
+                    }`
+                  : "Active while coupon status remains active"}
+              </span>
+            </div>
+
+            {(coupon.minimum_order_value !== undefined && coupon.minimum_order_value !== null) ||
+            (coupon.max_discount !== undefined && coupon.max_discount !== null) ? (
+              <div className="col-span-2 p-3 rounded-xl border border-border bg-muted/20 space-y-1">
+                <span className="text-muted-foreground text-[11px] block">Checkout Constraints</span>
+                <span className="font-semibold text-foreground">
+                  {coupon.minimum_order_value
+                    ? `Min order ₹${Number(coupon.minimum_order_value).toFixed(2)}`
+                    : "No min order"}
+                  {coupon.max_discount
+                    ? ` • Max discount ₹${Number(coupon.max_discount).toFixed(2)}`
+                    : ""}
+                </span>
+              </div>
+            ) : null}
 
             <div className="col-span-2 p-3 rounded-xl border border-border bg-muted/20 space-y-1">
               <span className="text-muted-foreground text-[11px] block">Assigned to Partner</span>

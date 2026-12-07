@@ -126,6 +126,25 @@ export class RefundReversalService {
     }
   }
 
+  private static lockOrderObserver:
+    | ((event: { level: 'L1' | 'L2' | 'L3' | 'L4a' | 'L4b'; target: string }) => void)
+    | null = null;
+
+  public static setLockOrderObserver(
+    observer: ((event: { level: 'L1' | 'L2' | 'L3' | 'L4a' | 'L4b'; target: string }) => void) | null
+  ): void {
+    RefundReversalService.lockOrderObserver = observer;
+  }
+
+  private static emitLockOrder(
+    level: 'L1' | 'L2' | 'L3' | 'L4a' | 'L4b',
+    target: string
+  ): void {
+    if (RefundReversalService.lockOrderObserver) {
+      RefundReversalService.lockOrderObserver({ level, target });
+    }
+  }
+
   public static getMockStore(): typeof RefundReversalService.mockStoreOverride {
     return RefundReversalService.mockStoreOverride;
   }
@@ -217,28 +236,76 @@ export class RefundReversalService {
 
     const partnerId: string = attribution.partner_id;
 
-    // 2. Lock Hierarchy:
-    //    L1 partners -> L2 partner_payouts (if earning references payout) -> L3 partner_earnings -> L4a reversals
+    // 2. Strictly Monotonic Lock Hierarchy:
+    //    L1 partners -> L2 all candidate partner_payouts -> L3 partner_earnings (sorted) -> L4a reversals -> L4b allocations
     await RefundReversalService.lockPartnerL1(partnerId, tx);
 
     const preEarning = await RefundReversalService.findPartnerEarningUnlocked(paymentId, tx);
+    if (preEarning && preEarning.partner_id !== partnerId) {
+      throw new RefundReversalError(
+        `Cross-partner ownership mismatch between attribution partner '${partnerId}' and earning '${preEarning.id}'.`,
+        409,
+        'PARTNER_OWNERSHIP_MISMATCH'
+      );
+    }
+
     const idempotencyKey = RefundReversalService.deriveBoundedKey(
       'rev',
       `rev_${preEarning ? preEarning.id : paymentId}_${razorpayRefundId}`
     );
 
-    let lockedPayout: any | null = null;
-    if (preEarning?.payout_id) {
-      lockedPayout = await RefundReversalService.lockPayoutL2(preEarning.payout_id, tx);
+    const prePayoutId = preEarning?.payout_id || null;
+
+    // Pre-acquire ALL candidate L2 payout locks for this partner BEFORE acquiring any L3 earning locks.
+    // This eliminates any possibility of L3 -> L2 lock-order inversion.
+    const lockedPayouts = await RefundReversalService.lockCandidatePayoutsL2(
+      partnerId,
+      prePayoutId,
+      tx
+    );
+    const lockedPayoutsById = new Map<string, any>();
+    for (const p of lockedPayouts) {
+      lockedPayoutsById.set(p.id, p);
     }
 
+    const lockedEarningsBatch = preEarning
+      ? await RefundReversalService.lockTargetAndPayoutEarningsL3(
+          partnerId,
+          preEarning.id,
+          prePayoutId,
+          tx
+        )
+      : [];
     const earning = preEarning
-      ? await RefundReversalService.lockEarningL3(preEarning.id, tx)
+      ? lockedEarningsBatch.find((e: any) => e.id === preEarning.id) || null
       : null;
 
-    // Guard against pre-L1 payout attachment race
-    if (earning?.payout_id && (!lockedPayout || lockedPayout.id !== earning.payout_id)) {
-      lockedPayout = await RefundReversalService.lockPayoutL2(earning.payout_id, tx);
+    if (earning && earning.partner_id !== partnerId) {
+      throw new RefundReversalError(
+        `Cross-partner ownership mismatch detected on locked earning '${earning.id}'.`,
+        409,
+        'PARTNER_OWNERSHIP_MISMATCH'
+      );
+    }
+
+    let lockedPayout: any | null = null;
+    if (earning?.payout_id) {
+      lockedPayout = lockedPayoutsById.get(earning.payout_id) || null;
+      if (prePayoutId !== earning.payout_id) {
+        // Never acquire L2 after L3 (zero L3 -> L2 inversion permitted).
+        throw new RefundReversalError(
+          `Concurrent payout attachment state change detected on earning '${earning.id}'; retry transaction cleanly under L1->L2->L3.`,
+          409,
+          'LOCK_ORDER_STATE_CHANGED'
+        );
+      }
+      if (!lockedPayout && earning.status === 'reserved') {
+        throw new RefundReversalError(
+          `Reserved earning '${earning.id}' references missing or cross-partner payout '${earning.payout_id}'.`,
+          409,
+          'PARTNER_OWNERSHIP_MISMATCH'
+        );
+      }
     }
 
     // 3. Idempotency Check inside locked transaction
@@ -421,6 +488,9 @@ export class RefundReversalService {
           {
             payout: lockedPayout,
             refundedEarning: earning,
+            preLockedPayoutEarnings: lockedEarningsBatch.filter(
+              (e: any) => e.payout_id === lockedPayout.id
+            ),
             paymentId,
             partnerId,
             refundId,
@@ -612,6 +682,7 @@ export class RefundReversalService {
     params: {
       payout: any;
       refundedEarning: any;
+      preLockedPayoutEarnings?: any[];
       paymentId: string;
       partnerId: string;
       refundId?: string | null;
@@ -626,8 +697,11 @@ export class RefundReversalService {
     const priorStatus = params.payout.status;
     const failureReason = `RESERVED_EARNING_REFUNDED: ${params.reason}`;
 
-    // Lock order continuation: L3 all earnings for payout -> L4b all allocations for payout
-    const allPayoutEarnings = await RefundReversalService.lockPayoutEarningsL3(params.payout.id, tx);
+    // Reuse deterministic L3 payout earnings batch already acquired in Step 2 (no duplicate unordered L3 lock)
+    const allPayoutEarnings =
+      params.preLockedPayoutEarnings && params.preLockedPayoutEarnings.length > 0
+        ? params.preLockedPayoutEarnings
+        : await RefundReversalService.lockPayoutEarningsL3(params.payout.id, tx);
     const siblings = allPayoutEarnings.filter((e: any) => e.id !== params.refundedEarning.id && e.status === 'reserved');
     const reservedAllocs = await RefundReversalService.lockPayoutAllocationsL4b(params.payout.id, 'reserved', tx);
 
@@ -1402,11 +1476,90 @@ export class RefundReversalService {
   }
 
   private static async lockPartnerL1(partnerId: string, tx: any | null): Promise<void> {
+    RefundReversalService.emitLockOrder('L1', partnerId);
     if (RefundReversalService.mockStoreOverride) return;
     await (tx as any).$queryRaw`SELECT id FROM public.partners WHERE id = ${partnerId}::uuid FOR UPDATE`;
   }
 
+  private static async lockCandidatePayoutsL2(
+    partnerId: string,
+    prePayoutId: string | null,
+    tx: any | null
+  ): Promise<any[]> {
+    RefundReversalService.emitLockOrder('L2', prePayoutId || partnerId);
+    if (RefundReversalService.mockStoreOverride) {
+      const candidates: any[] = [];
+      for (const p of RefundReversalService.mockStoreOverride.payouts.values()) {
+        if (
+          p.partner_id === partnerId &&
+          (p.id === prePayoutId ||
+            p.status === 'requested' ||
+            p.status === 'pending' ||
+            p.status === 'approved' ||
+            p.status === 'processing')
+        ) {
+          candidates.push(p);
+        }
+      }
+      candidates.sort(
+        (a, b) =>
+          new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime() ||
+          String(a.id).localeCompare(String(b.id))
+      );
+      return candidates;
+    }
+
+    return await (tx as any).$queryRaw`
+      SELECT * FROM public.partner_payouts
+      WHERE partner_id = ${partnerId}::uuid
+        AND (
+          (${prePayoutId}::uuid IS NOT NULL AND id = ${prePayoutId}::uuid)
+          OR status IN ('requested', 'pending', 'approved', 'processing')
+        )
+      ORDER BY created_at ASC, id ASC
+      FOR UPDATE
+    `;
+  }
+
+  private static async lockTargetAndPayoutEarningsL3(
+    partnerId: string,
+    earningId: string,
+    payoutId: string | null,
+    tx: any | null
+  ): Promise<any[]> {
+    RefundReversalService.emitLockOrder('L3', payoutId ? `payout:${payoutId}` : earningId);
+    if (RefundReversalService.mockStoreOverride) {
+      const list: any[] = [];
+      for (const e of RefundReversalService.mockStoreOverride.earnings.values()) {
+        if (
+          e.partner_id === partnerId &&
+          (e.id === earningId || (payoutId !== null && e.payout_id === payoutId))
+        ) {
+          list.push(e);
+        }
+      }
+      list.sort(
+        (a, b) =>
+          new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime() ||
+          String(a.id).localeCompare(String(b.id))
+      );
+      return list;
+    }
+
+    return await (tx as any).$queryRaw`
+      SELECT * FROM public.partner_earnings
+      WHERE partner_id = ${partnerId}::uuid
+        AND (
+          id = ${earningId}::uuid
+          OR (${payoutId}::uuid IS NOT NULL AND payout_id = ${payoutId}::uuid)
+        )
+      ORDER BY created_at ASC, id ASC
+      FOR UPDATE
+    `;
+  }
+
   private static async lockPayoutL2(payoutId: string, tx: any | null): Promise<any | null> {
+    RefundReversalService.emitLockOrder('L2', payoutId);
     if (RefundReversalService.mockStoreOverride) {
       return RefundReversalService.mockStoreOverride.payouts.get(payoutId) || null;
     }
@@ -1416,22 +1569,18 @@ export class RefundReversalService {
     return rows[0] || null;
   }
 
-  private static async lockEarningL3(earningId: string, tx: any | null): Promise<any | null> {
-    if (RefundReversalService.mockStoreOverride) {
-      return RefundReversalService.mockStoreOverride.earnings.get(earningId) || null;
-    }
-    const rows: any[] = await (tx as any).$queryRaw`
-      SELECT * FROM public.partner_earnings WHERE id = ${earningId}::uuid FOR UPDATE
-    `;
-    return rows[0] || null;
-  }
-
   private static async lockPayoutEarningsL3(payoutId: string, tx: any | null): Promise<any[]> {
+    RefundReversalService.emitLockOrder('L3', `payout:${payoutId}`);
     if (RefundReversalService.mockStoreOverride) {
       const list: any[] = [];
       for (const e of RefundReversalService.mockStoreOverride.earnings.values()) {
         if (e.payout_id === payoutId) list.push(e);
       }
+      list.sort(
+        (a, b) =>
+          new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime() ||
+          String(a.id).localeCompare(String(b.id))
+      );
       return list;
     }
     return await (tx as any).$queryRaw`
@@ -1444,12 +1593,18 @@ export class RefundReversalService {
 
   private static async lockReversalsForEarningsL4a(earningIds: string[], tx: any | null): Promise<any[]> {
     if (earningIds.length === 0) return [];
+    RefundReversalService.emitLockOrder('L4a', `${earningIds.length}`);
     if (RefundReversalService.mockStoreOverride) {
       const idSet = new Set(earningIds);
       const list: any[] = [];
       for (const r of RefundReversalService.mockStoreOverride.reversals.values()) {
         if (idSet.has(r.earning_id)) list.push(r);
       }
+      list.sort(
+        (a, b) =>
+          new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime() ||
+          String(a.id).localeCompare(String(b.id))
+      );
       return list;
     }
     return await (tx as any).$queryRaw`
@@ -1465,11 +1620,17 @@ export class RefundReversalService {
     status: string,
     tx: any | null
   ): Promise<any[]> {
+    RefundReversalService.emitLockOrder('L4b', payoutId);
     if (RefundReversalService.mockStoreOverride) {
       const list: any[] = [];
       for (const a of RefundReversalService.mockStoreOverride.clawbackAllocations.values()) {
         if (a.payout_id === payoutId && a.status === status) list.push(a);
       }
+      list.sort(
+        (a, b) =>
+          new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime() ||
+          String(a.id).localeCompare(String(b.id))
+      );
       return list;
     }
     return await (tx as any).$queryRaw`
@@ -1500,7 +1661,7 @@ export class RefundReversalService {
     if (RefundReversalService.mockStoreOverride) {
       for (const earning of RefundReversalService.mockStoreOverride.earnings.values()) {
         if (earning.payment_id === paymentId) {
-          return earning;
+          return { ...earning };
         }
       }
       return null;

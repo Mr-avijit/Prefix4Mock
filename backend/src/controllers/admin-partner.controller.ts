@@ -8,8 +8,14 @@ import {
   PartnerConflictError,
   PartnerLifecycleError,
   PartnerSchemaNotReadyError,
+  PartnerForbiddenError,
   PartnerStatus,
 } from "../services/partner.service";
+import {
+  AdminCreatePartnerModeASchema,
+  AdminDesignatePartnerModeBSchema,
+  findForbiddenOverrideKeys,
+} from "../validators/admin-partner.schema";
 import { sendSuccess, sendError } from "../utils/response";
 import { logger } from "../utils/logger";
 
@@ -20,6 +26,10 @@ export class AdminPartnerController {
   private static handleError(res: Response, err: any, defaultMessage: string): void {
     if (err instanceof PartnerValidationError || err instanceof PartnerLifecycleError) {
       sendError(res, err.message, 400);
+      return;
+    }
+    if (err instanceof PartnerForbiddenError) {
+      sendError(res, err.message, 403);
       return;
     }
     if (err instanceof PartnerNotFoundError) {
@@ -59,7 +69,9 @@ export class AdminPartnerController {
 
   /**
    * POST /api/admin/partners
-   * Designate an existing user as a Partner
+   * Dual-mode Partner creation & designation:
+   *   - Mode A (`mode: "create_user"`): Creates a new passwordless Partner user + Partner record atomically.
+   *   - Mode B (`mode: "link_expert"` or default): Designates an existing verified Expert as a Partner.
    */
   static async createPartner(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
@@ -69,37 +81,60 @@ export class AdminPartnerController {
         return;
       }
 
-      const {
-        userId,
-        partnerCode,
-        displayName,
-        contactEmail,
-        contactPhone,
-        sharePercentage,
-        bankAccountDetails,
-        notes,
-      } = req.body;
-
-      if (!userId || !partnerCode || !displayName || !contactEmail || sharePercentage === undefined) {
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const forbiddenKeys = findForbiddenOverrideKeys(body);
+      if (forbiddenKeys.length > 0) {
         sendError(
           res,
-          "Missing required fields: userId, partnerCode, displayName, contactEmail, and sharePercentage are required",
+          `Client-supplied privilege or status overrides are not permitted (${forbiddenKeys.join(", ")}).`,
           400
         );
         return;
       }
 
-      const partner = await PartnerService.designatePartner(adminUserId, {
-        userId,
-        partnerCode,
-        displayName,
-        contactEmail,
-        contactPhone,
-        sharePercentage: Number(sharePercentage),
-        bankAccountDetails,
-        notes,
-      });
+      if (body.mode === "create_user") {
+        const parsed = AdminCreatePartnerModeASchema.safeParse(body);
+        if (!parsed.success) {
+          const msg = parsed.error.issues[0]?.message || "Invalid Mode A partner creation payload.";
+          sendError(res, msg, 400);
+          return;
+        }
 
+        const data = parsed.data;
+        const created = await PartnerService.createPartnerUser(adminUserId, {
+          mode: "create_user",
+          partnerCode: data.partnerCode || "",
+          displayName: data.displayName || "",
+          firstName: data.firstName,
+          lastName: data.lastName,
+          contactEmail: data.contactEmail || "",
+          contactPhone: data.contactPhone ?? null,
+          sharePercentage: Number(data.sharePercentage),
+          notes: data.notes ?? null,
+        });
+        sendSuccess(res, created, "Partner user account and profile created successfully", 201);
+        return;
+      }
+
+      const parsed = AdminDesignatePartnerModeBSchema.safeParse(body);
+      if (!parsed.success) {
+        const msg = parsed.error.issues[0]?.message || "Invalid Partner designation payload.";
+        sendError(res, msg, 400);
+        return;
+      }
+
+      const data = parsed.data;
+      const partner = await PartnerService.designatePartner(adminUserId, {
+        mode: "link_expert",
+        userId: data.userId || "",
+        partnerCode: data.partnerCode || "",
+        displayName: data.displayName || "",
+        contactEmail: data.contactEmail || "",
+        contactPhone: data.contactPhone ?? null,
+        sharePercentage: Number(data.sharePercentage),
+        bankAccountDetails: data.bankAccountDetails,
+        notes: data.notes ?? null,
+      });
       sendSuccess(res, partner, "Partner designated successfully", 201);
     } catch (err: any) {
       AdminPartnerController.handleError(res, err, "Failed to designate partner");
@@ -131,19 +166,25 @@ export class AdminPartnerController {
 
   /**
    * GET /api/admin/partners/eligible-users
-   * Search users who can be designated as partners
+   * Search Expert candidates for Mode B Partner designation (strictly constrained to Expert role).
    */
   static async searchEligibleUsers(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
-      const { search, role, limit } = req.query;
+      const { search, role, limit, eligibleOnly } = req.query;
+      if (role && typeof role === "string" && role.trim().toLowerCase() !== "expert") {
+        sendError(res, "Mode B candidate search is strictly restricted to users with the 'expert' role.", 400);
+        return;
+      }
+
       const users = await PartnerService.searchEligibleUsers(
-        search as string | undefined,
-        role as string | undefined,
-        limit ? parseInt(limit as string, 10) : 20
+        typeof search === "string" ? search : undefined,
+        "expert",
+        typeof limit === "string" ? parseInt(limit, 10) : 20,
+        { eligibleOnly: eligibleOnly === "true" }
       );
-      sendSuccess(res, users, "Eligible users retrieved successfully");
+      sendSuccess(res, users, "Eligible experts retrieved successfully");
     } catch (err: any) {
-      AdminPartnerController.handleError(res, err, "Failed to search eligible users");
+      AdminPartnerController.handleError(res, err, "Failed to search eligible experts");
     }
   }
 

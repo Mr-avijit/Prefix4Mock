@@ -72,7 +72,7 @@ function FooterRow({
 
 export default function SidebarFooter({ role, isCollapsed }: SidebarFooterProps) {
   const pathname = usePathname();
-  const helpHref = `/${role}/help`;
+  const helpHref = role.toLowerCase() === "partner" ? "/help-and-support" : `/${role}/help`;
   const isHelpActive =
     pathname === helpHref ||
     pathname.startsWith(helpHref + "/") ||

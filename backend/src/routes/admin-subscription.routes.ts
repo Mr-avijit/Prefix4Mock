@@ -198,4 +198,9 @@ adminSubscriptionRouter.get(
   AdminSubscriptionController.getPaymentLifecycle
 );
 
+adminSubscriptionRouter.get(
+  "/operational-health",
+  AdminSubscriptionController.getOperationalHealth
+);
+
 

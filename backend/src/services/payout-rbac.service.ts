@@ -1,7 +1,7 @@
 // backend/src/services/payout-rbac.service.ts
 import { getPrismaClient } from "../config/prisma";
 import { logger } from "../utils/logger";
-import { PAYOUT_ERROR_CODES, PartnerPayoutDomainError } from "../validators/partner-payout.schema";
+import { PAYOUT_ERROR_CODES, PartnerPayoutDomainError, PayoutUuidSchema } from "../validators/partner-payout.schema";
 
 export const PAYOUT_CAPABILITIES = {
   PAYOUT_READ: "PAYOUT_READ",
@@ -36,6 +36,33 @@ export interface SettlementDualControlContext {
   partnerUserId: string | null | undefined;
   reviewedBy?: string | null;
   approvedBy?: string | null;
+}
+
+export interface TwoActorVerificationContext {
+  /** Trusted authenticated actor UUID verifying or approving the KYC/payout case (req.user.id). */
+  trustedActorUserId: string | null | undefined;
+  /** Trusted persisted Stage-1 reviewer UUID read from PostgreSQL (e.g. partner_payout_profiles.reviewed_by). */
+  persistedReviewerUserId: string | null | undefined;
+  /** Trusted persisted Partner owner UUID read from public.partners.user_id. */
+  partnerOwnerUserId: string | null | undefined;
+  /** Safe domain context description used in non-sensitive error responses. */
+  entityDescription?: string;
+}
+
+export interface TrustedTwoActorWorkflowInput {
+  /** Trusted authenticated server-side actor UUID (never sourced from client payloads). */
+  authUserId: string | null | undefined;
+  /** Required workflow capability (e.g. PAYOUT_KYC_VERIFY or PAYOUT_APPROVE). */
+  requiredCapability: PayoutCapability;
+  /** Trusted persisted record carrying Stage-1 reviewer UUID. */
+  persistedRecord: {
+    reviewed_by: string | null | undefined;
+  };
+  /** Trusted persisted Partner row carrying ownership UUID. */
+  persistedPartner: {
+    user_id: string | null | undefined;
+  };
+  entityDescription?: string;
 }
 
 const VALID_CAPABILITY_SET = new Set<string>(Object.values(PAYOUT_CAPABILITIES));
@@ -408,5 +435,95 @@ export class PayoutRbacService {
         PAYOUT_ERROR_CODES.DUAL_CONTROL_VIOLATION
       );
     }
+  }
+
+  private static parseStrictUuid(value: string | null | undefined): string | null {
+    if (typeof value !== "string") return null;
+    const parsed = PayoutUuidSchema.safeParse(value);
+    return parsed.success ? parsed.data.toLowerCase() : null;
+  }
+
+  /**
+   * Option B Two-Actor Separation-of-Duties Guard (fail-closed, zero role exceptions).
+   *
+   * Enforces:
+   *  1. Trusted authenticated actor identity must be a valid UUID.
+   *  2. Partner owner identity must be a valid UUID and distinct from the actor (no self-action).
+   *  3. Trusted persisted Stage-1 reviewer identity must be a valid UUID.
+   *  4. Approving/verifying actor UUID must differ from Stage-1 reviewer UUID (applies equally to super_admin).
+   *
+   * Integration point for future P2C.4B.2 Admin KYC workflow: invoke via `authorizeTwoActorVerification`
+   * inside the service-layer transaction after acquiring `L1 partners FOR UPDATE -> partner_payout_profiles FOR UPDATE`
+   * and reading persisted `reviewed_by` + `partners.user_id`.
+   */
+  public static assertReviewerNotSameAsApprover(ctx: TwoActorVerificationContext): void {
+    const entityDescription = ctx.entityDescription?.trim() || "KYC or payout verification";
+
+    const actorUuid = this.parseStrictUuid(ctx.trustedActorUserId);
+    if (!actorUuid) {
+      throw new PartnerPayoutDomainError(
+        `Forbidden: Valid authenticated actor identity is required for ${entityDescription}.`,
+        403,
+        PAYOUT_ERROR_CODES.INSUFFICIENT_PAYOUT_PERMISSION
+      );
+    }
+
+    const partnerOwnerUuid = this.parseStrictUuid(ctx.partnerOwnerUserId);
+    if (!partnerOwnerUuid) {
+      throw new PartnerPayoutDomainError(
+        `Forbidden: Cannot verify ownership separation for ${entityDescription} (missing or invalid partner owner identity).`,
+        403,
+        PAYOUT_ERROR_CODES.SELF_ACTION_FORBIDDEN
+      );
+    }
+
+    this.assertNotSelfPayoutAction(actorUuid, partnerOwnerUuid, entityDescription);
+
+    const reviewerUuid = this.parseStrictUuid(ctx.persistedReviewerUserId);
+    if (!reviewerUuid) {
+      throw new PartnerPayoutDomainError(
+        `Dual-control violation: Trusted Stage-1 reviewer identity is required before ${entityDescription}.`,
+        409,
+        PAYOUT_ERROR_CODES.DUAL_CONTROL_VIOLATION
+      );
+    }
+
+    if (actorUuid === reviewerUuid) {
+      throw new PartnerPayoutDomainError(
+        `Dual-control violation: Approving actor must be distinct from the Stage-1 reviewer for ${entityDescription}.`,
+        409,
+        PAYOUT_ERROR_CODES.DUAL_CONTROL_VIOLATION
+      );
+    }
+  }
+
+  /**
+   * Service-boundary helper binding server-side RBAC capability enforcement with Option B Two-Actor
+   * verification separation. Deliberately accepts ONLY trusted server auth + persisted database records
+   * so request body/query identity overrides cannot affect authorization or reviewer comparison.
+   */
+  public static async authorizeTwoActorVerification(
+    input: TrustedTwoActorWorkflowInput
+  ): Promise<PayoutAuthorizationContext> {
+    const entityDescription = input.entityDescription?.trim() || "KYC or payout verification";
+    const trustedActorUuid = this.parseStrictUuid(input.authUserId);
+    if (!trustedActorUuid) {
+      throw new PartnerPayoutDomainError(
+        `Forbidden: Valid authenticated actor identity is required for ${entityDescription}.`,
+        403,
+        PAYOUT_ERROR_CODES.INSUFFICIENT_PAYOUT_PERMISSION
+      );
+    }
+
+    const authCtx = await this.assertHasCapabilities(trustedActorUuid, [input.requiredCapability]);
+
+    this.assertReviewerNotSameAsApprover({
+      trustedActorUserId: trustedActorUuid,
+      persistedReviewerUserId: input.persistedRecord?.reviewed_by,
+      partnerOwnerUserId: input.persistedPartner?.user_id,
+      entityDescription,
+    });
+
+    return authCtx;
   }
 }

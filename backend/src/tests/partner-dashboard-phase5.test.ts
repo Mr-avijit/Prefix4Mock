@@ -369,24 +369,34 @@ async function runPhase5Tests() {
     );
   });
 
-  await test("PartnerActivityMetrics.tsx contains zero fake charts and zero mock financial numbers", () => {
+  await test("PartnerActivityMetrics.tsx contains zero fake charts and gates financial ledger cards behind earningsOperational", () => {
     const filePath = path.join(frontendDir, "components/partner/dashboard/PartnerActivityMetrics.tsx");
     assert(fs.existsSync(filePath), "PartnerActivityMetrics.tsx must exist");
     const content = fs.readFileSync(filePath, "utf-8");
     assert(!content.includes("<svg"), "Must NOT contain mock SVG charts");
-    assert(content.includes("Attribution Engine"), "Must show attribution readiness status");
-    assert(content.includes("Awaiting live migration"), "Must state awaiting live migration");
+    assert(!content.includes("Withdrawable Balance"), "Must NOT display fake withdrawable balances");
+    assert(
+      content.includes("Separate Partner Earnings Policy (POL-019 / POL-025)"),
+      "Must display POL-019 / POL-025 ledger isolation boundary notice"
+    );
+    assert(
+      content.includes("earningsOperational && performanceSummary ?"),
+      "Must gate INR ledger metrics strictly on approved earningsOperational flag"
+    );
   });
 
-  await test("PartnerReferralsTab.tsx provides coupon-sharing without fabricated tracking URLs", () => {
+  await test("PartnerReferralsTab.tsx provides real /join?ref= referral toolkit and attribution policy notice", () => {
     const filePath = path.join(frontendDir, "components/partner/dashboard/PartnerReferralsTab.tsx");
     assert(fs.existsSync(filePath), "PartnerReferralsTab.tsx must exist");
     const content = fs.readFileSync(filePath, "utf-8");
-    assert(!content.includes("?ref="), "Must NOT fabricate arbitrary ?ref= query parameter");
+    assert(
+      content.includes("/join?ref=${partnerCodeCanonical}") || content.includes("/join?ref="),
+      "Must support canonical /join?ref= referral invitation links"
+    );
     assert(content.includes("Copy Template"), "Must allow copying share templates");
     assert(
-      content.includes("Coupon discount application is fully operational for students at checkout"),
-      "Must explain real checkout redemption"
+      content.includes("Referral &amp; Revenue Attribution Policy"),
+      "Must explain real attribution capture vs locked financial ledger disbursements"
     );
   });
 
@@ -398,11 +408,16 @@ async function runPhase5Tests() {
     assert(content.includes('/expert/dashboard'), "Must route back to /expert/dashboard");
   });
 
-  await test("PartnerWorkspaceBridgeClient.tsx wraps PartnerDashboardView in partner_only mode", () => {
+  await test("PartnerWorkspaceBridgeClient.tsx enforces client route guard & resolves Mode A/B inside DashboardShell", () => {
     const filePath = path.join(frontendDir, "components/partner/PartnerWorkspaceBridgeClient.tsx");
     assert(fs.existsSync(filePath), "PartnerWorkspaceBridgeClient.tsx must exist");
     const content = fs.readFileSync(filePath, "utf-8");
-    assert(content.includes('mode="partner_only"'), "Must pass partner_only mode");
+    assert(
+      content.includes('mode={isExpert ? "expert_partner" : "partner_only"}'),
+      "Must resolve partner_only (Mode A) and expert_partner (Mode B) dynamically"
+    );
+    assert(content.includes("<DashboardShell"), "Must render inside DashboardShell partner workspace");
+    assert(content.includes("hasPartnerAccess"), "Must guard against unauthorized non-partner access");
   });
 
   console.log("\n================================================================================");

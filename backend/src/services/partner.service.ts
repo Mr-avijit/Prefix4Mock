@@ -54,6 +54,15 @@ export class PartnerSchemaNotReadyError extends Error {
   }
 }
 
+export class PartnerForbiddenError extends Error {
+  readonly statusCode = 403;
+  readonly code = "PARTNER_ELIGIBILITY_DENIED";
+  constructor(message: string) {
+    super(message);
+    this.name = "PartnerForbiddenError";
+  }
+}
+
 // =============================================================================
 // TYPES & INTERFACES
 // =============================================================================
@@ -85,6 +94,7 @@ export interface PartnerRecord {
 }
 
 export interface CreatePartnerDTO {
+  mode?: "link_expert";
   userId: string;
   partnerCode: string;
   displayName: string;
@@ -93,6 +103,56 @@ export interface CreatePartnerDTO {
   sharePercentage: number;
   bankAccountDetails?: Record<string, any>;
   notes?: string | null;
+}
+
+export interface CreateNewPartnerUserDTO {
+  mode: "create_user";
+  partnerCode: string;
+  displayName: string;
+  firstName?: string;
+  lastName?: string;
+  contactEmail: string;
+  contactPhone?: string | null;
+  sharePercentage: number;
+  notes?: string | null;
+}
+
+export interface PartnerMockUserRecord {
+  id: string;
+  email: string;
+  phone?: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
+  display_name?: string | null;
+  account_status: string;
+  onboarding_completed: boolean;
+  roles: string[];
+  expert_profile?: {
+    id?: string;
+    verification_status: string;
+    specialization?: string | null;
+    designation?: string | null;
+  } | null;
+}
+
+export interface EligibleExpertCandidate {
+  id: string;
+  email: string;
+  phone: string | null;
+  first_name: string | null;
+  last_name: string | null;
+  display_name: string | null;
+  primary_role: string;
+  roles: string[];
+  account_status: string;
+  onboarding_completed: boolean;
+  expert_profile_exists: boolean;
+  verification_status: string | null;
+  existing_partner_id: string | null;
+  existing_partner_code: string | null;
+  existing_partner_status: PartnerStatus | null;
+  eligible: boolean;
+  ineligibility_reason: string | null;
 }
 
 export interface UpdatePartnerProfileDTO {
@@ -122,6 +182,15 @@ export interface PartnerCouponsSummary {
   discount_type?: string;
   discount_value?: number;
   coupon_status?: string;
+  usage_limit?: number | null;
+  per_user_limit?: number | null;
+  starts_at?: Date | string | null;
+  ends_at?: Date | string | null;
+  times_redeemed?: number;
+  max_discount?: number | string | null;
+  minimum_order_value?: number | string | null;
+  display_title?: string | null;
+  campaign_name?: string | null;
 }
 
 // Valid lifecycle state machine transitions
@@ -142,12 +211,25 @@ export class PartnerService {
   private static readonly SCHEMA_CHECK_CACHE_TTL_MS = 60000;
   private static schemaCompatibilityOverride: Partial<SchemaReadinessResult> | null = null;
 
-  // Mock store for isolated unit testing when database schema is not migrated
+  // Mock store and optional DB pool override for isolated testing
   private static mockStoreOverride: {
     partners: Map<string, PartnerRecord>;
     partnerCoupons: Map<string, PartnerCouponsSummary>;
     auditLogs: Array<any>;
+    users: Map<string, PartnerMockUserRecord>;
   } | null = null;
+  private static dbPoolOverride: ReturnType<typeof getDbPool> | null = null;
+
+  public static resolveDbPool(): ReturnType<typeof getDbPool> {
+    return PartnerService.dbPoolOverride || getDbPool();
+  }
+
+  /**
+   * Inject a custom PostgreSQL pool (used in tests to verify real SQL & TX rollback behavior).
+   */
+  static setDbPoolOverride(pool: any | null): void {
+    PartnerService.dbPoolOverride = pool as ReturnType<typeof getDbPool> | null;
+  }
 
   /**
    * Reset schema check cache
@@ -173,10 +255,28 @@ export class PartnerService {
         partners: new Map(),
         partnerCoupons: new Map(),
         auditLogs: [],
+        users: new Map(),
       };
     } else {
       PartnerService.mockStoreOverride = null;
     }
+  }
+
+  static seedMockUser(user: PartnerMockUserRecord): void {
+    if (!PartnerService.mockStoreOverride) {
+      PartnerService.setMockStoreOverride(true);
+    }
+    PartnerService.mockStoreOverride!.users.set(user.id, {
+      ...user,
+      email: user.email.trim().toLowerCase(),
+      roles: user.roles.map((r) => r.toLowerCase()),
+    });
+  }
+
+  static getMockUsers(): PartnerMockUserRecord[] {
+    return PartnerService.mockStoreOverride
+      ? Array.from(PartnerService.mockStoreOverride.users.values())
+      : [];
   }
 
   /**
@@ -210,7 +310,7 @@ export class PartnerService {
     }
 
     try {
-      const pool = getDbPool();
+      const pool = PartnerService.resolveDbPool();
       const res = await pool.query<{ table_name: string }>(`
         SELECT table_name
         FROM information_schema.tables
@@ -318,6 +418,195 @@ export class PartnerService {
   }
 
   /**
+   * Validate optional contact phone format (max 20 chars for PostgreSQL VARCHAR(20)).
+   */
+  static validateContactPhone(phone?: string | null): string | null {
+    if (phone === undefined || phone === null) {
+      return null;
+    }
+    if (typeof phone !== "string") {
+      throw new PartnerValidationError("Contact phone must be a string");
+    }
+    const trimmed = phone.trim();
+    if (!trimmed) {
+      return null;
+    }
+    if (trimmed.length > 20 || !/^\+?[0-9\s()-]{7,20}$/.test(trimmed)) {
+      throw new PartnerValidationError(
+        "Contact phone must be 7-20 characters containing digits, spaces, parentheses, hyphens, or leading +"
+      );
+    }
+    const digits = trimmed.replace(/\D/g, "");
+    if (digits.length < 7 || digits.length > 15) {
+      throw new PartnerValidationError("Contact phone must contain between 7 and 15 digits");
+    }
+    return trimmed;
+  }
+
+  private static validatePartnerBaseConfig(input: {
+    partnerCode: string;
+    displayName: string;
+    contactEmail: string;
+    contactPhone?: string | null;
+    sharePercentage: number;
+    notes?: string | null;
+  }) {
+    const partnerCode = PartnerService.normalizeAndValidatePartnerCode(input.partnerCode);
+    const contactEmail = PartnerService.validateEmail(input.contactEmail);
+    const contactPhone = PartnerService.validateContactPhone(input.contactPhone);
+    const sharePercentage = PartnerService.validateSharePercentage(input.sharePercentage);
+
+    if (!input.displayName || typeof input.displayName !== "string" || input.displayName.trim().length === 0) {
+      throw new PartnerValidationError("Display name is required");
+    }
+    const displayName = input.displayName.trim();
+    if (displayName.length > 150) {
+      throw new PartnerValidationError("Display name cannot exceed 150 characters");
+    }
+
+    const notes =
+      typeof input.notes === "string" && input.notes.trim().length > 0
+        ? input.notes.trim()
+        : null;
+    if (notes && notes.length > 2000) {
+      throw new PartnerValidationError("Administrative notes cannot exceed 2000 characters");
+    }
+
+    return { partnerCode, contactEmail, contactPhone, sharePercentage, displayName, notes };
+  }
+
+  private static splitDisplayName(displayName: string, explicitFirst?: string, explicitLast?: string): {
+    firstName: string;
+    lastName: string;
+    profileDisplayName: string;
+  } {
+    const cleanedDisplay = displayName.trim().slice(0, 100);
+    if (explicitFirst && explicitFirst.trim()) {
+      return {
+        firstName: explicitFirst.trim().slice(0, 100),
+        lastName: (explicitLast || "").trim().slice(0, 100),
+        profileDisplayName: cleanedDisplay,
+      };
+    }
+    const parts = displayName.trim().split(/\s+/).filter(Boolean);
+    const firstName = (parts[0] || "Partner").slice(0, 100);
+    const lastName = parts.slice(1).join(" ").slice(0, 100);
+    return { firstName, lastName, profileDisplayName: cleanedDisplay };
+  }
+
+  /**
+   * Authoritative server-side Mode B Expert eligibility evaluation.
+   * Note: PostgreSQL `verification_status_enum` supports `verified` (no `approved` enum value).
+   */
+  static evaluateExpertEligibility(input: {
+    accountStatus?: string | null;
+    onboardingCompleted?: boolean | null;
+    roles: string[];
+    hasExpertProfile: boolean;
+    verificationStatus?: string | null;
+    existingPartnerStatus?: string | null;
+    existingPartnerCode?: string | null;
+  }): {
+    eligible: boolean;
+    reason: string | null;
+    httpStatus: 400 | 403 | 409 | null;
+  } {
+    const normalizedRoles = Array.from(new Set(input.roles.map((r) => r.trim().toLowerCase()).filter(Boolean)));
+    const accountStatus = (input.accountStatus || "").toLowerCase();
+    const verifStatus = input.verificationStatus ? input.verificationStatus.toLowerCase() : null;
+    const partnerStatus = input.existingPartnerStatus ? input.existingPartnerStatus.toLowerCase() : null;
+
+    if (partnerStatus === "terminated") {
+      const codeInfo = input.existingPartnerCode ? ` (${input.existingPartnerCode})` : "";
+      return {
+        eligible: false,
+        reason: `Cannot designate user: existing partner designation${codeInfo} is permanently terminated.`,
+        httpStatus: 409,
+      };
+    }
+
+    if (partnerStatus) {
+      return {
+        eligible: false,
+        reason: `User is already designated as a partner (${partnerStatus}).`,
+        httpStatus: 409,
+      };
+    }
+
+    if (!["active", "approved"].includes(accountStatus)) {
+      return {
+        eligible: false,
+        reason: `User account status is '${accountStatus || "unknown"}'; an active account is required.`,
+        httpStatus: 403,
+      };
+    }
+
+    if (normalizedRoles.includes("admin")) {
+      return {
+        eligible: false,
+        reason: "Administrative accounts cannot be designated as Partners.",
+        httpStatus: 403,
+      };
+    }
+
+    if (!normalizedRoles.includes("expert")) {
+      return {
+        eligible: false,
+        reason: "Only users holding the 'expert' role can be designated as Partners.",
+        httpStatus: 403,
+      };
+    }
+
+    if (input.onboardingCompleted !== true) {
+      return {
+        eligible: false,
+        reason: "Target Expert must complete onboarding before Partner designation.",
+        httpStatus: 400,
+      };
+    }
+
+    if (!input.hasExpertProfile) {
+      return {
+        eligible: false,
+        reason: "Expert profile not found. Complete verified Expert credentials are required.",
+        httpStatus: 400,
+      };
+    }
+
+    if (verifStatus === "rejected") {
+      return {
+        eligible: false,
+        reason: "Expert credentials verification was rejected.",
+        httpStatus: 403,
+      };
+    }
+
+    if (verifStatus !== "verified") {
+      return {
+        eligible: false,
+        reason: `Expert verification status is '${verifStatus || "pending"}'; 'verified' status is required.`,
+        httpStatus: 409,
+      };
+    }
+
+    return { eligible: true, reason: null, httpStatus: null };
+  }
+
+  private static throwEligibilityError(evaluation: {
+    reason: string | null;
+    httpStatus: 400 | 403 | 409 | null;
+  }): never {
+    const message = evaluation.reason || "User is not eligible for Partner designation";
+    if (evaluation.httpStatus === 409) {
+      throw new PartnerConflictError(message);
+    }
+    if (evaluation.httpStatus === 403) {
+      throw new PartnerForbiddenError(message);
+    }
+    throw new PartnerValidationError(message);
+  }
+
+  /**
    * Record operation in audit_logs
    */
   static async recordAuditLog(
@@ -342,7 +631,7 @@ export class PartnerService {
         return;
       }
 
-      const pool = getDbPool();
+      const pool = PartnerService.resolveDbPool();
       await pool.query(
         `INSERT INTO public.audit_logs (
           actor_user_id, actor_role, action, resource_type, resource_id, before_data, after_data, created_at
@@ -361,12 +650,255 @@ export class PartnerService {
   }
 
   // ===========================================================================
-  // PARTNER CREATION & DESIGNATION
+  // PARTNER CREATION & DESIGNATION (MODE A & MODE B)
   // ===========================================================================
 
   /**
-   * Designate an existing user as a Partner.
-   * Preserves any existing operational role (e.g. expert, student, aspirant).
+   * Mode A: Create a brand-new Partner-only user (passwordless) and Partner designation atomically.
+   * Assigns NO Student/Aspirant/Expert/Admin role so access stays isolated to Partner Workspace.
+   */
+  static async createPartnerUser(
+    adminUserId: string,
+    dto: CreateNewPartnerUserDTO
+  ): Promise<
+    PartnerRecord & {
+      mode: "create_user";
+      user: {
+        id: string;
+        email: string;
+        phone: string | null;
+        account_status: string;
+        onboarding_completed: boolean;
+        roles: string[];
+        registration_method: string;
+      };
+    }
+  > {
+    if (!adminUserId || typeof adminUserId !== "string") {
+      throw new PartnerValidationError("Authenticated administrator ID is required");
+    }
+
+    const { partnerCode, contactEmail, contactPhone, sharePercentage, displayName, notes } =
+      PartnerService.validatePartnerBaseConfig(dto);
+    const { firstName, lastName, profileDisplayName } = PartnerService.splitDisplayName(
+      displayName,
+      dto.firstName,
+      dto.lastName
+    );
+
+    if (PartnerService.mockStoreOverride) {
+      for (const existingUser of PartnerService.mockStoreOverride.users.values()) {
+        if (existingUser.email.toLowerCase() === contactEmail) {
+          throw new PartnerConflictError(
+            `A user with email '${contactEmail}' already exists. If they are a verified Expert, switch to Mode B to designate them.`
+          );
+        }
+        if (contactPhone && existingUser.phone && existingUser.phone === contactPhone) {
+          throw new PartnerConflictError("A user with this contact phone number already exists.");
+        }
+      }
+      for (const p of PartnerService.mockStoreOverride.partners.values()) {
+        if (p.partner_code === partnerCode) {
+          throw new PartnerConflictError(`Partner code '${partnerCode}' is already in use`);
+        }
+      }
+
+      const newUserId = `mock-user-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const mockUser: PartnerMockUserRecord = {
+        id: newUserId,
+        email: contactEmail,
+        phone: contactPhone,
+        first_name: firstName,
+        last_name: lastName,
+        display_name: profileDisplayName,
+        account_status: "active",
+        onboarding_completed: true,
+        roles: [],
+        expert_profile: null,
+      };
+      const newPartner: PartnerRecord = {
+        id: `mock-partner-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        user_id: newUserId,
+        partner_code: partnerCode,
+        display_name: displayName,
+        contact_email: contactEmail,
+        contact_phone: contactPhone,
+        share_percentage: sharePercentage,
+        status: "active",
+        bank_account_details: {},
+        notes,
+        created_by: adminUserId,
+        created_at: new Date(),
+        updated_at: new Date(),
+      };
+
+      PartnerService.mockStoreOverride.users.set(newUserId, mockUser);
+      PartnerService.mockStoreOverride.partners.set(newPartner.id, newPartner);
+      await PartnerService.recordAuditLog(adminUserId, "PARTNER_USER_CREATED", newPartner.id, null, {
+        mode: "create_user",
+        user_id: newUserId,
+        partner_code: partnerCode,
+        share_percentage: sharePercentage,
+        status: "active",
+      });
+
+      return {
+        ...newPartner,
+        mode: "create_user",
+        user: {
+          id: newUserId,
+          email: contactEmail,
+          phone: contactPhone,
+          account_status: "active",
+          onboarding_completed: true,
+          roles: [],
+          registration_method: "admin_created",
+        },
+      };
+    }
+
+    await PartnerService.assertSchemaReady();
+    const pool = PartnerService.resolveDbPool();
+    const client = await pool.connect();
+
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [contactEmail]);
+
+      const emailCheck = await client.query(
+        "SELECT id FROM public.users WHERE LOWER(email) = $1 FOR UPDATE",
+        [contactEmail]
+      );
+      if (emailCheck.rowCount && emailCheck.rowCount > 0) {
+        throw new PartnerConflictError(
+          `A user with email '${contactEmail}' already exists. If they are a verified Expert, switch to Mode B to designate them.`
+        );
+      }
+
+      if (contactPhone) {
+        const phoneCheck = await client.query(
+          "SELECT id FROM public.users WHERE phone = $1 FOR UPDATE",
+          [contactPhone]
+        );
+        if (phoneCheck.rowCount && phoneCheck.rowCount > 0) {
+          throw new PartnerConflictError("A user with this contact phone number already exists.");
+        }
+      }
+
+      const existingCode = await client.query(
+        "SELECT id FROM public.partners WHERE UPPER(partner_code) = $1 FOR UPDATE",
+        [partnerCode]
+      );
+      if (existingCode.rowCount && existingCode.rowCount > 0) {
+        throw new PartnerConflictError(`Partner code '${partnerCode}' is already in use`);
+      }
+
+      const userInsertRes = await client.query<{ id: string }>(
+        `INSERT INTO public.users (
+          id, email, phone, account_status,
+          email_verified_at, onboarding_completed, onboarding_step,
+          registration_method, created_at, updated_at
+        ) VALUES (
+          gen_random_uuid(), $1, $2, 'active',
+          NOW(), true, 'completed',
+          'admin_created', NOW(), NOW()
+        ) RETURNING id`,
+        [contactEmail, contactPhone]
+      );
+      const createdUserId = userInsertRes.rows[0].id;
+
+      await client.query(
+        `INSERT INTO public.user_profiles (
+          id, user_id, first_name, last_name, display_name,
+          onboarding_completed, onboarding_step, created_at, updated_at
+        ) VALUES (
+          gen_random_uuid(), $1, $2, $3, $4,
+          true, 'completed', NOW(), NOW()
+        )`,
+        [createdUserId, firstName, lastName, profileDisplayName]
+      );
+
+      // Mode A creates a Partner-only designation without assigning student/aspirant/expert/admin roles.
+      const insertPartnerRes = await client.query<PartnerRecord>(
+        `INSERT INTO public.partners (
+          user_id, partner_code, display_name, contact_email, contact_phone,
+          share_percentage, status, bank_account_details, notes, created_by,
+          created_at, updated_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, 'active', '{}'::jsonb, $7, $8, NOW(), NOW())
+        RETURNING *`,
+        [
+          createdUserId,
+          partnerCode,
+          displayName,
+          contactEmail,
+          contactPhone,
+          sharePercentage,
+          notes,
+          adminUserId,
+        ]
+      );
+      const createdPartner = insertPartnerRes.rows[0];
+
+      await client.query(
+        `INSERT INTO public.audit_logs (
+          actor_user_id, actor_role, action, resource_type, resource_id, after_data, created_at
+        ) VALUES ($1, 'admin', 'PARTNER_USER_CREATED', 'partner', $2, $3, NOW())`,
+        [
+          adminUserId,
+          createdPartner.id,
+          JSON.stringify({
+            mode: "create_user",
+            user_id: createdUserId,
+            partner_code: partnerCode,
+            share_percentage: sharePercentage,
+            status: "active",
+            registration_method: "admin_created",
+          }),
+        ]
+      );
+
+      await client.query("COMMIT");
+
+      return {
+        ...createdPartner,
+        mode: "create_user",
+        user: {
+          id: createdUserId,
+          email: contactEmail,
+          phone: contactPhone,
+          account_status: "active",
+          onboarding_completed: true,
+          roles: [],
+          registration_method: "admin_created",
+        },
+      };
+    } catch (err: any) {
+      await client.query("ROLLBACK").catch(() => {});
+      if (err?.code === "23505") {
+        if (err.constraint?.includes("email")) {
+          throw new PartnerConflictError(
+            `A user with email '${contactEmail}' already exists.`
+          );
+        }
+        if (err.constraint?.includes("phone")) {
+          throw new PartnerConflictError("A user with this contact phone number already exists.");
+        }
+        if (err.constraint === "uq_partners_user_id") {
+          throw new PartnerConflictError("This user is already designated as a partner");
+        }
+        if (err.constraint === "uq_partners_partner_code") {
+          throw new PartnerConflictError(`Partner code '${partnerCode}' is already in use`);
+        }
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Mode B: Designate an existing verified Expert user as a Partner.
+   * Preserves the existing Expert role and dashboard workflows atomically.
    */
   static async designatePartner(
     adminUserId: string,
@@ -374,33 +906,51 @@ export class PartnerService {
   ): Promise<PartnerRecord> {
     // 1. Validate UUID format
     const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!UUID_RE.test(dto.userId)) {
+    if (!dto.userId || !UUID_RE.test(dto.userId)) {
       throw new PartnerValidationError("Invalid user ID: must be a valid UUID");
     }
 
     // 2. Validate input fields
-    const partnerCode = PartnerService.normalizeAndValidatePartnerCode(dto.partnerCode);
-    const contactEmail = PartnerService.validateEmail(dto.contactEmail);
-    const sharePercentage = PartnerService.validateSharePercentage(dto.sharePercentage);
+    const { partnerCode, contactEmail, contactPhone, sharePercentage, displayName, notes } =
+      PartnerService.validatePartnerBaseConfig(dto);
 
-    if (!dto.displayName || typeof dto.displayName !== "string" || dto.displayName.trim().length === 0) {
-      throw new PartnerValidationError("Display name is required");
-    }
-    const displayName = dto.displayName.trim();
-    if (displayName.length > 150) {
-      throw new PartnerValidationError("Display name cannot exceed 150 characters");
-    }
-
-    // 3. Mock store bypass for unit tests
+    // 3. Mock store path for unit tests
     if (PartnerService.mockStoreOverride) {
-      // Check user uniqueness
+      let existingPartnerForUser: PartnerRecord | null = null;
       for (const p of PartnerService.mockStoreOverride.partners.values()) {
         if (p.user_id === dto.userId) {
-          throw new PartnerConflictError("This user is already designated as a partner");
+          existingPartnerForUser = p;
         }
         if (p.partner_code === partnerCode) {
           throw new PartnerConflictError(`Partner code '${partnerCode}' is already in use`);
         }
+      }
+
+      // If mock users are registered in this test run, enforce full Mode B eligibility rules
+      if (PartnerService.mockStoreOverride.users.size > 0) {
+        const mockUser = PartnerService.mockStoreOverride.users.get(dto.userId);
+        if (!mockUser) {
+          throw new PartnerNotFoundError(`Target user with ID '${dto.userId}' does not exist`);
+        }
+        const eligibility = PartnerService.evaluateExpertEligibility({
+          accountStatus: mockUser.account_status,
+          onboardingCompleted: mockUser.onboarding_completed,
+          roles: mockUser.roles,
+          hasExpertProfile: Boolean(mockUser.expert_profile),
+          verificationStatus: mockUser.expert_profile?.verification_status || null,
+          existingPartnerStatus: existingPartnerForUser?.status || null,
+          existingPartnerCode: existingPartnerForUser?.partner_code || null,
+        });
+        if (!eligibility.eligible) {
+          PartnerService.throwEligibilityError(eligibility);
+        }
+      } else if (existingPartnerForUser) {
+        if (existingPartnerForUser.status === "terminated") {
+          throw new PartnerConflictError(
+            "Cannot designate user: existing partner designation is permanently terminated"
+          );
+        }
+        throw new PartnerConflictError("This user is already designated as a partner");
       }
 
       const newPartner: PartnerRecord = {
@@ -409,11 +959,11 @@ export class PartnerService {
         partner_code: partnerCode,
         display_name: displayName,
         contact_email: contactEmail,
-        contact_phone: dto.contactPhone?.trim() || null,
+        contact_phone: contactPhone,
         share_percentage: sharePercentage,
         status: "active",
         bank_account_details: dto.bankAccountDetails || {},
-        notes: dto.notes?.trim() || null,
+        notes,
         created_by: adminUserId,
         created_at: new Date(),
         updated_at: new Date(),
@@ -421,50 +971,95 @@ export class PartnerService {
 
       PartnerService.mockStoreOverride.partners.set(newPartner.id, newPartner);
       await PartnerService.recordAuditLog(adminUserId, "PARTNER_CREATED", newPartner.id, null, {
+        mode: "link_expert",
         partner_code: partnerCode,
         user_id: dto.userId,
         share_percentage: sharePercentage,
+        status: "active",
       });
 
       return newPartner;
     }
 
-    // 4. Database execution
+    // 4. Database transactional execution
     await PartnerService.assertSchemaReady();
-    const pool = getDbPool();
+    const pool = PartnerService.resolveDbPool();
     const client = await pool.connect();
 
     try {
       await client.query("BEGIN");
 
-      // Verify user exists in public.users
-      const userCheck = await client.query(
-        "SELECT id, email FROM public.users WHERE id = $1",
+      // Lock user row to prevent concurrent duplicate designation / status race conditions
+      const userCheck = await client.query<{
+        id: string;
+        email: string;
+        account_status: string;
+        onboarding_completed: boolean;
+      }>(
+        `SELECT id, email, account_status::text AS account_status, onboarding_completed
+         FROM public.users
+         WHERE id = $1
+         FOR UPDATE`,
         [dto.userId]
       );
       if (userCheck.rowCount === 0) {
         throw new PartnerNotFoundError(`Target user with ID '${dto.userId}' does not exist`);
       }
+      const targetUser = userCheck.rows[0];
 
-      // Check if user is already a partner
-      const existingUserPartner = await client.query(
-        "SELECT id FROM public.partners WHERE user_id = $1",
-        [dto.userId]
-      );
-      if (existingUserPartner.rowCount && existingUserPartner.rowCount > 0) {
-        throw new PartnerConflictError("This user is already designated as a partner");
+      // Resolve authoritative user roles, expert profile, and existing partner record inside transaction
+      const [rolesRes, expertRes, existingUserPartner] = await Promise.all([
+        client.query<{ code: string }>(
+          `SELECT LOWER(r.code) AS code
+           FROM public.user_roles ur
+           JOIN public.roles r ON r.id = ur.role_id
+           WHERE ur.user_id = $1`,
+          [dto.userId]
+        ),
+        client.query<{ id: string; verification_status: string }>(
+          `SELECT id, verification_status::text AS verification_status
+           FROM public.expert_profiles
+           WHERE user_id = $1
+           LIMIT 1`,
+          [dto.userId]
+        ),
+        client.query<{ id: string; status: string; partner_code: string }>(
+          `SELECT id, status, partner_code
+           FROM public.partners
+           WHERE user_id = $1
+           FOR UPDATE`,
+          [dto.userId]
+        ),
+      ]);
+
+      const roles = rolesRes.rows.map((r: { code: string }) => r.code);
+      const expertRow = expertRes.rows[0] || null;
+      const partnerRow = existingUserPartner.rows[0] || null;
+
+      const eligibility = PartnerService.evaluateExpertEligibility({
+        accountStatus: targetUser.account_status,
+        onboardingCompleted: targetUser.onboarding_completed,
+        roles,
+        hasExpertProfile: Boolean(expertRow),
+        verificationStatus: expertRow?.verification_status || null,
+        existingPartnerStatus: partnerRow?.status || null,
+        existingPartnerCode: partnerRow?.partner_code || null,
+      });
+
+      if (!eligibility.eligible) {
+        PartnerService.throwEligibilityError(eligibility);
       }
 
-      // Check if partner_code is already taken
+      // Check if partner_code is already taken (normalized uppercase)
       const existingCode = await client.query(
-        "SELECT id FROM public.partners WHERE partner_code = $1",
+        "SELECT id FROM public.partners WHERE UPPER(partner_code) = $1 FOR UPDATE",
         [partnerCode]
       );
       if (existingCode.rowCount && existingCode.rowCount > 0) {
         throw new PartnerConflictError(`Partner code '${partnerCode}' is already in use`);
       }
 
-      // Insert partner record
+      // Insert partner record (status strictly locked to 'active' server-side)
       const insertRes = await client.query<PartnerRecord>(
         `INSERT INTO public.partners (
           user_id, partner_code, display_name, contact_email, contact_phone,
@@ -477,17 +1072,17 @@ export class PartnerService {
           partnerCode,
           displayName,
           contactEmail,
-          dto.contactPhone?.trim() || null,
+          contactPhone,
           sharePercentage,
           JSON.stringify(dto.bankAccountDetails || {}),
-          dto.notes?.trim() || null,
+          notes,
           adminUserId,
         ]
       );
 
       const createdPartner = insertRes.rows[0];
 
-      // Record audit log
+      // Record audit log atomically inside the transaction
       await client.query(
         `INSERT INTO public.audit_logs (
           actor_user_id, actor_role, action, resource_type, resource_id, after_data, created_at
@@ -496,9 +1091,12 @@ export class PartnerService {
           adminUserId,
           createdPartner.id,
           JSON.stringify({
+            mode: "link_expert",
             partner_code: partnerCode,
             user_id: dto.userId,
             share_percentage: sharePercentage,
+            status: "active",
+            verified_expert_profile_id: expertRow?.id || null,
           }),
         ]
       );
@@ -506,8 +1104,8 @@ export class PartnerService {
       await client.query("COMMIT");
       return createdPartner;
     } catch (err: any) {
-      await client.query("ROLLBACK");
-      if (err.code === "23505") {
+      await client.query("ROLLBACK").catch(() => {});
+      if (err?.code === "23505") {
         if (err.constraint === "uq_partners_user_id") {
           throw new PartnerConflictError("This user is already designated as a partner");
         }
@@ -1015,40 +1613,131 @@ export class PartnerService {
   }
 
   /**
-   * Search users eligible for partner designation (users without partner records)
+   * Search Expert candidates for Mode B Partner designation.
+   * Distinct per user (no multi-role duplicates), defaults strictly to role='expert',
+   * evaluates verification_status='verified', account_status IN ('active','approved'),
+   * onboarding_completed=true, and flags existing Partner status (including terminated).
    */
   static async searchEligibleUsers(
     query?: string,
-    role?: string,
-    limit: number = 20
-  ): Promise<any[]> {
-    const cappedLimit = Math.min(50, Math.max(1, limit));
+    role: string = "expert",
+    limit: number = 20,
+    options: { eligibleOnly?: boolean } = {}
+  ): Promise<EligibleExpertCandidate[]> {
+    const cappedLimit = Math.min(50, Math.max(1, Number.isFinite(limit) ? Math.trunc(limit) : 20));
+    const normalizedRole = role && typeof role === "string" && role.trim() ? role.trim().toLowerCase() : "expert";
+    const eligibleOnly = Boolean(options.eligibleOnly);
 
     if (PartnerService.mockStoreOverride) {
-      return [
-        {
-          id: "mock-user-1",
-          email: "expert.eligible@example.com",
-          role: "expert",
-          isPartner: false,
-        },
-      ];
+      if (PartnerService.mockStoreOverride.users.size === 0) {
+        return [
+          {
+            id: "mock-user-1",
+            email: "expert.eligible@example.com",
+            phone: null,
+            first_name: "Mock",
+            last_name: "Expert",
+            display_name: "Mock Expert",
+            primary_role: "expert",
+            roles: ["expert"],
+            account_status: "active",
+            onboarding_completed: true,
+            expert_profile_exists: true,
+            verification_status: "verified",
+            existing_partner_id: null,
+            existing_partner_code: null,
+            existing_partner_status: null,
+            eligible: true,
+            ineligibility_reason: null,
+          },
+        ];
+      }
+
+      const partnerByUserId = new Map<string, PartnerRecord>();
+      for (const p of PartnerService.mockStoreOverride.partners.values()) {
+        partnerByUserId.set(p.user_id, p);
+      }
+
+      const qLower = query ? query.trim().toLowerCase() : "";
+      const candidates: EligibleExpertCandidate[] = [];
+
+      for (const u of PartnerService.mockStoreOverride.users.values()) {
+        if (!u.roles.includes(normalizedRole)) continue;
+        if (qLower) {
+          const fullName = `${u.first_name || ""} ${u.last_name || ""} ${u.display_name || ""}`.toLowerCase();
+          if (!u.email.toLowerCase().includes(qLower) && !fullName.includes(qLower)) {
+            continue;
+          }
+        }
+        const existingPartner = partnerByUserId.get(u.id) || null;
+        const evalRes = PartnerService.evaluateExpertEligibility({
+          accountStatus: u.account_status,
+          onboardingCompleted: u.onboarding_completed,
+          roles: u.roles,
+          hasExpertProfile: Boolean(u.expert_profile),
+          verificationStatus: u.expert_profile?.verification_status || null,
+          existingPartnerStatus: existingPartner?.status || null,
+          existingPartnerCode: existingPartner?.partner_code || null,
+        });
+        if (eligibleOnly && !evalRes.eligible) continue;
+
+        candidates.push({
+          id: u.id,
+          email: u.email,
+          phone: u.phone || null,
+          first_name: u.first_name || null,
+          last_name: u.last_name || null,
+          display_name: u.display_name || null,
+          primary_role: normalizedRole,
+          roles: u.roles,
+          account_status: u.account_status,
+          onboarding_completed: u.onboarding_completed,
+          expert_profile_exists: Boolean(u.expert_profile),
+          verification_status: u.expert_profile?.verification_status || null,
+          existing_partner_id: existingPartner?.id || null,
+          existing_partner_code: existingPartner?.partner_code || null,
+          existing_partner_status: existingPartner?.status || null,
+          eligible: evalRes.eligible,
+          ineligibility_reason: evalRes.reason,
+        });
+      }
+
+      candidates.sort((a, b) => Number(b.eligible) - Number(a.eligible));
+      return candidates.slice(0, cappedLimit);
     }
 
-    const pool = getDbPool();
-    const conditions: string[] = ["p.id IS NULL"];
-    const values: any[] = [];
-    let idx = 1;
+    const pool = PartnerService.resolveDbPool();
+    const conditions: string[] = [
+      `EXISTS (
+        SELECT 1
+        FROM public.user_roles ur_target
+        JOIN public.roles r_target ON r_target.id = ur_target.role_id
+        WHERE ur_target.user_id = u.id AND LOWER(r_target.code) = $1
+      )`,
+    ];
+    const values: any[] = [normalizedRole];
+    let idx = 2;
 
-    if (query) {
-      conditions.push(`(u.email ILIKE $${idx} OR up.first_name ILIKE $${idx} OR up.last_name ILIKE $${idx})`);
-      values.push(`%${query}%`);
-      idx++;
+    if (eligibleOnly) {
+      conditions.push(`p.id IS NULL`);
+      conditions.push(`u.account_status::text IN ('active', 'approved')`);
+      conditions.push(`u.onboarding_completed = true`);
+      conditions.push(`ep.verification_status = 'verified'`);
+      conditions.push(
+        `NOT EXISTS (
+          SELECT 1
+          FROM public.user_roles ur_admin
+          JOIN public.roles r_admin ON r_admin.id = ur_admin.role_id
+          WHERE ur_admin.user_id = u.id AND LOWER(r_admin.code) = 'admin'
+        )`
+      );
     }
 
-    if (role) {
-      conditions.push(`r.code = $${idx}`);
-      values.push(role.toLowerCase());
+    if (query && query.trim()) {
+      conditions.push(
+        `(u.email ILIKE $${idx} OR up.first_name ILIKE $${idx} OR up.last_name ILIKE $${idx} OR up.display_name ILIKE $${idx})`
+      );
+      values.push(`%${query.trim()}%`);
       idx++;
     }
 
@@ -1059,21 +1748,79 @@ export class PartnerService {
         u.id,
         u.email,
         u.phone,
+        u.account_status::text AS account_status,
+        u.onboarding_completed,
         up.first_name,
         up.last_name,
-        r.code as primary_role
+        up.display_name,
+        (ep.id IS NOT NULL) AS expert_profile_exists,
+        ep.verification_status::text AS verification_status,
+        p.id AS existing_partner_id,
+        p.partner_code AS existing_partner_code,
+        p.status AS existing_partner_status,
+        COALESCE(
+          ARRAY_AGG(DISTINCT LOWER(r.code)) FILTER (WHERE r.code IS NOT NULL),
+          ARRAY[]::text[]
+        ) AS roles
       FROM public.users u
       LEFT JOIN public.partners p ON p.user_id = u.id
       LEFT JOIN public.user_profiles up ON up.user_id = u.id
+      LEFT JOIN public.expert_profiles ep ON ep.user_id = u.id
       LEFT JOIN public.user_roles ur ON ur.user_id = u.id
       LEFT JOIN public.roles r ON r.id = ur.role_id
       WHERE ${conditions.join(" AND ")}
-      ORDER BY u.created_at DESC
+      GROUP BY
+        u.id, u.email, u.phone, u.account_status, u.onboarding_completed, u.created_at,
+        up.first_name, up.last_name, up.display_name,
+        ep.id, ep.verification_status,
+        p.id, p.partner_code, p.status
+      ORDER BY
+        CASE
+          WHEN p.id IS NULL
+           AND u.account_status::text IN ('active', 'approved')
+           AND u.onboarding_completed = true
+           AND ep.verification_status = 'verified'
+           AND NOT ('admin' = ANY(COALESCE(ARRAY_AGG(DISTINCT LOWER(r.code)) FILTER (WHERE r.code IS NOT NULL), ARRAY[]::text[])))
+          THEN 0
+          ELSE 1
+        END ASC,
+        u.created_at DESC
       LIMIT $${idx}
     `;
 
     const res = await pool.query(sql, values);
-    return res.rows;
+    return (res.rows || []).map((row: any) => {
+      const rolesList: string[] = Array.isArray(row.roles) ? row.roles : [];
+      const evalRes = PartnerService.evaluateExpertEligibility({
+        accountStatus: row.account_status,
+        onboardingCompleted: Boolean(row.onboarding_completed),
+        roles: rolesList,
+        hasExpertProfile: Boolean(row.expert_profile_exists),
+        verificationStatus: row.verification_status || null,
+        existingPartnerStatus: row.existing_partner_status || null,
+        existingPartnerCode: row.existing_partner_code || null,
+      });
+
+      return {
+        id: row.id,
+        email: row.email,
+        phone: row.phone || null,
+        first_name: row.first_name || null,
+        last_name: row.last_name || null,
+        display_name: row.display_name || null,
+        primary_role: rolesList.includes("expert") ? "expert" : rolesList[0] || normalizedRole,
+        roles: rolesList,
+        account_status: row.account_status,
+        onboarding_completed: Boolean(row.onboarding_completed),
+        expert_profile_exists: Boolean(row.expert_profile_exists),
+        verification_status: row.verification_status || null,
+        existing_partner_id: row.existing_partner_id || null,
+        existing_partner_code: row.existing_partner_code || null,
+        existing_partner_status: row.existing_partner_status || null,
+        eligible: evalRes.eligible,
+        ineligibility_reason: evalRes.reason,
+      };
+    });
   }
 
   // ===========================================================================
@@ -1343,7 +2090,14 @@ export class PartnerService {
         c.discount_value,
         c.status as coupon_status,
         c.usage_limit,
-        c.per_user_limit
+        c.per_user_limit,
+        c.starts_at,
+        c.ends_at,
+        c.times_redeemed,
+        c.max_discount,
+        c.minimum_order_value,
+        c.display_title,
+        c.campaign_name
       FROM public.partner_coupons pc
       JOIN public.coupons c ON c.id = pc.coupon_id
       WHERE pc.partner_id = $1
@@ -1603,20 +2357,61 @@ export class PartnerService {
   }
 
   /**
-   * Performance summary for self-service workspace.
-   * Fails safe when financial tables are unmigrated or unpopulated.
+   * Performance summary and operational analytics for self-service workspace.
+   * Delegates to PartnerAnalyticsService; returns safe empty baseline in mockStoreOverride or unmigrated DB.
    */
-  static async getSelfPerformanceSummary(partnerId: string): Promise<any> {
-    const coupons = await PartnerService.getSelfCoupons(partnerId);
+  static async getSelfPerformanceSummary(
+    partnerId: string,
+    queryParams?: {
+      range?: string;
+      from?: string;
+      to?: string;
+      groupBy?: string;
+      timezone?: string;
+    }
+  ): Promise<any> {
+    const { PartnerAnalyticsService } = await import("./partner-analytics.service");
+    return PartnerAnalyticsService.getPartnerPerformanceSummary(partnerId, queryParams);
+  }
 
-    return {
-      partnerId,
-      assignedCouponsCount: coupons.length,
-      totalAttributedOrders: 0,
-      lifetimeEarnedPaise: "0",
-      pendingEarningsPaise: "0",
-      paidEarningsPaise: "0",
-      attributionOperational: false,
-    };
+  /**
+   * Read-only Partner Earnings Ledger & Reconciliation summary.
+   * Never mutates balances, activates unapproved policies, or reveals payout profile PII.
+   */
+  static async getSelfEarningsLedger(
+    partnerId: string,
+    queryParams?: {
+      range?: string;
+      from?: string;
+      to?: string;
+      timezone?: string;
+      status?: string;
+      page?: string;
+      limit?: string;
+    }
+  ): Promise<any> {
+    const { PartnerEarningsReadService } = await import("./partner-earnings-read.service");
+    return PartnerEarningsReadService.getPartnerEarningsLedger(partnerId, queryParams);
+  }
+
+  /**
+   * Read-only Partner Payout Eligibility evaluator for self-service workspace.
+   */
+  static async getSelfPayoutEligibility(partnerId: string): Promise<any> {
+    const { PartnerPayoutEligibilityService } = await import("./partner-payout-eligibility.service");
+    const dbPool = PartnerService.dbPoolOverride ?? undefined;
+    return PartnerPayoutEligibilityService.evaluateEligibility(partnerId, { dbPool });
+  }
+
+  /**
+   * Read-only Partner Payout History & Audit Timeline for self-service workspace.
+   */
+  static async getSelfPayoutHistory(
+    partnerId: string,
+    queryParams?: { page?: string; limit?: string }
+  ): Promise<any> {
+    const { PartnerPayoutEligibilityService } = await import("./partner-payout-eligibility.service");
+    const dbPool = PartnerService.dbPoolOverride ?? undefined;
+    return PartnerPayoutEligibilityService.getPartnerPayoutHistory(partnerId, queryParams, { dbPool });
   }
 }

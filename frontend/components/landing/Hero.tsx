@@ -11,7 +11,18 @@ export default function Hero() {
   const [seconds, setSeconds] = useState(25);
   const [minutes, setMinutes] = useState(4);
   const [mounted, setMounted] = useState(false);
-  const { isAuthenticated, isRegistered, accountStatus, profile, roles, isLoading } = useAuth();
+  const {
+    isAuthenticated,
+    isRegistered,
+    accountStatus,
+    profile,
+    roles,
+    activeRole,
+    defaultDashboard,
+    isPartner,
+    partnerDashboardEligible,
+    isLoading,
+  } = useAuth();
   const { handleProtectedAction } = useAuthGate();
 
   // Hydration safety: resolve client state after mount
@@ -41,7 +52,11 @@ export default function Hero() {
     (accountStatus === "approved" || accountStatus === "active") &&
     profile?.onboarding_completed === true;
 
-  const primaryRole = roles.length > 0 ? roles[0].role_code : null;
+  const primaryRole =
+    defaultDashboard ||
+    (roles.length > 0 ? roles[0].role_code : null) ||
+    activeRole ||
+    (isPartner && partnerDashboardEligible ? "partner" : null);
   const dashboardRoute = getDashboardRoute(primaryRole);
 
   const handleBeginEvaluation = () => {

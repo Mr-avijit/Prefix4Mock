@@ -12,7 +12,7 @@ export function requireRole(allowedRoles: UserRole[]) {
       return;
     }
 
-    if (!allowedRoles.includes(req.user.role)) {
+    if (req.user.isPartnerOnly || !allowedRoles.includes(req.user.role)) {
       sendError(res, `Forbidden: Requires one of [${allowedRoles.join(", ")}] permissions`, 403);
       return;
     }

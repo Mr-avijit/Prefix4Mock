@@ -14,10 +14,16 @@ interface HeaderActionsProps {
 }
 
 export default function HeaderActions({ role, initialWallet = null }: HeaderActionsProps) {
+  const isPartnerShell = role.toLowerCase() === "partner";
+
   return (
     <div className="flex items-center gap-2 select-none">
-      <DashboardWalletWidget role={role} initialWallet={initialWallet} />
-      <div className="w-[1px] h-4 bg-border/30 mx-0.5 shrink-0" />
+      {!isPartnerShell && (
+        <>
+          <DashboardWalletWidget role={role} initialWallet={initialWallet} />
+          <div className="w-[1px] h-4 bg-border/30 mx-0.5 shrink-0" />
+        </>
+      )}
       <ThemeToggle />
       <Notifications />
       <Help role={role} />

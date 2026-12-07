@@ -50,8 +50,9 @@ function fetchEntitlement(): Promise<EntitlementState | null> {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export default function UserProfileMenu() {
-  const { user, profile, roles, logout, isAdmin } = useAuth();
+  const { user, profile, roles, logout, isAdmin, isPartner, partnerStatus, isExpert } = useAuth();
   const router = useRouter();
+  const isPartnerOnlyAccount = roles.length === 0 && isPartner;
   const [menuOpen, setMenuOpen] = useState(false);
   const [logoutModalOpen, setLogoutModalOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
@@ -131,12 +132,18 @@ export default function UserProfileMenu() {
   };
 
   const getPrimaryRoleDisplay = () => {
+    if (isPartnerOnlyAccount) return "Partner";
     if (roles.length === 0) return "Student";
     const primary = roles[0].role_code;
-    return primary.charAt(0).toUpperCase() + primary.slice(1);
+    const baseLabel = primary.charAt(0).toUpperCase() + primary.slice(1);
+    if (isExpert && isPartner && partnerStatus === "active") {
+      return `${baseLabel} • Partner`;
+    }
+    return baseLabel;
   };
 
   const getProfilePath = () => {
+    if (isPartnerOnlyAccount) return "/partner?tab=profile";
     const role = roles[0]?.role_code || "student";
     return `/${role}/profile`;
   };
@@ -144,6 +151,12 @@ export default function UserProfileMenu() {
   const getBillingPath = () => {
     const role = roles[0]?.role_code || "student";
     return `/${role}/billing`;
+  };
+
+  const getHelpPath = () => {
+    if (isPartnerOnlyAccount) return "/help-and-support";
+    const role = roles[0]?.role_code || "student";
+    return `/${role}/help`;
   };
 
   const getAvatarUrl = () => {
@@ -221,8 +234,8 @@ export default function UserProfileMenu() {
                 <span>My Profile</span>
               </button>
 
-              {/* Subscription OR Billing & Manage Plan — hidden for Admins */}
-              {!isAdmin && (
+              {/* Subscription OR Billing & Manage Plan — hidden for Admins & Partner-Only accounts */}
+              {!isAdmin && !isPartnerOnlyAccount && (
                 isActivePaid ? (
                   <button
                     type="button"
@@ -249,8 +262,7 @@ export default function UserProfileMenu() {
                 type="button"
                 onClick={() => {
                   setMenuOpen(false);
-                  const role = roles[0]?.role_code || "student";
-                  router.push(`/${role}/help`);
+                  router.push(getHelpPath());
                 }}
                 className={btnClass}
               >

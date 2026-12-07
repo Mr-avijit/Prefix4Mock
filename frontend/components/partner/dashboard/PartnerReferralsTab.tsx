@@ -16,10 +16,20 @@ import {
   Link as LinkIcon,
   ExternalLink,
   Users,
+  MousePointerClick,
+  TrendingUp,
+  ChevronLeft,
+  ChevronRight,
+  AlertCircle,
+  RefreshCw,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { PartnerProfileData, PartnerCouponData } from "./types";
-import { FrontendReferralService, ReferralIdentityResponse } from "@/lib/services/referral.service";
+import {
+  FrontendReferralService,
+  ReferralIdentityResponse,
+  ReferralPartnerMetricsResponse,
+} from "@/lib/services/referral.service";
 
 interface PartnerReferralsTabProps {
   partner: PartnerProfileData | null;
@@ -28,23 +38,39 @@ interface PartnerReferralsTabProps {
   onCopyMessage: (coupon: PartnerCouponData) => void;
   onNativeShare: (coupon: PartnerCouponData) => void;
   copiedCode: string | null;
+  referralIdentity?: ReferralIdentityResponse | null;
+  partnerReferrals?: ReferralPartnerMetricsResponse | null;
+  referralsLoading?: boolean;
+  referralsError?: string | null;
+  onReferralPageChange?: (page: number) => void;
+  onRetryReferrals?: () => void;
 }
 
 export default function PartnerReferralsTab({
   partner,
   coupons,
-  onCopyCode,
+  onCopyCode: _onCopyCode,
   onCopyMessage,
   onNativeShare,
-  copiedCode,
+  copiedCode: _copiedCode,
+  referralIdentity: propReferralIdentity,
+  partnerReferrals = null,
+  referralsLoading = false,
+  referralsError = null,
+  onReferralPageChange,
+  onRetryReferrals,
 }: PartnerReferralsTabProps) {
   const [selectedCouponId, setSelectedCouponId] = useState<string>(
     coupons[0]?.coupon_id || coupons[0]?.id || ""
   );
 
-  const [referralIdentity, setReferralIdentity] = useState<ReferralIdentityResponse | null>(null);
+  const [fallbackReferralIdentity, setFallbackReferralIdentity] =
+    useState<ReferralIdentityResponse | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedTemplate, setCopiedTemplate] = useState<string | null>(null);
+
+  const referralIdentity =
+    propReferralIdentity !== undefined ? propReferralIdentity : fallbackReferralIdentity;
 
   // Fallback referral code and link derived from partner profile
   const partnerCodeCanonical = partner?.partnerCode
@@ -58,12 +84,17 @@ export default function PartnerReferralsTab({
   const activeReferralLink = referralIdentity?.referralLink || defaultReferralLink;
 
   useEffect(() => {
+    if (propReferralIdentity !== undefined) return;
+    let active = true;
     FrontendReferralService.getMyReferralIdentity()
       .then((data) => {
-        if (data) setReferralIdentity(data);
+        if (active && data) setFallbackReferralIdentity(data);
       })
       .catch(() => {});
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [propReferralIdentity]);
 
   const handleCopyReferralLink = async () => {
     try {
@@ -353,11 +384,188 @@ export default function PartnerReferralsTab({
           <div className="p-4 rounded-xl bg-purple-500/5 border border-purple-500/20 flex items-start gap-3">
             <Info className="w-4 h-4 text-purple-600 shrink-0 mt-0.5" />
             <div className="text-xs text-muted-foreground leading-relaxed">
-              <strong className="text-foreground">Referral &amp; Revenue Attribution Policy:</strong> Referral capture and signup tracking are fully operational. Financial revenue calculations, partner commission ledger credits, and withdrawal disbursements are safely deferred to Phase 12+ per system architecture.
+              <strong className="text-foreground">Referral &amp; Revenue Attribution Policy:</strong> Referral capture and signup tracking are operational. Financial revenue calculations, partner commission ledger credits, and withdrawal disbursements remain disabled until the ledger service is enabled.
             </div>
           </div>
         </>
       )}
+
+      {/* 3. Live Referral Metrics & Attributed Students Table */}
+      <div className="rounded-2xl border border-border bg-card shadow-xs overflow-hidden">
+        <div className="px-5 py-4 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
+              <Users className="w-4 h-4 text-purple-600" />
+              <span>Referral Conversion &amp; Attribution Activity</span>
+            </h3>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Verified click counts and privacy-masked student signups attributed to{" "}
+              <span className="font-mono font-semibold text-foreground">{activeReferralCode}</span>.
+            </p>
+          </div>
+          {onRetryReferrals && (
+            <button
+              type="button"
+              onClick={onRetryReferrals}
+              disabled={referralsLoading}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border border-border bg-secondary hover:bg-muted text-foreground transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${referralsLoading ? "animate-spin" : ""}`} />
+              <span>Refresh Activity</span>
+            </button>
+          )}
+        </div>
+
+        {/* Summary Strip */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-border border-b border-border bg-muted/20">
+          <div className="p-4 flex items-center gap-3">
+            <div className="p-2 rounded-xl bg-sky-500/10 text-sky-600 border border-sky-500/20">
+              <MousePointerClick className="w-4 h-4" />
+            </div>
+            <div>
+              <span className="text-[11px] font-medium text-muted-foreground block">
+                Total Link Clicks
+              </span>
+              <span className="text-lg font-black text-foreground">
+                {partnerReferrals?.summary?.totalClicks ??
+                  referralIdentity?.referralCode?.click_count ??
+                  0}
+              </span>
+            </div>
+          </div>
+          <div className="p-4 flex items-center gap-3">
+            <div className="p-2 rounded-xl bg-purple-500/10 text-purple-600 border border-purple-500/20">
+              <Users className="w-4 h-4" />
+            </div>
+            <div>
+              <span className="text-[11px] font-medium text-muted-foreground block">
+                Attributed Signups
+              </span>
+              <span className="text-lg font-black text-foreground">
+                {partnerReferrals?.summary?.totalSignups ??
+                  referralIdentity?.referralCode?.signup_count ??
+                  0}
+              </span>
+            </div>
+          </div>
+          <div className="p-4 flex items-center gap-3">
+            <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
+              <TrendingUp className="w-4 h-4" />
+            </div>
+            <div>
+              <span className="text-[11px] font-medium text-muted-foreground block">
+                Signup Conversion Rate
+              </span>
+              <span className="text-lg font-black text-foreground">
+                {partnerReferrals?.summary
+                  ? `${partnerReferrals.summary.conversionRatePercent}%`
+                  : "0%"}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Table / Error / Empty States */}
+        {referralsError ? (
+          <div className="p-6 text-center space-y-2">
+            <AlertCircle className="w-6 h-6 text-destructive mx-auto" />
+            <p className="text-xs font-semibold text-destructive">{referralsError}</p>
+            {onRetryReferrals && (
+              <button
+                type="button"
+                onClick={onRetryReferrals}
+                className="px-3 py-1.5 text-xs font-semibold rounded-xl border border-border bg-secondary hover:bg-muted cursor-pointer"
+              >
+                Retry Loading Attributions
+              </button>
+            )}
+          </div>
+        ) : referralsLoading ? (
+          <div className="p-8 text-center text-xs text-muted-foreground">
+            Loading referral attributions...
+          </div>
+        ) : !partnerReferrals || partnerReferrals.attributions.length === 0 ? (
+          <div className="p-10 text-center space-y-2">
+            <Users className="w-8 h-8 text-muted-foreground/40 mx-auto" />
+            <p className="text-xs font-semibold text-foreground">No attributed signups recorded yet</p>
+            <p className="text-[11px] text-muted-foreground max-w-md mx-auto">
+              Share your partner referral link above. Candidates who register through it will appear here with privacy-masked identities.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-muted/40 border-b border-border text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                  <tr>
+                    <th className="px-4 py-3">Student (Masked)</th>
+                    <th className="px-4 py-3">Referral Code</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">Captured</th>
+                    <th className="px-4 py-3">Attributed</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {partnerReferrals.attributions.map((attr) => (
+                    <tr key={attr.id} className="hover:bg-muted/20 transition-colors">
+                      <td className="px-4 py-3 font-medium text-foreground">
+                        {attr.maskedUser || "Verified User"}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-purple-600 dark:text-purple-400 font-semibold">
+                        {attr.referralCode}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
+                          {attr.status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-muted-foreground">
+                        {attr.capturedAt ? new Date(attr.capturedAt).toLocaleDateString() : "—"}
+                      </td>
+                      <td className="px-4 py-3 text-muted-foreground">
+                        {attr.attributedAt ? new Date(attr.attributedAt).toLocaleDateString() : "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {partnerReferrals.total > partnerReferrals.limit && onReferralPageChange && (
+              <div className="px-4 py-3 border-t border-border bg-muted/20 flex items-center justify-between text-xs">
+                <span className="text-muted-foreground">
+                  Showing page {partnerReferrals.page} of{" "}
+                  {Math.max(1, Math.ceil(partnerReferrals.total / partnerReferrals.limit))} (
+                  {partnerReferrals.total} total)
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={partnerReferrals.page <= 1}
+                    onClick={() => onReferralPageChange(partnerReferrals.page - 1)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-border bg-background hover:bg-muted disabled:opacity-40 cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span>Prev</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      partnerReferrals.page >=
+                      Math.ceil(partnerReferrals.total / partnerReferrals.limit)
+                    }
+                    onClick={() => onReferralPageChange(partnerReferrals.page + 1)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-border bg-background hover:bg-muted disabled:opacity-40 cursor-pointer"
+                  >
+                    <span>Next</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }
