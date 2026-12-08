@@ -79,7 +79,7 @@ export default function SidebarFooter({ role, isCollapsed }: SidebarFooterProps)
     pathname === "/help-and-support";
 
   const rowBase =
-    "group relative flex items-center w-full my-0.5 rounded-lg select-none transition-all duration-150 cursor-pointer";
+    "group relative flex items-center w-full my-0.5 rounded-lg select-none transition-all duration-150 cursor-pointer no-underline hover:no-underline focus:no-underline focus-visible:no-underline active:no-underline visited:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60 focus-visible:ring-inset";
 
   return (
     <div className="pb-3 border-t border-border/20">
@@ -90,7 +90,7 @@ export default function SidebarFooter({ role, isCollapsed }: SidebarFooterProps)
         className={`${rowBase} ${
           isHelpActive
             ? "text-sky-600 dark:text-sky-450 bg-sky-500/8 dark:bg-transparent font-medium"
-            : "text-[#7A8EAC] hover:bg-slate-100 dark:hover:bg-white/[0.03] hover:text-slate-800 dark:hover:text-white"
+            : "text-slate-600 dark:text-[#7A8EAC] hover:bg-slate-100 dark:hover:bg-white/[0.03] hover:text-slate-900 dark:hover:text-white"
         }`}
       >
         {/* Left Active Accent Indicator */}
@@ -115,7 +115,7 @@ export default function SidebarFooter({ role, isCollapsed }: SidebarFooterProps)
       <Link
         href="/"
         aria-label={isCollapsed ? "Back to Landing Page" : undefined}
-        className={`${rowBase} text-[#7A8EAC] hover:bg-slate-100 dark:hover:bg-white/[0.03] hover:text-sky-650 dark:hover:text-sky-400`}
+        className={`${rowBase} text-slate-600 dark:text-[#7A8EAC] hover:bg-slate-100 dark:hover:bg-white/[0.03] hover:text-sky-600 dark:hover:text-sky-400`}
       >
         <FooterRow
           isCollapsed={isCollapsed}

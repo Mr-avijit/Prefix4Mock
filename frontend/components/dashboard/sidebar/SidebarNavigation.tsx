@@ -127,6 +127,8 @@ export default function SidebarNavigation({ role, isCollapsed }: SidebarNavigati
     return item.badge;
   };
 
+  const isPartnerRole = role.toLowerCase() === "partner";
+
   return (
     <div className="flex-1 py-2 overflow-y-auto no-scrollbar">
       <Suspense fallback={null}>
@@ -135,6 +137,21 @@ export default function SidebarNavigation({ role, isCollapsed }: SidebarNavigati
 
       {/* Main navigation */}
       <div>
+        {isPartnerRole && (
+          <div
+            style={{
+              opacity: isCollapsed ? 0 : 1,
+              maxHeight: isCollapsed ? 0 : "28px",
+              visibility: isCollapsed ? "hidden" : "visible",
+              overflow: "hidden",
+              transition: "opacity 150ms ease, max-height 200ms ease, visibility 150ms",
+              transitionDelay: isCollapsed ? "0ms" : "40ms",
+            }}
+            className="text-[9px] font-bold text-slate-500 uppercase tracking-widest select-none pl-[76px] pt-1 pb-1"
+          >
+            Main
+          </div>
+        )}
         {mainItems.map((item) => {
           const isMoreGroup = item.href === "/admin/more";
           const isMoreActive =
@@ -165,7 +182,7 @@ export default function SidebarNavigation({ role, isCollapsed }: SidebarNavigati
                       <Link
                         key={sub.href}
                         href={sub.href}
-                        className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors ${
+                        className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors no-underline hover:no-underline focus:no-underline focus-visible:no-underline active:no-underline visited:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/50 ${
                           isSubActive
                             ? "bg-indigo-500/15 text-indigo-400"
                             : "text-slate-500 dark:text-slate-400 hover:bg-slate-100/70 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-white"

@@ -207,6 +207,251 @@ export async function fetchPartnerWorkspaceSnapshot(
   };
 }
 
+export interface PartnerOverviewProgressiveHandlers {
+  onProfileResolved?: (result: {
+    profile: PartnerProfileData | null;
+    error: string | null;
+    errorStatus: number | null;
+    restrictedStatus: "paused" | "suspended" | "terminated" | null;
+    schemaSafeMode: boolean;
+    schemaMessage: string | null;
+  }) => void;
+  onCouponsResolved?: (result: {
+    coupons: PartnerCouponData[];
+    error: string | null;
+    schemaSafeMode: boolean;
+  }) => void;
+  onPerformanceResolved?: (result: {
+    performanceSummary: PartnerPerformanceSummaryData | null;
+    error: string | null;
+  }) => void;
+  onReferralIdentityResolved?: (result: {
+    referralIdentity: ReferralIdentityResponse | null;
+    error: string | null;
+  }) => void;
+  onReferralMetricsResolved?: (result: {
+    partnerReferrals: ReferralPartnerMetricsResponse | null;
+    error: string | null;
+  }) => void;
+}
+
+/**
+ * Fires independent Partner Overview API requests concurrently and invokes
+ * each section callback as soon as that endpoint settles so sections reveal
+ * progressively without blocking behind slower requests.
+ */
+export async function fetchPartnerOverviewIncremental(
+  options: PartnerWorkspaceFetchOptions = {},
+  handlers: PartnerOverviewProgressiveHandlers = {}
+): Promise<void> {
+  const referralPage = Math.max(1, Math.trunc(options.referralPage ?? 1));
+  const referralLimit = Math.min(50, Math.max(1, Math.trunc(options.referralLimit ?? 15)));
+  const analyticsQuery = buildAnalyticsQueryString({
+    range: options.range,
+    from: options.from,
+    to: options.to,
+    groupBy: options.groupBy,
+  });
+
+  const profileTask = fetchNoStoreJson("/api/partner/profile", options)
+    .then((profileRes) => {
+      if (options.signal?.aborted) return;
+      if (profileRes.status === 503) {
+        handlers.onProfileResolved?.({
+          profile: null,
+          error: null,
+          errorStatus: 503,
+          restrictedStatus: null,
+          schemaSafeMode: true,
+          schemaMessage:
+            "Partner workspace dependencies are temporarily unavailable (503). Operating in schema-safe read mode.",
+        });
+        return;
+      }
+      if (profileRes.status === 401) {
+        handlers.onProfileResolved?.({
+          profile: null,
+          error: "Authentication required. Your session may have expired; please sign in again.",
+          errorStatus: 401,
+          restrictedStatus: null,
+          schemaSafeMode: false,
+          schemaMessage: null,
+        });
+        return;
+      }
+      if (profileRes.status === 403) {
+        const errMsg =
+          (typeof profileRes.json?.error === "string" && profileRes.json.error) ||
+          "Partner authorization denied.";
+        const restricted = extractRestrictedStatusFromMessage(errMsg);
+        handlers.onProfileResolved?.({
+          profile: null,
+          error: restricted ? null : errMsg,
+          errorStatus: 403,
+          restrictedStatus: restricted,
+          schemaSafeMode: false,
+          schemaMessage: null,
+        });
+        return;
+      }
+      if (!profileRes.ok || !profileRes.json || profileRes.json.success === false) {
+        const msg =
+          (typeof profileRes.json?.error === "string" && profileRes.json.error) ||
+          "Failed to load Partner profile.";
+        handlers.onProfileResolved?.({
+          profile: null,
+          error: msg,
+          errorStatus: profileRes.status || 500,
+          restrictedStatus: null,
+          schemaSafeMode: false,
+          schemaMessage: null,
+        });
+        return;
+      }
+      handlers.onProfileResolved?.({
+        profile: (profileRes.json.data as PartnerProfileData) || null,
+        error: null,
+        errorStatus: null,
+        restrictedStatus: null,
+        schemaSafeMode: false,
+        schemaMessage: null,
+      });
+    })
+    .catch((err: any) => {
+      if (err?.name === "AbortError" || options.signal?.aborted) return;
+      handlers.onProfileResolved?.({
+        profile: null,
+        error: err?.message || "Failed to load Partner profile.",
+        errorStatus: null,
+        restrictedStatus: null,
+        schemaSafeMode: false,
+        schemaMessage: null,
+      });
+    });
+
+  const couponsTask = fetchNoStoreJson("/api/partner/coupons", options)
+    .then((couponsRes) => {
+      if (options.signal?.aborted) return;
+      if (couponsRes.status === 503) {
+        handlers.onCouponsResolved?.({
+          coupons: [],
+          error: null,
+          schemaSafeMode: true,
+        });
+        return;
+      }
+      if (!couponsRes.ok || couponsRes.json?.success === false) {
+        const msg =
+          (typeof couponsRes.json?.error === "string" && couponsRes.json.error) ||
+          "Unable to load assigned coupons.";
+        handlers.onCouponsResolved?.({
+          coupons: [],
+          error: msg,
+          schemaSafeMode: false,
+        });
+        return;
+      }
+      handlers.onCouponsResolved?.({
+        coupons: Array.isArray(couponsRes.json?.data)
+          ? (couponsRes.json.data as PartnerCouponData[])
+          : [],
+        error: null,
+        schemaSafeMode: false,
+      });
+    })
+    .catch((err: any) => {
+      if (err?.name === "AbortError" || options.signal?.aborted) return;
+      handlers.onCouponsResolved?.({
+        coupons: [],
+        error: err?.message || "Unable to load assigned coupons.",
+        schemaSafeMode: false,
+      });
+    });
+
+  const perfTask = fetchNoStoreJson(`/api/partner/performance-summary${analyticsQuery}`, options)
+    .then((perfRes) => {
+      if (options.signal?.aborted) return;
+      if (!perfRes.ok || perfRes.json?.success === false || !perfRes.json?.data) {
+        const msg =
+          (typeof perfRes.json?.error === "string" && perfRes.json.error) ||
+          "Unable to load performance analytics.";
+        handlers.onPerformanceResolved?.({
+          performanceSummary: null,
+          error: msg,
+        });
+        return;
+      }
+      handlers.onPerformanceResolved?.({
+        performanceSummary: perfRes.json.data as PartnerPerformanceSummaryData,
+        error: null,
+      });
+    })
+    .catch((err: any) => {
+      if (err?.name === "AbortError" || options.signal?.aborted) return;
+      handlers.onPerformanceResolved?.({
+        performanceSummary: null,
+        error: err?.message || "Unable to load performance analytics.",
+      });
+    });
+
+  const refMeTask = fetchNoStoreJson("/api/referrals/me", options)
+    .then((refMeRes) => {
+      if (options.signal?.aborted) return;
+      if (!refMeRes.ok || refMeRes.json?.success === false) {
+        const msg =
+          (typeof refMeRes.json?.error === "string" && refMeRes.json.error) ||
+          "Unable to load official referral link.";
+        handlers.onReferralIdentityResolved?.({
+          referralIdentity: null,
+          error: msg,
+        });
+        return;
+      }
+      handlers.onReferralIdentityResolved?.({
+        referralIdentity: (refMeRes.json?.data as ReferralIdentityResponse) || null,
+        error: null,
+      });
+    })
+    .catch((err: any) => {
+      if (err?.name === "AbortError" || options.signal?.aborted) return;
+      handlers.onReferralIdentityResolved?.({
+        referralIdentity: null,
+        error: err?.message || "Unable to load official referral link.",
+      });
+    });
+
+  const refPartnerTask = fetchNoStoreJson(
+    `/api/referrals/partner?page=${referralPage}&limit=${referralLimit}`,
+    options
+  )
+    .then((refPartnerRes) => {
+      if (options.signal?.aborted) return;
+      if (!refPartnerRes.ok || refPartnerRes.json?.success === false || !refPartnerRes.json?.data) {
+        const msg =
+          (typeof refPartnerRes.json?.error === "string" && refPartnerRes.json.error) ||
+          "Unable to load attributed referral records.";
+        handlers.onReferralMetricsResolved?.({
+          partnerReferrals: null,
+          error: msg,
+        });
+        return;
+      }
+      handlers.onReferralMetricsResolved?.({
+        partnerReferrals: refPartnerRes.json.data as ReferralPartnerMetricsResponse,
+        error: null,
+      });
+    })
+    .catch((err: any) => {
+      if (err?.name === "AbortError" || options.signal?.aborted) return;
+      handlers.onReferralMetricsResolved?.({
+        partnerReferrals: null,
+        error: err?.message || "Unable to load attributed referral records.",
+      });
+    });
+
+  await Promise.allSettled([profileTask, couponsTask, perfTask, refMeTask, refPartnerTask]);
+}
+
 export async function fetchPartnerReferralsPage(
   page: number,
   limit = 15,

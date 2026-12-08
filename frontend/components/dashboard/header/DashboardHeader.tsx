@@ -18,10 +18,12 @@ export default function DashboardHeader({
   onMobileMenuOpen,
   initialWallet = null,
 }: DashboardHeaderProps) {
+  const isPartnerRole = role.toLowerCase() === "partner";
+
   return (
-    <header className="h-16 border border-border/85 bg-surface/85 backdrop-blur-md shadow-sm rounded-xl px-6 flex items-center justify-between sticky top-0 z-20 transition-all duration-300">
-      {/* Mobile Layout Left: Hamburger */}
-      <div className="flex items-center lg:hidden">
+    <header className="h-16 border border-border/85 bg-surface/85 backdrop-blur-md shadow-sm rounded-xl px-4 sm:px-6 flex items-center justify-between gap-2 sticky top-0 z-20 transition-all duration-300">
+      {/* Mobile / Tablet Layout Left: Hamburger + Breadcrumb */}
+      <div className="flex items-center gap-2 lg:hidden min-w-0">
         <button
           type="button"
           onClick={onMobileMenuOpen}
@@ -30,6 +32,7 @@ export default function DashboardHeader({
         >
           <Menu size={20} />
         </button>
+        <Breadcrumb role={role} />
       </div>
 
       {/* Desktop Layout Left: Breadcrumb */}
@@ -39,7 +42,9 @@ export default function DashboardHeader({
 
       {/* Desktop Layout Center: Global Search */}
       <div className="hidden lg:flex flex-1 items-center justify-center px-4">
-        <GlobalSearch placeholder="Search database..." />
+        <GlobalSearch
+          placeholder={isPartnerRole ? "Search workspace..." : "Search database..."}
+        />
       </div>
 
       {/* Right: Actions */}

@@ -31,7 +31,10 @@ export interface ReferralPartnerMetricsResponse {
   summary: {
     referralCode: string;
     totalClicks: number;
+    uniqueVisitors?: number;
     totalSignups: number;
+    pendingAttributions?: number;
+    invalidOrRevokedAttributions?: number;
     conversionRatePercent: number;
   };
   attributions: Array<{

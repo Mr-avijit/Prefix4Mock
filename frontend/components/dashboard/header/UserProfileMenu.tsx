@@ -50,7 +50,17 @@ function fetchEntitlement(): Promise<EntitlementState | null> {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export default function UserProfileMenu() {
-  const { user, profile, roles, logout, isAdmin, isPartner, partnerStatus, isExpert } = useAuth();
+  const {
+    user,
+    profile,
+    roles,
+    logout,
+    isAdmin,
+    isPartner,
+    partnerStatus,
+    partnerProfile,
+    isExpert,
+  } = useAuth();
   const router = useRouter();
   const isPartnerOnlyAccount = roles.length === 0 && isPartner;
   const [menuOpen, setMenuOpen] = useState(false);
@@ -105,13 +115,20 @@ export default function UserProfileMenu() {
     }
   };
 
-  const getInitials = () => {
-    const name =
+  const getDisplayName = () => {
+    return (
+      (isPartnerOnlyAccount ? partnerProfile?.displayName : null) ||
       profile?.full_name ||
+      partnerProfile?.displayName ||
       user?.user_metadata?.full_name ||
       user?.user_metadata?.name ||
-      user?.email ||
-      "User";
+      user?.email?.split("@")[0] ||
+      "User"
+    );
+  };
+
+  const getInitials = () => {
+    const name = getDisplayName();
     return name
       .split("@")[0]
       .split(" ")
@@ -119,16 +136,6 @@ export default function UserProfileMenu() {
       .join("")
       .toUpperCase()
       .slice(0, 2);
-  };
-
-  const getDisplayName = () => {
-    return (
-      profile?.full_name ||
-      user?.user_metadata?.full_name ||
-      user?.user_metadata?.name ||
-      user?.email?.split("@")[0] ||
-      "User"
-    );
   };
 
   const getPrimaryRoleDisplay = () => {

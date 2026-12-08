@@ -204,9 +204,16 @@ export default function DashboardShell({ role, children, initialWallet = null }:
                 <div className="flex items-center justify-between pb-5 border-b border-border/10 mb-6">
                   <div className="flex items-center gap-2.5">
                     <ShortLogo className="w-8 h-8 rounded-lg shrink-0" />
-                    <span className="font-bold text-sm tracking-tight text-white select-none">
-                      Prefix<span className="text-indigo-400">4</span>Mock
-                    </span>
+                    <div className="flex flex-col leading-none">
+                      <span className="font-bold text-sm tracking-tight text-white select-none">
+                        Prefix{!isPartnerRole && <><span className="text-indigo-400">4</span>Mock</>}
+                      </span>
+                      {isPartnerRole && (
+                        <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mt-1">
+                          PARTNER APP
+                        </span>
+                      )}
+                    </div>
                   </div>
                   {/* Spacer placeholder to keep layout balance */}
                   <div className="w-9 h-9 pointer-events-none" />
@@ -223,15 +230,17 @@ export default function DashboardShell({ role, children, initialWallet = null }:
                         <Link
                           href={item.href}
                           onClick={() => setIsMobileOpen(false)}
-                          className={`flex items-center gap-3.5 px-3.5 py-2.5 rounded-lg text-xs font-semibold tracking-wide transition-all cursor-pointer ${
+                          className={`flex items-center gap-3.5 px-3.5 py-2.5 rounded-lg text-xs font-semibold tracking-wide transition-all cursor-pointer no-underline hover:no-underline focus:no-underline focus-visible:no-underline active:no-underline visited:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60 ${
                             isActive
-                              ? "bg-slate-800 text-white border-l-2 border-indigo-500"
-                              : "text-slate-400 hover:bg-slate-900 hover:text-white"
+                              ? "bg-[#112447]/90 text-white border-l-2 border-[#38BDF8]"
+                              : "text-[#7A8EAC] hover:bg-white/[0.04] hover:text-white"
                           }`}
                         >
                           <Icon
                             size={16}
-                            className={`shrink-0 ${isActive ? "text-indigo-400" : "text-slate-500"}`}
+                            className={`shrink-0 ${
+                              isActive ? "text-[#38BDF8]" : "text-slate-500"
+                            }`}
                           />
                           <span className="flex-1">{item.label}</span>
                           {item.badge && (
@@ -279,7 +288,7 @@ export default function DashboardShell({ role, children, initialWallet = null }:
                   <Link
                     href={mobileHelpHref}
                     onClick={() => setIsMobileOpen(false)}
-                    className={`flex items-center gap-3.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all ${
+                    className={`flex items-center gap-3.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all no-underline hover:no-underline focus-visible:no-underline visited:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60 ${
                       pathname === mobileHelpHref ||
                       pathname.startsWith(mobileHelpHref + "/") ||
                       pathname === "/help-and-support"
@@ -292,7 +301,7 @@ export default function DashboardShell({ role, children, initialWallet = null }:
                   <Link
                     href={mobileProfileHref}
                     onClick={() => setIsMobileOpen(false)}
-                    className="flex items-center gap-3.5 px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-400 hover:bg-slate-900 hover:text-white transition-all"
+                    className="flex items-center gap-3.5 px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-400 hover:bg-slate-900 hover:text-white transition-all no-underline hover:no-underline focus-visible:no-underline visited:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
                   >
                     <span>Settings</span>
                   </Link>

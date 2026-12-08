@@ -110,6 +110,39 @@ function BreadcrumbInner({ role }: BreadcrumbProps) {
 
   const breadcrumbs = getBreadcrumbs();
 
+  if (role.toLowerCase() === "partner") {
+    const rawTab = (searchParams?.get("tab") || "overview").toLowerCase().trim();
+    const partnerTabLabels: Record<string, string> = {
+      overview: "Overview",
+      referrals: "Referrals",
+      coupons: "Coupons",
+      performance: "Performance",
+      earnings: "Earnings Ledger",
+      profile: "Profile & Security",
+    };
+    const activeLabel = partnerTabLabels[rawTab] || "Overview";
+    const activeHref =
+      rawTab === "overview" ? "/partner" : `/partner?tab=${encodeURIComponent(rawTab)}`;
+
+    return (
+      <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-[#7A8EAC] select-none tracking-wide">
+        <Link
+          href="/partner"
+          className="hover:text-slate-900 dark:hover:text-white transition-colors font-semibold text-slate-500 dark:text-[#7A8EAC] capitalize no-underline hover:no-underline focus-visible:no-underline"
+        >
+          Partner
+        </Link>
+        <span className="text-slate-400 dark:text-slate-600 mx-0.5">›</span>
+        <Link
+          href={activeHref}
+          className="text-slate-900 dark:text-white font-semibold truncate max-w-[160px] tracking-wide hover:text-slate-900 dark:hover:text-white transition-colors no-underline hover:no-underline focus-visible:no-underline"
+        >
+          {activeLabel}
+        </Link>
+      </div>
+    );
+  }
+
   return (
     <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-[#7A8EAC] select-none tracking-wide">
       <Link href={`/${role.toLowerCase()}`} className="hover:text-slate-900 dark:hover:text-white transition-colors font-semibold text-slate-500 dark:text-[#7A8EAC] capitalize">

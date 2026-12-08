@@ -63,7 +63,7 @@ export default function SidebarBrand({
         ) : (
           <Link
             href={dashboardHref}
-            className="w-10 h-10 flex items-center justify-center rounded-lg hover:bg-sky-500/5 dark:hover:bg-sky-450/5 transition-colors"
+            className="w-10 h-10 flex items-center justify-center rounded-lg hover:bg-sky-500/5 dark:hover:bg-sky-450/5 transition-colors no-underline hover:no-underline focus-visible:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/50"
             title="Go to Dashboard"
           >
             <Diamond className="w-5 h-5 text-sky-500 dark:text-sky-400 fill-sky-500/10 dark:fill-sky-400/10 shrink-0" />
@@ -85,7 +85,7 @@ export default function SidebarBrand({
       >
         <Link
           href={dashboardHref}
-          className="font-bold text-sm text-slate-800 dark:text-white tracking-wide hover:text-sky-500 dark:hover:text-sky-400 transition-colors leading-none truncate"
+          className="font-bold text-sm text-slate-800 dark:text-white tracking-wide hover:text-sky-500 dark:hover:text-sky-400 transition-colors leading-none truncate no-underline hover:no-underline focus-visible:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/50 rounded"
         >
           Prefix
         </Link>

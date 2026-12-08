@@ -71,12 +71,12 @@ export default function Hero() {
   return (
     <section
       id="home"
-      className="relative min-h-[90vh] flex items-center pt-32 pb-20 lg:pt-40 lg:pb-32 bg-white dark:bg-slate-950 transition-colors duration-300"
+      className="relative min-h-[90vh] flex items-center pt-32 pb-20 lg:pt-40 lg:pb-32 bg-white dark:bg-slate-950 transition-colors duration-300 overflow-x-clip"
     >
       {/* Background blobs + grid */}
-      <div className="absolute inset-0 pointer-events-none z-0" aria-hidden="true">
-        <div className="absolute top-[15%] right-[5%] w-[600px] h-[600px] bg-indigo-500/10 rounded-full blur-[100px] dark:bg-indigo-500/20 mix-blend-multiply dark:mix-blend-screen" />
-        <div className="absolute bottom-[10%] left-[5%] w-[500px] h-[500px] bg-violet-500/10 rounded-full blur-[100px] dark:bg-violet-500/20 mix-blend-multiply dark:mix-blend-screen" />
+      <div className="absolute inset-0 pointer-events-none z-0 overflow-hidden" aria-hidden="true">
+        <div className="absolute top-[15%] right-[5%] w-[min(600px,85vw)] h-[min(600px,85vw)] bg-indigo-500/10 rounded-full blur-[100px] dark:bg-indigo-500/20 mix-blend-multiply dark:mix-blend-screen" />
+        <div className="absolute bottom-[10%] left-[5%] w-[min(500px,85vw)] h-[min(500px,85vw)] bg-violet-500/10 rounded-full blur-[100px] dark:bg-violet-500/20 mix-blend-multiply dark:mix-blend-screen" />
         <div className="absolute inset-0 bg-[linear-gradient(to_right,#8080800a_1px,transparent_1px),linear-gradient(to_bottom,#8080800a_1px,transparent_1px)] bg-[size:32px_32px]" />
       </div>
 
@@ -84,7 +84,7 @@ export default function Hero() {
         <div className="flex flex-col lg:flex-row items-center gap-12 lg:gap-24">
 
           {/* ── LEFT: Content ─────────────────────────────── */}
-          <div className="lg:w-1/2 space-y-8 text-center lg:text-left">
+          <div className="w-full lg:w-1/2 min-w-0 space-y-8 text-center lg:text-left">
 
             {/* Badge — delay 0 */}
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 backdrop-blur-sm shadow-sm animate-fade-up anim-delay-0">
@@ -173,7 +173,7 @@ export default function Hero() {
           </div>
 
           {/* ── RIGHT: Visual — delay 500 ─────────────────── */}
-          <div className="lg:w-1/2 relative animate-fade-up anim-delay-500">
+          <div className="w-full lg:w-1/2 min-w-0 relative animate-fade-up anim-delay-500">
             {/* Main Glass Card */}
             <div className="relative z-10 bg-white dark:bg-slate-900 rounded-[2.5rem] shadow-2xl shadow-indigo-500/10 border border-slate-200/60 dark:border-slate-800 p-2">
               <div className="bg-slate-50 dark:bg-slate-950 rounded-[2rem] overflow-hidden relative aspect-auto md:aspect-[4/3] border border-slate-100 dark:border-slate-800 flex flex-col justify-center pt-14">

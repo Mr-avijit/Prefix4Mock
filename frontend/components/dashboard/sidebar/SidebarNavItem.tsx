@@ -31,7 +31,7 @@ export default function SidebarNavItem({
   return (
     <Link
       href={href}
-      className={`group relative flex items-center w-full my-0.5 rounded-lg text-[13px] font-medium tracking-wide select-none cursor-pointer transition-all duration-150 ${
+      className={`group relative flex items-center w-full my-0.5 rounded-lg text-[13px] font-medium tracking-wide select-none cursor-pointer transition-all duration-150 no-underline hover:no-underline focus:no-underline focus-visible:no-underline active:no-underline visited:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60 focus-visible:ring-inset ${
         isActive
           ? "text-blue-600 dark:text-white bg-blue-500/10 dark:bg-[#112447]/70"
           : "text-slate-600 dark:text-[#7A8EAC] hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.03]"
