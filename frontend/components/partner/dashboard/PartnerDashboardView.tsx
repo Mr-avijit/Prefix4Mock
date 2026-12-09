@@ -116,6 +116,8 @@ export default function PartnerDashboardView({
 
   const [analyticsRange, setAnalyticsRange] = useState<PartnerAnalyticsRange>("30d");
   const [analyticsGroupBy, setAnalyticsGroupBy] = useState<PartnerAnalyticsGroupBy>("day");
+  const [customFrom, setCustomFrom] = useState<string | undefined>(undefined);
+  const [customTo, setCustomTo] = useState<string | undefined>(undefined);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
 
@@ -161,6 +163,8 @@ export default function PartnerDashboardView({
   const analyticsParamsRef = useRef<{
     range: PartnerAnalyticsRange;
     groupBy: PartnerAnalyticsGroupBy;
+    from?: string;
+    to?: string;
   }>({ range: "30d", groupBy: "day" });
 
   const handleTabFromUrl = useCallback((nextTab: PartnerTab) => {
@@ -302,7 +306,11 @@ export default function PartnerDashboardView({
   }, [fetchData]);
 
   const loadAnalyticsWindow = useCallback(
-    async (nextRange: PartnerAnalyticsRange, nextGroupBy: PartnerAnalyticsGroupBy) => {
+    async (
+      nextRange: PartnerAnalyticsRange,
+      nextGroupBy: PartnerAnalyticsGroupBy,
+      customRange?: { from: string; to: string }
+    ) => {
       analyticsAbortRef.current?.abort();
       const controller = new AbortController();
       analyticsAbortRef.current = controller;
@@ -311,11 +319,14 @@ export default function PartnerDashboardView({
       setAnalyticsError(null);
       try {
         const updated = await fetchPartnerAnalytics(
-          { range: nextRange, groupBy: nextGroupBy },
+          customRange
+            ? { from: customRange.from, to: customRange.to, groupBy: nextGroupBy }
+            : { range: nextRange, groupBy: nextGroupBy },
           { signal: controller.signal }
         );
         if (!controller.signal.aborted) {
           setPerformanceSummary(updated);
+          setLastUpdatedAt(new Date());
         }
       } catch (err: any) {
         if (err?.name === "AbortError") return;
@@ -333,15 +344,44 @@ export default function PartnerDashboardView({
     const suggestedGroup: PartnerAnalyticsGroupBy =
       nextRange === "all" ? "month" : analyticsParamsRef.current.groupBy;
     analyticsParamsRef.current = { range: nextRange, groupBy: suggestedGroup };
+    setCustomFrom(undefined);
+    setCustomTo(undefined);
     setAnalyticsRange(nextRange);
     setAnalyticsGroupBy(suggestedGroup);
     void loadAnalyticsWindow(nextRange, suggestedGroup);
   };
 
+  const handleCustomRangeApply = (from: string, to: string) => {
+    analyticsParamsRef.current = {
+      range: analyticsParamsRef.current.range,
+      groupBy: analyticsParamsRef.current.groupBy,
+      from,
+      to,
+    };
+    setCustomFrom(from);
+    setCustomTo(to);
+    void loadAnalyticsWindow(
+      analyticsParamsRef.current.range,
+      analyticsParamsRef.current.groupBy,
+      { from, to }
+    );
+  };
+
   const handleAnalyticsGroupByChange = (nextGroupBy: PartnerAnalyticsGroupBy) => {
-    analyticsParamsRef.current = { range: analyticsParamsRef.current.range, groupBy: nextGroupBy };
+    const currentFrom = analyticsParamsRef.current.from;
+    const currentTo = analyticsParamsRef.current.to;
+    analyticsParamsRef.current = {
+      range: analyticsParamsRef.current.range,
+      groupBy: nextGroupBy,
+      from: currentFrom,
+      to: currentTo,
+    };
     setAnalyticsGroupBy(nextGroupBy);
-    void loadAnalyticsWindow(analyticsParamsRef.current.range, nextGroupBy);
+    void loadAnalyticsWindow(
+      analyticsParamsRef.current.range,
+      nextGroupBy,
+      currentFrom && currentTo ? { from: currentFrom, to: currentTo } : undefined
+    );
   };
 
   const loadEarningsLedger = useCallback(
@@ -704,6 +744,44 @@ export default function PartnerDashboardView({
             copiedCode={copiedCode}
           />
         </div>
+      ) : activeTab === "performance" ? (
+        <div
+          className={
+            mode === "partner_only"
+              ? "w-full space-y-6"
+              : "max-w-6xl mx-auto px-4 py-6 space-y-6"
+          }
+        >
+          {mode === "expert_partner" && renderModeBTabBar()}
+          <PartnerPerformanceTab
+            partner={profile}
+            coupons={coupons}
+            performanceSummary={performanceSummary}
+            loading={analyticsLoading || sectionLoading.performance}
+            error={error || analyticsError}
+            range={analyticsRange}
+            groupBy={analyticsGroupBy}
+            lastUpdatedAt={lastUpdatedAt}
+            customFrom={customFrom}
+            customTo={customTo}
+            onRangeChange={handleAnalyticsRangeChange}
+            onCustomRangeApply={handleCustomRangeApply}
+            onGroupByChange={handleAnalyticsGroupByChange}
+            onNavigateCoupons={() => handleSelectTab("coupons")}
+            onRetry={() => {
+              if (error) {
+                void fetchData(referralPage);
+              } else if (customFrom && customTo) {
+                void loadAnalyticsWindow(analyticsRange, analyticsGroupBy, {
+                  from: customFrom,
+                  to: customTo,
+                });
+              } else {
+                void loadAnalyticsWindow(analyticsRange, analyticsGroupBy);
+              }
+            }}
+          />
+        </div>
       ) : loading ? (
         <PartnerOverviewSkeleton />
       ) : error ? (
@@ -763,22 +841,6 @@ export default function PartnerDashboardView({
           )}
 
           {mode === "expert_partner" && renderModeBTabBar()}
-
-          {/* Tab 4: Performance & Attribution Analytics */}
-          {activeTab === "performance" && (
-            <PartnerPerformanceTab
-              partner={profile}
-              coupons={coupons}
-              performanceSummary={performanceSummary}
-              loading={analyticsLoading}
-              error={analyticsError}
-              range={analyticsRange}
-              groupBy={analyticsGroupBy}
-              onRangeChange={handleAnalyticsRangeChange}
-              onGroupByChange={handleAnalyticsGroupByChange}
-              onRetry={() => void loadAnalyticsWindow(analyticsRange, analyticsGroupBy)}
-            />
-          )}
 
           {/* Tab 5: Earnings Ledger & Reconciliation */}
           {activeTab === "earnings" && (
